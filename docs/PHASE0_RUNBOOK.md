@@ -48,9 +48,11 @@ npm run dev
 1. 確認既有 Messaging API Channel 所屬 Provider。
 2. 確認或建立同一 Provider 底下的 LINE Login Channel。
 3. 啟用 Web App Login。
-4. 將以下本機 Callback URL 加入 LINE Login Channel 的 Callback URL 清單：
+4. 將本機 Callback URL 加入 LINE Login Channel 的 Callback URL 清單：
 
    http://localhost:5173/api/auth/line/callback
+
+   LINE Login 安全檢查清單建議使用 HTTPS。若 Developers Console 不接受 localhost 的 HTTP Callback，請先部署 Cloudflare Workers 預覽網址或使用 HTTPS 開發通道，再把該 HTTPS Callback URL 登記到 Channel。
 
 5. 將 Channel ID、Channel Secret 填入 .dev.vars。
 6. LINE Login V1 目前只請求 openid、profile scope；不請求 email。
