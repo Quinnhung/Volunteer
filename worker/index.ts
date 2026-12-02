@@ -332,6 +332,17 @@ export default {
       return json({ configured: isLineConfigured(env) });
     }
 
+    if (url.pathname === "/api/auth/line/diagnostics" && request.method === "GET") {
+      return json({
+        channelIdPresent: Boolean(env.LINE_LOGIN_CHANNEL_ID?.trim()),
+        channelSecretPresent: Boolean(env.LINE_LOGIN_CHANNEL_SECRET?.trim()),
+        callbackUrlPresent: Boolean(env.LINE_LOGIN_CALLBACK_URL?.trim()),
+        stateSecretPresent: Boolean(env.LINE_OAUTH_STATE_SECRET),
+        stateSecretLengthValid: (env.LINE_OAUTH_STATE_SECRET?.length ?? 0) >= 32,
+        configured: isLineConfigured(env),
+      });
+    }
+
     if (url.pathname === "/api/auth/line/start" && request.method === "GET") {
       return startLineLogin(request, env);
     }
