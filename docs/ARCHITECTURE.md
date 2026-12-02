@@ -1,4 +1,4 @@
-# 系統架構（ARCHITECTURE）..
+# 系統架構（ARCHITECTURE）.3
 
 - 版本：V1.1 Phase 0 scaffold
 - 更新日期：2026-12-02
