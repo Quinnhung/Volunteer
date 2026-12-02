@@ -109,7 +109,9 @@ async function readOAuthStateCookie(
 
   try {
     const key = await importStateKey(secret);
-    const signature = base64UrlDecode(encodedSignature);
+    // Copy into a fresh ArrayBuffer so Web Crypto receives BufferSource
+    // with ArrayBuffer backing (not the broader ArrayBufferLike type).
+    const signature = new Uint8Array(base64UrlDecode(encodedSignature)).buffer;
     const valid = await crypto.subtle.verify(
       "HMAC",
       key,
