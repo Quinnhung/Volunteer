@@ -2,8 +2,8 @@
 
 純網頁志工管理平台：以 LINE Login 作為所有使用者的登入方式，集中管理志工申請、任務排班、報名、出勤、公告及活動照片。
 
-> **目前狀態：V1 規格整理中，尚未開始網站功能實作。**  
-> Repository 目前以專案文件為主，請以 `docs/` 內的規格作為開發依據。
+> **目前狀態：Phase 0 專案骨架已建立，LINE Login POC 等待外部 Channel 設定與實測。**  
+> 正式的使用者 Session、志工審核、Firestore 及 Google Drive 串接尚未實作。
 
 ## V1 已確認決策
 
@@ -15,7 +15,7 @@
 - **排班**：採先搶先贏；必須以 Firestore transaction 防止名額超收及重複報名。
 - **資料庫**：Firebase Cloud Firestore 為唯一正式資料來源。
 - **照片**：使用專案管理者的個人 Google One / My Drive 空間，透過 Google OAuth 由後端授權上傳原始照片。
-- **部署**：GitHub 管理原始碼，Cloudflare Pages 託管前端，Cloudflare Workers 提供後端 API。
+- **部署**：GitHub 管理原始碼，Cloudflare Workers 同時提供 API 與靜態網站資產。
 - **報表**：Google Apps Script / Google Sheets 可作為後續報表同步管道，不作為主要資料庫。
 
 ## 文件索引
@@ -26,55 +26,74 @@
 - [安全與權限 SECURITY](docs/SECURITY.md)
 - [開發路線圖 ROADMAP](docs/ROADMAP.md)
 - [決策紀錄 DECISIONS](docs/DECISIONS.md)
+- [Phase 0 開發與驗證手冊](docs/PHASE0_RUNBOOK.md)
 
-## V1 主要模組
-
-### 志工端
-- LINE Login 登入
-- 自行申請加入、查看審核狀態
-- 查看任務與可報名班次
-- 先搶先贏報名、取消報名
-- 查詢個人班表及出勤紀錄
-- 查看公告
-- 上傳及查看活動照片
-- 維護個人資料
-
-### 管理員端
-- LINE Login 登入及管理員權限控管
-- 審核志工申請、管理志工資料
-- 建立任務、班次及名額
-- 管理員代為安排志工
-- 人工登記出勤
-- 發布公告
-- 管理活動照片
-- 查看及匯出報表
-- 檢視重要操作紀錄
-
-## 建議技術堆疊
+## 專案技術
 
 | 層次 | 技術 |
 |---|---|
-| 前端 | React + Vite + TypeScript（建議方案，Phase 0 驗證後定案） |
-| 靜態網站 | Cloudflare Pages |
-| API / OAuth Callback | Cloudflare Workers |
-| 登入 | LINE Login v2.1 / OpenID Connect |
-| 資料庫 | Firebase Cloud Firestore |
-| 照片儲存 | Google Drive API v3（個人 My Drive） |
-| 報表同步 | Google Apps Script + Google Sheets（後續階段） |
-| 原始碼 | GitHub |
+| 前端 | React + Vite + TypeScript |
+| Web / API Runtime | Cloudflare Workers |
+| Static Assets | Cloudflare Workers Static Assets |
+| Login | LINE Login v2.1 / OpenID Connect |
+| Database | Firebase Cloud Firestore（待串接） |
+| Photo Storage | Google Drive API v3 / 個人 My Drive（待串接） |
+| Reporting | Google Apps Script + Google Sheets（後續階段） |
+| Source Control | GitHub |
+
+## 本機啟動
+
+需求：Node.js 22.12.0 以上。
+
+```bash
+npm install
+cp .env.example .dev.vars
+npm run dev
+```
+
+Windows PowerShell：
+
+```powershell
+Copy-Item .env.example .dev.vars
+npm install
+npm run dev
+```
+
+LINE Login 相關環境變數請參閱 [.env.example](.env.example) 及 [Phase 0 手冊](docs/PHASE0_RUNBOOK.md)。未設定 Channel 時，登入按鈕會保持停用。
+
+## 常用指令
+
+```bash
+npm run dev
+npm run typecheck
+npm run build
+npm run preview
+npm run deploy
+```
+
+部署前需先執行 wrangler login，並在 Cloudflare Worker 設定真正的 LINE Login 環境變數與 Secrets。
+
+## 目前開發狀態
+
+- [x] V1 產品及安全規格
+- [x] Phase 0 React + Vite + Worker 專案骨架
+- [x] Worker 健康檢查 API
+- [x] LINE Login OAuth / PKCE / ID Token 驗證 POC
+- [ ] 實際 LINE Channel 設定與端到端測試
+- [ ] 正式 Session 與角色驗證
+- [ ] Firestore 串接
+- [ ] 志工申請及管理員審核
+- [ ] 任務、排班及出勤
+- [ ] Google Drive 原始照片上傳
 
 ## 開發原則
 
-1. Firestore 是正式資料的唯一來源，Google Sheets 不得與 Firestore 雙向任意修改。
+1. Firestore 是正式資料的唯一來源。
 2. LINE Login 只負責驗證 LINE 身分；志工資格及管理員角色由後端資料決定。
 3. 未核准申請者只能查看申請狀態及必要的個人資料。
 4. 所有敏感操作在 Worker 後端重新驗證身分及權限。
-5. LINE Channel Secret、Google OAuth Token、Firebase Service Account 等機密不得提交至 Git。
-6. 先完成登入、權限、排班併發及 Google Drive 上傳的技術驗證，再擴充完整功能。
-
-## 開始開發
-
-請先閱讀 [ROADMAP.md](docs/ROADMAP.md) 的 Phase 0。任何正式程式碼開始前，先完成 LINE Login Channel、Firestore 後端存取及 Google Drive OAuth 的概念驗證。
+5. 不提交任何真實 OAuth Token、Channel Secret 或 Service Account 金鑰。
+6. 一個 Worker 同時服務前端資產及 /api/*，降低跨網域 Cookie 與 CORS 複雜度。
 
 ## License
 

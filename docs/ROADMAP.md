@@ -1,14 +1,14 @@
 # 開發路線圖（ROADMAP）
 
-- 版本：V1.0 規劃
+- 版本：V1.1 Phase 0 scaffold
 - 更新日期：2026-12-02
-- 目前狀態：規格文件已建立；尚未開始功能實作
+- 目前狀態：專案骨架已建立；外部服務端到端驗證待完成
 
 ## 開發原則
 
 - 先做技術風險驗證，再大量開發 UI。
 - 每個階段完成時，更新文件、測試結果及 Git commit。
-- `main` 保持可部署狀態；功能開發使用獨立 branch / Pull Request。
+- main 保持可部署狀態；功能開發使用獨立 branch / Pull Request。
 - 不提交任何真實 OAuth Token、Channel Secret 或 Service Account 金鑰。
 - V1 以純網頁為唯一使用介面；不開發 LINE Bot / LIFF。
 
@@ -17,16 +17,21 @@
 ### A. LINE Login
 - [ ] 確認既有 Messaging API Channel 所屬 Provider。
 - [ ] 在適當 Provider 建立 LINE Login Channel（若尚未存在）。
+- [x] 建立 LINE Login Authorization Code / PKCE / state / nonce 程式骨架。
+- [x] 建立後端 LINE Verify ID Token API 呼叫及 claims 基本檢查。
 - [ ] 設定 Web App、Callback URL 及必要 scope。
-- [ ] 建立最小化登入 POC：授權、Callback、ID Token 驗證、取得 `sub`。
+- [ ] 完成實際 LINE 帳號端到端登入測試。
 - [ ] 確認 Developing / Published 狀態及測試帳號可用性。
 
 ### B. Cloudflare 與網站
+- [x] 建立 React + Vite + TypeScript 專案骨架。
+- [x] 建立 Cloudflare Vite Plugin 與 Worker API。
+- [x] 建立 /api/health 與 LINE Login 設定檢查 API。
+- [ ] 安裝依賴並通過 typecheck / build。
 - [ ] 確認 Cloudflare 帳號及可使用的網域。
-- [ ] 連接 GitHub Repository。
-- [ ] 建立 Pages 測試部署。
-- [ ] 建立 Worker API 測試路由。
-- [ ] 驗證同源 Cookie、Callback 及 API 路由。
+- [ ] 連接 GitHub 到 Cloudflare Builds。
+- [ ] 建立 Worker 測試部署。
+- [ ] 驗證正式 HTTPS Cookie、Callback 及 API 路由。
 
 ### C. Firebase / Firestore
 - [ ] 建立或確認 Firebase Project。
@@ -56,13 +61,10 @@
 - [ ] 上傳中斷後可查詢狀態並續傳，或明確重新啟動失敗工作階段。
 - [ ] Secret 不會暴露在前端、GitHub 或 Log。
 
-## Phase 1 — 專案骨架、登入與申請審核
+## Phase 1 — 正式登入、申請與審核
 
-- [ ] 建立 React + Vite + TypeScript 專案（若 Phase 0 沒有更佳決定）。
-- [ ] 建立 Cloudflare Pages / Worker 專案結構。
-- [ ] 實作 LINE Login Authorization Code Flow / OIDC。
-- [ ] 實作 Session、登出及 Session 撤銷。
-- [ ] 建立 `users`、`volunteerApplications`、`volunteers`、`admins`。
+- [ ] 實作正式 Session、登出及 Session 撤銷。
+- [ ] 建立 users、volunteerApplications、volunteers、admins。
 - [ ] 建立受控的第一位 super_admin 初始化程序。
 - [ ] 志工自行提交申請，預設 pending。
 - [ ] 管理員審核、核准及拒絕。
