@@ -1,0 +1,138 @@
+# 安全與權限規範（SECURITY）
+
+- 版本：V1.0 規劃
+- 更新日期：2026-12-02
+- 狀態：開發前規範；需隨實作及測試更新
+
+## 1. 安全原則
+
+- 身分驗證與業務授權分離。
+- 所有使用者均以 LINE Login 登入，但登入不代表取得志工或管理員資格。
+- 前端只負責呈現，所有敏感授權在 Cloudflare Worker 後端執行。
+- 預設拒絕（deny by default）。
+- 不把任何 Secret、Token、私鑰或完整 OAuth Credential 放進 GitHub。
+- 重要管理行為及權限變更必須留存 Audit Log。
+
+## 2. LINE Login 安全要求
+
+使用 LINE Login v2.1 / OpenID Connect：
+
+- 採 Authorization Code Flow。
+- 產生並驗證不可預測的 `state`，避免 CSRF。
+- 產生並驗證 `nonce`，避免 ID Token 重放。
+- 後端使用 Channel Secret 交換 authorization code。
+- 後端驗證 ID Token 的簽章、Issuer、Audience（Channel ID）、Nonce、Issued At 及 Expiration。
+- 使用 OIDC `sub` 作為 LINE 身分鍵。
+- 不信任瀏覽器傳來的 LINE UID、顯示名稱、角色或申請狀態。
+- V1 只要求必要的 `openid` 及 `profile` scope；如未來要 Email，需先確認 LINE 權限申請及實際業務必要性。
+
+若未來連接既有 Messaging API，LINE Login Channel 與 Messaging API Channel 應先確認屬於同一 Provider。LINE User ID 是 Provider 範圍的識別值，不可將跨 Provider 的 ID 視為同一人。
+
+## 3. 角色與申請權限
+
+### 志工申請者
+- 可提交及查看自己的申請。
+- 只能讀取自己的申請資料。
+- 不可讀取完整志工名冊、任務內部管理資訊、排班名單、出勤資料、照片資料或公告管理 API。
+
+### 已核准志工
+- 可讀取公開給已核准志工的任務、班次及公告。
+- 只能讀取自己的報名、班表、出勤及個人資料。
+- 僅可上傳到允許的任務／活動。
+- 不得修改自己的審核狀態或管理員角色。
+
+### 管理員
+- `admins` 文件由可信任的初始化程序或已授權管理員維護。
+- 任何建立／撤銷管理員權限的行為均須驗證操作者角色並寫入 Audit Log。
+- 不能因為使用者是第一位登入者、申請者或具有特定 LINE 名稱而自動成為管理員。
+
+### 超級管理員初始化
+- 第一位 super_admin 透過一次性的受控部署程序建立。
+- 初始化完成後移除或停用初始化機制。
+- 不允許公開 API 建立第一位管理員。
+
+## 4. Session / Cookie
+
+- Session ID 使用密碼學安全亂數產生。
+- Firestore 儲存 Session ID 雜湊值，不儲存原始值。
+- Cookie 設定 `HttpOnly`、`Secure`、`SameSite=Lax`；依實際網域架構調整 Path / Domain。
+- 設定絕對期限及閒置期限（實際時間待定）。
+- 登出、停用帳號、重要角色變更時撤銷相關 Session。
+- 寫入型 API 驗證 Origin 及 CSRF Token。
+- 同一網站與 API 優先採同源部署，避免寬鬆 CORS。
+
+## 5. Firestore 與 API
+
+- V1 前端不直接讀寫 Firestore。
+- Worker 對每個請求重新確認 Session、使用者狀態及資源存取權。
+- Firestore Security Rules 對未授權 Client 預設拒絕。
+- Worker 的 Service Account 權限採最小權限；伺服器端 Admin / REST 存取不能依賴 Client Security Rules 保護。
+- 不接受前端指定的 `role`、`isAdmin`、`approved`、`registeredCount` 等敏感值。
+- 限制查詢筆數、分頁大小及 API Rate Limit。
+- 避免錯誤訊息洩露帳號是否存在、資料庫路徑、Token 或內部設定。
+
+## 6. Google Drive OAuth
+
+- Google OAuth 採 Server-side Web Application flow。
+- OAuth Client Secret、Refresh Token 加密金鑰僅存 Cloudflare Secrets。
+- Refresh Token 儲存在加密後端資料，不存瀏覽器 Local Storage、Session Storage 或公開設定檔。
+- Access Token 僅在 Worker 記憶體內短暫使用。
+- 盡可能使用最小 scope（優先評估 `drive.file`）。
+- Google Drive OAuth 授權撤銷或 Refresh Token 失效時，停止上傳並提示管理者重新授權。
+- 不把 Google Drive Resumable Session URI 傳給使用者瀏覽器。
+- 不記錄 Authorization Header、Token、完整 Session URI 或照片二進位內容。
+- 上傳前檢查檔案大小、MIME type、副檔名及所屬活動權限；不能只相信瀏覽器提供的 MIME type。
+
+## 7. 環境變數與機密
+
+以下只列變數名稱，實際值必須由 Cloudflare Secrets 或安全部署設定注入：
+
+- `LINE_LOGIN_CHANNEL_ID`
+- `LINE_LOGIN_CHANNEL_SECRET`
+- `LINE_LOGIN_CALLBACK_URL`
+- `SESSION_HASH_SECRET`
+- `CSRF_SECRET`
+- `FIREBASE_PROJECT_ID`
+- `FIREBASE_SERVICE_ACCOUNT`（若使用此方式，內容以 Secret 注入）
+- `GOOGLE_OAUTH_CLIENT_ID`
+- `GOOGLE_OAUTH_CLIENT_SECRET`
+- `DRIVE_TOKEN_ENCRYPTION_KEY`
+- `APP_BASE_URL`
+
+實際命名依 Worker bindings 最終設計調整。GitHub 只保存 `.env.example` 的空值範本，不得保存真實值。
+
+## 8. 審核與 Audit Log
+
+以下動作必須留存紀錄：
+- 志工申請核准、拒絕、停用及恢復。
+- 管理員權限新增、變更及撤銷。
+- 任務及班次建立、修改、取消。
+- 管理員代排、取消或修改志工報名。
+- 出勤新增及修改。
+- 公告發布及下架。
+- 照片刪除或權限變更。
+- Google Drive 授權、重新授權及撤銷。
+
+## 9. 隱私與資料生命週期
+
+上線前必須補齊：
+- 隱私權告知及資料用途。
+- 申請表個資欄位的必要性。
+- 資料保存期限與刪除流程。
+- 志工退出／帳號停用流程。
+- 照片可見範圍、下載權限及刪除機制。
+- 管理員可查看的個資範圍。
+- 備份保護及還原演練。
+
+## 10. 上線前安全驗收
+
+- [ ] 未核准帳號無法呼叫志工專屬 API。
+- [ ] 志工無法讀取或修改他人的個人資料。
+- [ ] 志工無法竄改自己的申請狀態。
+- [ ] 一般管理員不能建立超級管理員。
+- [ ] 登出後 Session 即刻失效。
+- [ ] 過期、錯誤或重放的 LINE OAuth callback 無法建立 Session。
+- [ ] Google OAuth Token 不會出現在前端或 Log。
+- [ ] 越權下載照片會被拒絕。
+- [ ] 管理員敏感操作可追蹤。
+- [ ] Repository 無任何真實 Secret 或私鑰。
