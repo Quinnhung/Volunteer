@@ -60,9 +60,19 @@
 - Repository：`Quinnhung/Volunteer`
 - 預設分支：`main`
 - 初始 Repository 僅有基本 README，尚無網站程式碼。
-- 建議前端 React + Vite + TypeScript，部署於 Cloudflare Pages。
-- API 使用 Cloudflare Workers。
-- 具體框架與 Firestore Worker 存取方式應於 Phase 0 完成 POC 後定案。
+- 前端採 React + Vite + TypeScript。
+- 部署採 Cloudflare Workers Static Assets：同一 Worker 提供 SPA 靜態資產及 /api/*。
+- 使用 Cloudflare Vite Plugin 在本機以 Worker Runtime 執行 API。
+- 此決策取代原本 Pages + 獨立 API Worker 的拆分部署，減少同源 Cookie、CORS 與部署設定複雜度。
+- Firestore Worker 存取方式仍須於 Phase 0 完成 POC 後定案。
+
+## D-009：Phase 0 開發分支與程式骨架
+
+- 狀態：Accepted
+- 開發分支：phase-0/scaffold
+- 本分支建立 React + Vite + TypeScript 前端、Cloudflare Worker API、LINE Login PKCE 驗證 POC、環境範本及 Phase 0 Runbook。
+- POC 只確認 LINE 身分，尚未建立正式網站 Session，也未連接 Firestore 或授予志工／管理員角色。
+- 完成檢查後再以 Pull Request 合併至 main。
 
 ## 已被取代的舊方案
 
