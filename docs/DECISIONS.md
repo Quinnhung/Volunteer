@@ -132,7 +132,7 @@
 
 ## D-016：網站 Session
 
-- 狀態：Accepted（R04 實作，待實測）
+- 狀態：Accepted（2026-12-03 實測通過）
 - Cookie：使用 `__Host-vfs_session`，設定 HttpOnly、Secure、SameSite=Lax、Path=/，不設定 Domain。
 - Session ID 使用 32 bytes 密碼學安全亂數；原始值只放在瀏覽器 HttpOnly Cookie。
 - Firestore 以 `sessions/{HMAC-SHA256(SESSION_HASH_SECRET, "session:"+id)}` 保存 Session，不儲存原始 Session ID。
@@ -144,10 +144,7 @@
 
 ## D-017：第一位超級管理員初始化
 
-- 狀態：Accepted（R04 實作，待實測）
-- 初始化端點：`POST /api/dev/bootstrap-super-admin`。
-- 必須同時通過測試端點開關、Bearer `DEV_API_TOKEN`、Origin 與有效網站 Session。
-- 只有 `admins` collection 為空時可執行；系統已有任何管理員時不得再次初始化。
-- 以 `system/bootstrap` 文件的 `currentDocument: { exists: false }` 前置條件，確保初始化只能成功一次。
-- 一次寫入初始化紀錄、第一位 `super_admin` 管理員文件及 `auditLogs`。
-- 初始化完成後立即關閉 `DEV_ENDPOINTS_ENABLED`。
+- 狀態：Accepted（2026-12-03 完成）
+- 第一位 `super_admin` 由專案擁有者於 2026-12-03 在 Firebase 主控台手動建立 `admins/{專案擁有者的 LINE sub}` 與 `system/bootstrap`。
+- 原規劃的 `/api/dev/bootstrap-super-admin` 端點已於 R05 移除。
+- 之後新增或撤銷管理員，須由已登入的 `super_admin` 在網站內操作並寫入 `auditLogs`（Phase 1 實作）。

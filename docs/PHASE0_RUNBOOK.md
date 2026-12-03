@@ -131,30 +131,45 @@ GET /api/auth/line/diagnostics
 - 不將 Access Token 或 ID Token 傳回瀏覽器、不記錄 Token。
 - Callback 完成或失敗後清除 OAuth state Cookie。
 
-## 7. R04 正式 Session 與超級管理員初始化（待實測）
+## 7. 正式 Session 與超級管理員（2026-12-03 實測通過）
 
-R04 已實作以下功能，尚待 Cloudflare Production 環境實際驗證：
+R04 已完成正式 Session 與角色查詢實作，並於 2026-12-03 在 Cloudflare Production 實測：
 
-- LINE ID Token 驗證成功後，建立 Firestore 使用者資料及正式網站 Session。
-- Session Cookie 為 HttpOnly、Secure、SameSite=Lax、Path=/；絕對期限 30 天，閒置期限 14 天。
-- `GET /api/me` 從 Firestore 讀取使用者及角色，不信任前端角色資料。
-- `POST /api/auth/logout` 檢查 Origin 與 CSRF token，並撤銷 Session。
-- `POST /api/dev/bootstrap-super-admin` 受測試端點開關、Bearer Token、Origin 及有效 Session 保護，只能初始化一次。
+- LINE 登入後回到首頁，顯示登入者名稱及「尚未申請成為志工」：通過。
+- 重新整理首頁後仍維持登入：通過。
+- 登出與重新登入：通過（專案擁有者確認）。
+- Claude 以模擬 LINE／Firestore 執行 31 項 Session 測試，全部通過，涵蓋登入、Cookie 屬性、Session ID 雜湊儲存、/api/me 不外洩 sub、CSRF、Origin、登出、閒置與絕對期限，以及 Firestore 故障時不發 Cookie。
+- `POST /api/dev/bootstrap-super-admin` 實測回 404，測試端點開關／Token 設定未生效；因此改由專案擁有者在 Firebase 主控台手動初始化第一位 super_admin，完成後首頁顯示「超級管理員」：通過。
+- 初始化測試後，`DEV_ENDPOINTS_ENABLED` 已設為 `false`，`DEV_API_TOKEN` 已更換；R05 已移除初始化端點。
 
-尚待實作的項目包括志工申請及審核流程、其他業務 API 的完整權限中介層，以及登入速率限制。
+### 超級管理員手動初始化程序
+
+1. 專案擁有者先以 LINE 登入一次，讓 `users` 集合產生自己的文件。
+2. 在 Firebase 主控台最左欄 `(default)` 下選擇「新增集合」，集合 ID 輸入 `admins`。注意結尾有 s，且必須建立在根層，不能建在 `users` 文件底下。
+3. 文件 ID 使用 `users` 中專案擁有者自己的文件 ID。建立以下欄位：
+   - `lineSub`：string，值為專案擁有者的 LINE sub。
+   - `role`：string，值為 `super_admin`。
+   - `status`：string，值為 `active`。
+   - `grantedAt`：timestamp，填入建立時間。
+   - `grantedBy`：string，值為 `manual-console`。
+   - Firebase 主控台欄位值依型別輸入，不要在值外加引號。
+4. 在根層建立 `system` 集合，文件 ID 為 `bootstrap`，欄位如下：
+   - `completedAt`：timestamp，填入初始化完成時間。
+   - `completedBySub`：string，值為專案擁有者的 LINE sub。
+5. 回到網站重新整理，確認首頁顯示「超級管理員」。
+
+之後新增或撤銷管理員，改由已登入的 super_admin 在網站內操作並寫入 Audit Log（Phase 1 實作）。
 
 ## 8. 後續待實作項目
 
-LINE Login POC 已完成身分驗證；R04 已實作網站 Session 與角色查詢，尚待第 11 節實測。志工申請及管理員日常授權流程仍未完成。
+正式 Session、角色查詢及第一位 super_admin 初始化已實測完成。志工申請及管理員日常授權流程仍未完成。
 
 後續待實作：
 - 志工申請及管理員審核。
-- 管理員日常授權、角色變更及停權流程（R04 僅完成第一位 super_admin 初始化）。
+- 管理員日常授權、角色變更及停權流程（由 super_admin 在網站內操作並寫入 Audit Log）。
 - 其他業務 API 的完整權限中介層。
 - 所有寫入型業務 API 的 CSRF / Origin 檢查及登入速率限制。
 - 正式網域 Callback URL 及正式環境 Secrets 管理。
-
-完成第 11 節實測前，不要將 R04 程式視為正式登入已通過線上驗收。
 
 ## 9. Cloudflare 部署
 
@@ -200,7 +215,7 @@ Cloudflare 2026-12-02 Build 已完成 Bun install、typecheck、Vite build 及 W
 | LINE Token 交換 | 通過 | 成功取得並在後端使用 ID Token |
 | LINE ID Token Verify | 通過 | 顯示「LINE 身分驗證成功」 |
 | 手機瀏覽器登入 | 通過 | 2026-12-03 專案擁有者以手機實測 |
-| 正式網站 Session | 待測試 | R04 已實作，實測項目見第 11 節 |
+| 正式網站 Session | 通過 | 2026-12-03 實測，見第 11 節 |
 | Firestore | POC 通過 | Worker 連線及 transaction 已實測，見 docs/FIRESTORE_POC.md |
 
 ### 設定問題排除紀錄
@@ -212,27 +227,43 @@ Cloudflare 2026-12-02 Build 已完成 Bun install、typecheck、Vite build 及 W
 - 最終診斷：`channelIdPresent=true`、`channelSecretPresent=true`、`callbackUrlPresent=true`、`stateSecretPresent=true`、`stateSecretLengthValid=true`、`configured=true`。
 - 未在紀錄中保存任何 Secret 值。
 
-## 11. 正式 Session 測試
+## 11. 正式 Session 與超級管理員實測結果
+
+驗證日期：2026-12-03
+環境：Cloudflare Worker Production（workers.dev 測試網址）
+測試帳號：專案擁有者的實際 LINE 帳號；不記錄 LINE sub、Token 或個人識別資訊。
 
 ### Cloudflare 設定
 
-新增以下 Production Secret：
+- `SESSION_HASH_SECRET` 已設定為 Cloudflare Production Secret（至少 32 字元）。
+- 測試完成後 `DEV_ENDPOINTS_ENABLED=false`，且 `DEV_API_TOKEN` 已更換。
+- R05 已移除 `POST /api/dev/bootstrap-super-admin` 初始化端點。
 
-- `SESSION_HASH_SECRET`：Secret，至少 32 字元，使用獨立隨機值；不得與 LINE OAuth State Secret 共用，也不可寫入 repo 或 Log。
+### 專案擁有者實際測試
 
-超級管理員初始化測試期間，需暫時將既有 `DEV_ENDPOINTS_ENABLED` 設為 `true`，完成後立即改回 `false` 並重新部署。初始化端點仍須提供正確 Bearer Token、同源 Origin 與有效 Session。
-
-### 測試項目
-
-| 測試項目 | 預期結果 | 結果 |
+| 測試項目 | 結果 | 備註 |
 |---|---|---|
-| LINE 登入後首頁顯示名稱與身分 | 顯示登入者名稱及 Firestore 判定角色 | 待測試 |
-| 重新整理首頁 | 仍維持登入狀態 | 待測試 |
-| 登出 | Session 撤銷並回到未登入狀態 | 待測試 |
-| 超級管理員初始化 | 第一次成功，回傳角色 super_admin | 待測試 |
-| 第二次初始化 | 回傳 `ALREADY_BOOTSTRAPPED` | 待測試 |
-| 測試完成後關閉端點 | `DEV_ENDPOINTS_ENABLED=false`，端點回 404 | 待測試 |
+| LINE 登入後首頁顯示名稱與身分 | 通過 | 顯示登入者名稱及「尚未申請成為志工」 |
+| 重新整理首頁 | 通過 | 重新整理後維持登入 |
+| 登出與重新登入 | 通過 | 專案擁有者確認通過 |
+| bootstrap 初始化端點 | 404 | 測試端點開關／Token 設定未生效；後續改採 Firebase 主控台手動初始化 |
+| Firebase 主控台手動初始化 | 通過 | 建立 admins 與 system/bootstrap 後，首頁顯示「超級管理員」 |
+| 測試後關閉開發端點 | 通過 | `DEV_ENDPOINTS_ENABLED=false`，`DEV_API_TOKEN` 已更換 |
+
+### Claude 模擬測試
+
+Claude 以模擬 LINE／Firestore 執行 31 項 Session 測試，全部通過，涵蓋：
+- 登入與 Cookie 屬性。
+- Firestore 不保存原始 Session ID。
+- `/api/me` 不外洩 sub。
+- CSRF、Origin 與登出。
+- 14 天閒置期限及 30 天絕對期限。
+- Firestore 故障時不發出 Session Cookie。
+
+### 超級管理員初始化方式
+
+第一位 super_admin 已依第 7 節「超級管理員手動初始化程序」由專案擁有者在 Firebase 主控台建立。原規劃的初始化端點已於 R05 移除。
 
 ## 12. 下一步
 
-先依本手冊第 11 節完成正式 Session 與第一位 super_admin 初始化的 Cloudflare Production 實測，再由 Claude 指派後續工作。Firestore 連線與交易 POC 已完成；正式業務資料結構及志工流程仍依 `docs/ROADMAP.md` 規劃。
+正式 Session 與第一位 super_admin 初始化已於 2026-12-03 完成實測；後續依 Claude 最新指示執行。Firestore 連線與交易 POC 已完成；正式業務資料結構及志工流程仍依 `docs/ROADMAP.md` 規劃。

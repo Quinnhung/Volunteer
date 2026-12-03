@@ -219,6 +219,16 @@ Drive Session URI 視為敏感資料，只能由 Worker 存取，禁止回傳前
 
 記錄操作者、操作類型、目標文件、時間、結果及必要的修改摘要。避免記錄密碼、Token、完整個資或照片內容。
 
+
+### 3.15 system/bootstrap
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| completedAt | timestamp | 第一次超級管理員初始化完成時間 |
+| completedBySub | string | 執行初始化者的 LINE sub |
+
+第一位 super_admin 初始化的完成紀錄，2026-12-03 由專案擁有者在 Firebase 主控台手動建立。原初始化端點已於 R05 移除，之後不得再提供重新初始化的途徑。
+
 ## 4. 重要索引（待實作時確認）
 
 - shifts：status + startAt
@@ -249,11 +259,4 @@ Drive Session URI 視為敏感資料，只能由 Worker 存取，禁止回傳前
 
 申請資料、聯絡資訊、出勤紀錄及照片皆可能包含個人資料。正式上線前需決定資料保存期限、刪除或匿名化流程、管理員可見範圍及使用者個資告知內容。
 
-### 3.15 system/bootstrap
 
-| 欄位 | 型別 | 說明 |
-|---|---|---|
-| completedAt | timestamp | 第一次超級管理員初始化完成時間 |
-| completedBySub | string | 執行初始化者的 LINE sub |
-
-此文件只能建立一次；以 Firestore 寫入前置條件 `currentDocument: { exists: false }` 防止重複初始化。

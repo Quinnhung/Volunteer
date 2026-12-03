@@ -208,3 +208,31 @@ Volunteer Flow Sync 是一套純網頁志工管理平台，約 20–30 位初期
 - 更新 `src/App.tsx` 與 `src/styles.css`，首頁顯示登入者與角色、提供登出。
 - 更新 DECISIONS、SECURITY、DATA_MODEL、PHASE0_RUNBOOK、ROADMAP、HANDOFF_PROMPT 及 `.env.example`。
 - 本次尚未執行 typecheck、build 或 Cloudflare Production 實測；需由 Claude 審查及專案擁有者完成實際環境驗證。
+
+## 13. 2026-12-03 Session 實測與 R05
+
+### 專案擁有者 Cloudflare Production 實測
+
+- LINE 登入後回到首頁，顯示登入者名稱與「尚未申請成為志工」：通過。
+- 重新整理首頁後維持登入：通過。
+- 登出與重新登入：通過（原始回報漏填結果，經專案擁有者確認後於 R05-1 補記）。
+- `POST /api/dev/bootstrap-super-admin` 實測回 404，測試端點開關／Token 設定未生效。
+- 因初始化端點無法使用，專案擁有者改在 Firebase 主控台手動建立 admins 文件及根層 system/bootstrap；完成後首頁顯示「超級管理員」：通過。
+- 測試後 `DEV_ENDPOINTS_ENABLED` 已改回 `false`，`DEV_API_TOKEN` 已更換。
+
+### Claude Session 模擬測試
+
+Claude 以模擬 LINE／Firestore 執行 31 項 Session 測試，全部通過，涵蓋登入、Cookie 屬性、不保存原始 Session ID、`/api/me` 不外洩 sub、CSRF、Origin、登出、14 天閒置期限、30 天絕對期限，以及 Firestore 故障時不發 Cookie。
+
+### R05 程式與文件變更
+
+- T1：從 `worker/dev-poc.ts` 移除 `handleBootstrapSuperAdmin()`、`randomAuditId()` 及 `/api/dev/bootstrap-super-admin` 路由；health、race、DELETE race 與 `isAuthorized()` 保持不變。
+- T2：`worker/session.ts` 的 `readSession()` 更新 `lastSeenAt` 與 `revokeSession()` 寫入均加入 `currentDocument: { exists: true }`，避免文件遭刪除後意外建立殘缺文件。
+- T3：更新 D-016／D-017、Runbook、Roadmap、Security、Development Log、Handoff Prompt 及 README，記錄實測結果、手動初始化程序及 Phase 0 驗收完成狀態。
+- 第一位 super_admin 已由 Firebase 主控台建立；新增或撤銷管理員改由 Phase 1 網站功能處理，並寫入 Audit Log。
+
+### Claude 複查（R05）
+
+- worker/ 變更正確；以 npm 10.9.2 執行 npm ci、typecheck、build、wrangler deploy --dry-run 皆通過。
+- 模擬測試全部通過：Firestore／JWT／交易 23 項、Session 37 項（含初始化端點回 404、Session 文件讀取後被刪除時不建立殘缺文件）。
+- R05-1：補記登出實測，並修正 Runbook、Handoff Prompt、Data Model 中的過時文字。

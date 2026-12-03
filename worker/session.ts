@@ -143,6 +143,7 @@ export async function readSession(
           fields: toFields({ lastSeenAt: new Date(now) }),
         },
         updateMask: { fieldPaths: ["lastSeenAt"] },
+        currentDocument: { exists: true },
       }]);
     } catch {
       // A failed activity timestamp update must not invalidate an otherwise valid session.
@@ -162,5 +163,6 @@ export async function revokeSession(
       fields: toFields({ revokedAt: new Date() }),
     },
     updateMask: { fieldPaths: ["revokedAt"] },
+    currentDocument: { exists: true },
   }]);
 }
