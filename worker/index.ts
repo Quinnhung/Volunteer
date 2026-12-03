@@ -1,6 +1,7 @@
 import type { Env } from "./env";
 import { handleDevRequest } from "./dev-poc";
 import { handleDriveRequest } from "./drive";
+import { handlePhotoRequest } from "./photos";
 import { handleLogout, handleMe } from "./auth-api";
 import { getFirestoreContext } from "./gcp";
 import { batchGet, commit, toFields } from "./firestore";
@@ -415,6 +416,11 @@ export default {
     if (url.pathname.startsWith("/api/admin/drive/")) {
       const driveResponse = await handleDriveRequest(request, env, url);
       if (driveResponse) return driveResponse;
+    }
+
+    if (url.pathname.startsWith("/api/photos/")) {
+      const photoResponse = await handlePhotoRequest(request, env, url);
+      if (photoResponse) return photoResponse;
     }
 
     if (url.pathname.startsWith("/api/dev/")) {
