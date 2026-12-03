@@ -52,6 +52,8 @@
 - [x] 建立 Worker 測試部署。
 - [x] 驗證 workers.dev HTTPS、Cookie、Callback 及 API 路由。
 - [x] 在 wrangler.jsonc 設定 `keep_vars: true`，避免部署時覆蓋 Dashboard 設定的明文 Variables。
+- [x] 加入 package-lock.json，Cloudflare 依 lockfile 安裝（R01）
+- [ ] PR #1 合併時將 Cloudflare production branch 改為 main
 - [ ] 決定及設定正式自訂網域（目前使用 workers.dev 網址）。
 - [ ] 正式上線前檢查是否移除或限制 `/api/auth/line/diagnostics`。
 
@@ -101,6 +103,8 @@
 - [ ] 建立不同角色的首頁及 API 權限。
 - [ ] 完成待審帳號越權測試。
 - [ ] 完成 CSRF / Origin 檢查、登入速率限制及 Session 安全測試。
+- [ ] 靜態資產安全標頭（public/_headers：CSP、frame-ancestors、Referrer-Policy 等）
+- [ ] 評估字型載入方式（目前 styles.css 以 @import 載入 Google Fonts）
 
 ## Phase 2 — 任務、班次與先搶先贏排班
 

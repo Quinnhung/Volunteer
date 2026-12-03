@@ -29,8 +29,6 @@
 - [Phase 0 開發與驗證手冊](docs/PHASE0_RUNBOOK.md)
 - [開發歷程紀錄](docs/DEVELOPMENT_LOG.md)
 - [新對話交接 Prompt](docs/HANDOFF_PROMPT.md)
-- [開發歷程紀錄](docs/DEVELOPMENT_LOG.md)
-- [新對話交接 Prompt](docs/HANDOFF_PROMPT.md)
 
 ## 專案技術
 

@@ -89,6 +89,20 @@
 - 成功頁只表示 LINE 身分已驗證；不得視為網站正式 Session，也不代表志工或管理員角色已授予。
 - 正式 Session、Firestore 使用者查詢及角色授權仍待開發。
 
+## D-012：main 為正式部署分支
+
+- 狀態：Accepted（PR #1 合併時生效）
+- 決策：PR #1 合併後，Cloudflare Workers Builds 的 production branch 由 `phase-0/scaffold` 改為 `main`。
+- 新功能一律從 `main` 建立功能分支（例如 `phase-0/firestore-poc`），經 Pull Request 與 Claude 審查後合併。
+- 不直接 commit 到 `main`；唯一例外是專案擁有者上傳 `claude/` 內的審查指示文件。
+
+## D-013：鎖定依賴版本
+
+- 狀態：Accepted
+- 決策：提交 `package-lock.json`，Cloudflare 建置依 lockfile 安裝（npm ci）。
+- `@types/node` 明列為 devDependency（`^22.20.7`），解決 vite optional peer 與 wrangler 相依套件的版本衝突，否則 `npm ci` 會失敗。
+- 修改依賴時，`package.json` 與 `package-lock.json` 必須在同一個 commit 一起更新。
+
 ## 已被取代的舊方案
 
 | 舊方案 | 新方案 |

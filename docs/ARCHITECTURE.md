@@ -1,8 +1,8 @@
-# 系統架構（ARCHITECTURE）.3
+# 系統架構（ARCHITECTURE）
 
-- 版本：V1.1 Phase 0 scaffold
-- 更新日期：2026-12-02
-- 狀態：專案骨架已建立；外部服務仍待驗證
+- 版本：V1.2 Phase 0 LINE Login POC verified
+- 更新日期：2026-12-03
+- 狀態：LINE Login POC 已完成真實帳號驗證；Firestore 與 Google Drive 待串接
 
 ## 1. 架構目標
 

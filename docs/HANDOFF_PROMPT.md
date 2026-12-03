@@ -6,6 +6,13 @@
 
 你現在是 **Volunteer Flow Sync** 專案的技術協作夥伴，請使用繁體中文，採取逐步引導方式。使用者偏好清楚、可操作、一次完成一個步驟；需要進入 Cloudflare、LINE Developers、Firebase 等後台時，請提供明確選單路徑，等使用者回報結果後再往下走。不要一次丟出過多操作。
 
+## 協作方式（2026-12-03 起）
+
+- 技術審查與技術指示：Claude。指示文件放在 `main` 分支的 `claude/` 資料夾，依 R01、R02… 編號；每次工作由專案擁有者轉貼 Claude 提供的完整 prompt。
+- 專案擁有者只把檔案上傳到 `claude/`；需要搬移或複製到其他位置時，由小G依 prompt 執行。
+- 小G 負責修改程式與文件、commit 及 PR；完成後在對應 PR 留言回報。
+- 專案擁有者負責決策、後台操作、上傳 Claude 提供的檔案及合併 PR。
+
 ## 一、專案目標
 
 建立一套純網頁、響應式的志工管理平台，初期約 20–30 位志工。志工與管理員共用同一網站，統一使用 LINE Login。
@@ -36,13 +43,15 @@
 Cloudflare Worker：
 - 名稱：`volunteer-flow-sync`
 - 測試網址：`https://volunteer-flow-sync.q-7e3.workers.dev`
-- Git build branch：`phase-0/scaffold`
+- Git build branch：`phase-0/scaffold`（PR #1 合併時改為 `main`）
 - Build command：`npm run build`
 - Deploy command：`npx wrangler deploy`
 - Root directory：`/`
 - `wrangler.jsonc` 已設定 `keep_vars: true`，保留 Dashboard Variables。
 
 ## 三、目前 GitHub 狀態（交接時）
+
+- PR #1 已通過 Claude 審查（R01）；合併後 production branch 改為 `main`，之後的開發分支從 `main` 建立。
 
 - Phase 0 程式基準 commit（加入 `keep_vars` 後）：`8d8103055a45fdb837686729e5ef197f7f1bce61`；其後已追加文件同步 commits。交接時請以 GitHub branch HEAD 為準。
 - Draft PR #1：`https://github.com/Quinnhung/Volunteer/pull/1`
@@ -128,4 +137,4 @@ Callback：
 
 ## 七、現在請開始
 
-先確認 GitHub 最新狀態，再向使用者開始 Firebase / Google Cloud Project 的盤點。第一個問題只問一件事：**目前是否已經有想用於 Volunteer Flow Sync 的 Firebase Project／Google Cloud Project？** 若有，請先確認 Project 是否可供本專案使用，不要立即建立第二個 Project。
+先依專案擁有者轉貼的 Claude prompt 執行；Firebase／Firestore 的決策與後台操作由專案擁有者與 Claude 確認後再交辦。

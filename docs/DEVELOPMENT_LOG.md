@@ -42,7 +42,7 @@ Volunteer Flow Sync 是一套純網頁志工管理平台，約 20–30 位初期
 - PR #1 仍為 Open / Draft，尚未合併。應先完成後續程式碼檢查與測試，再決定是否合併。
 - Cloudflare Worker：`volunteer-flow-sync`
 - 測試網址：`https://volunteer-flow-sync.q-7e3.workers.dev`
-- Cloudflare Git build branch 設為 `phase-0/scaffold`；Build command `npm run build`，Deploy command `npx wrangler deploy`，Root directory `/`。
+- Cloudflare Git build branch 設為 `phase-0/scaffold`（PR #1 合併時改為 `main`）；Build command `npm run build`，Deploy command `npx wrangler deploy`，Root directory `/`。
 - `wrangler.jsonc` 已加入 `keep_vars: true`，保留 Dashboard 明文 Variables。
 
 注意：上述是 2026-12-03 交接時的已知狀態。繼續工作前應重新檢查 GitHub PR、分支 HEAD 與 Cloudflare 最新 Deployment，不可假設狀態未變。
@@ -145,3 +145,11 @@ Volunteer Flow Sync 是一套純網頁志工管理平台，約 20–30 位初期
 - LINE Login 成功不等於網站登入，也不代表角色授權。
 - Firestore 角色判斷必須在 Worker 後端執行，不能信任前端傳入的 role。
 - 每次更改部署設定後，重新確認實際 Worker 診斷與最新 Deployment。
+
+
+## 9. 2026-12-03 Claude 技術審查 R01
+
+- 審查對象：PR #1（HEAD `b98e9e8`）；結論：程式碼通過，可合併。
+- Claude 驗證：`npm install`／typecheck／build、`wrangler deploy --dry-run` 通過；線上 `/api/health`、diagnostics、LINE 登入導向（PKCE S256、`__Host-` Cookie）正常；與 main 試合併無衝突。
+- lockfile：原本沒有 lockfile；直接產生的 lockfile 會因 vite optional peer `@types/node` 與 wrangler→cloudflare SDK 的 `@types/node@18` 衝突導致 `npm ci` 失敗；以明列 `@types/node ^22.20.7` 解決，並以 npm 10.9.2 驗證 `npm ci` 與 build 通過。
+- 分支策略：見 D-012；PR #1 合併時 Cloudflare production branch 由 `phase-0/scaffold` 改為 `main`，後續功能分支從 `main` 建立。

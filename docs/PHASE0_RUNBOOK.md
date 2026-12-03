@@ -161,7 +161,8 @@ npm run deploy
 
 目前 Cloudflare Git 部署設定：
 - Repository：`Quinnhung/Volunteer`
-- Branch：`phase-0/scaffold`
+- Branch：`phase-0/scaffold`（PR #1 合併時改為 `main`）
+- 依賴安裝：依 `package-lock.json`（npm ci）
 - Build command：`npm run build`
 - Deploy command：`npx wrangler deploy`
 - Root directory：`/`
