@@ -9,7 +9,8 @@ import {
   rollback,
   toFields,
 } from "./firestore";
-import { getAccessToken, parseServiceAccount } from "./google-auth";
+import { getFirestoreContext } from "./gcp";
+import { isSessionConfigured, readSession } from "./session";
 
 const encoder = new TextEncoder();
 const JSON_HEADERS = {
@@ -64,13 +65,8 @@ function errorResponse(error: unknown): Response {
   return json({ error: "INTERNAL_ERROR" }, 500);
 }
 
-async function firestoreContext(env: Env): Promise<{ projectId: string; token: string }> {
-  const account = parseServiceAccount(env.GCP_SERVICE_ACCOUNT_JSON);
-  return { projectId: account.projectId, token: await getAccessToken(account) };
-}
-
 async function handleHealth(env: Env): Promise<Response> {
-  const ctx = await firestoreContext(env);
+  const ctx = await getFirestoreContext(env);
   const wroteAt = new Date();
   await commit(ctx, [{
     update: {
