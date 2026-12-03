@@ -27,6 +27,8 @@
 - [開發路線圖 ROADMAP](docs/ROADMAP.md)
 - [決策紀錄 DECISIONS](docs/DECISIONS.md)
 - [Phase 0 開發與驗證手冊](docs/PHASE0_RUNBOOK.md)
+- [開發歷程紀錄](docs/DEVELOPMENT_LOG.md)
+- [新對話交接 Prompt](docs/HANDOFF_PROMPT.md)
 
 ## 專案技術
 
@@ -79,7 +81,7 @@ npm run deploy
 - [x] Phase 0 React + Vite + Worker 專案骨架
 - [x] Worker 健康檢查 API
 - [x] LINE Login OAuth / PKCE / ID Token 驗證 POC
-- [ ] 實際 LINE Channel 設定與端到端測試
+- [x] 實際 LINE Channel 設定與端到端身分驗證測試
 - [ ] 正式 Session 與角色驗證
 - [ ] Firestore 串接
 - [ ] 志工申請及管理員審核
