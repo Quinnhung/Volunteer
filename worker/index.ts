@@ -1,5 +1,6 @@
 import type { Env } from "./env";
 import { handleDevRequest } from "./dev-poc";
+import { handleDriveRequest } from "./drive";
 import { handleLogout, handleMe } from "./auth-api";
 import { getFirestoreContext } from "./gcp";
 import { batchGet, commit, toFields } from "./firestore";
@@ -409,6 +410,11 @@ export default {
 
     if (url.pathname === "/api/auth/logout" && request.method === "POST") {
       return handleLogout(request, env, url);
+    }
+
+    if (url.pathname.startsWith("/api/admin/drive/")) {
+      const driveResponse = await handleDriveRequest(request, env, url);
+      if (driveResponse) return driveResponse;
     }
 
     if (url.pathname.startsWith("/api/dev/")) {

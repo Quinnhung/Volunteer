@@ -7,4 +7,9 @@ export interface Env {
   DEV_ENDPOINTS_ENABLED?: string;
   DEV_API_TOKEN?: string;
   SESSION_HASH_SECRET?: string;
+  GOOGLE_OAUTH_CLIENT_ID?: string;
+  GOOGLE_OAUTH_CLIENT_SECRET?: string;
+  GOOGLE_OAUTH_CALLBACK_URL?: string;
+  DRIVE_TOKEN_ENCRYPTION_KEY?: string;
+  DRIVE_OWNER_EMAIL?: string;
 }
