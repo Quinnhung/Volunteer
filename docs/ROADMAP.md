@@ -64,6 +64,7 @@
 - [x] 啟用 Firestore Native mode。
 - [x] 設計 Worker 認證方式（REST + 服務帳號 JWT）。
 - [x] 建立最小權限服務帳號（roles/datastore.user）。
+- [x] 設定 Security Rules 拒絕 Client 存取。
 - [ ] 將必要憑證以 Cloudflare Secret 安全保存，不提交 GitHub、不放前端。
 - [ ] 驗證 Worker 可讀寫測試文件。
 - [ ] 驗證 transaction 及併發搶名額 POC。

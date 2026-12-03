@@ -193,7 +193,13 @@ async function handleRace(request: Request, env: Env): Promise<Response> {
   let input: { capacity?: unknown; attempts?: unknown } = {};
   try {
     const raw = await request.text();
-    if (raw.trim()) input = JSON.parse(raw) as typeof input;
+    if (raw.trim()) {
+      const parsed: unknown = JSON.parse(raw);
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        return json({ error: "INVALID_INPUT" }, 400);
+      }
+      input = parsed as { capacity?: unknown; attempts?: unknown };
+    }
   } catch {
     return json({ error: "INVALID_INPUT" }, 400);
   }
