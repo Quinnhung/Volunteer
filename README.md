@@ -2,8 +2,8 @@
 
 純網頁志工管理平台：以 LINE Login 作為所有使用者的登入方式，集中管理志工申請、任務排班、報名、出勤、公告及活動照片。
 
-> **目前狀態：Phase 0 專案骨架已建立，LINE Login POC 等待外部 Channel 設定與實測。**  
-> 正式的使用者 Session、志工審核、Firestore 及 Google Drive 串接尚未實作。
+> **目前狀態：Phase 0 專案骨架已部署，LINE Login 真實帳號端到端身分驗證已通過。**  
+> 正式網站 Session、Firestore、志工申請審核及 Google Drive 尚未實作。
 
 ## V1 已確認決策
 
@@ -27,6 +27,8 @@
 - [開發路線圖 ROADMAP](docs/ROADMAP.md)
 - [決策紀錄 DECISIONS](docs/DECISIONS.md)
 - [Phase 0 開發與驗證手冊](docs/PHASE0_RUNBOOK.md)
+- [開發歷程紀錄](docs/DEVELOPMENT_LOG.md)
+- [新對話交接 Prompt](docs/HANDOFF_PROMPT.md)
 - [開發歷程紀錄](docs/DEVELOPMENT_LOG.md)
 - [新對話交接 Prompt](docs/HANDOFF_PROMPT.md)
 
