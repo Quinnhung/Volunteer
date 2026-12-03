@@ -14,6 +14,26 @@ type MeState = "checking" | "ready" | "error";
 type DriveStatus = { configured: boolean; connected: boolean; status: string; connectedEmail: string | null; folderName: string | null; folderId: string | null; connectedAt: string | null };
 type PhotoTask = { file: File; key: string; date: string; id?: string; sent: number; state: string; error?: string };
 
+type ApplicationMe = {
+  status: "none" | "pending" | "approved" | "rejected";
+  realName: string | null;
+  appliedAt: string | null;
+  rejectedCount: number;
+  lastRejectedAt: string | null;
+};
+type AdminApplication = {
+  id: string;
+  realName: string;
+  displayName: string;
+  status: "pending" | "approved" | "rejected";
+  appliedAt: string | null;
+  reviewedAt: string | null;
+  reviewNote: string;
+  rejectedCount: number;
+  lastRejectedAt: string | null;
+};
+type AdminApplicationFilter = "pending" | "approved" | "rejected" | "all";
+
 type MeResponse =
   | { authenticated: false }
   | {
@@ -53,6 +73,19 @@ export default function App() {
   const [photoTasks, setPhotoTasks] = useState<PhotoTask[]>([]);
   const [photoErrors, setPhotoErrors] = useState<string[]>([]);
   const [photoBusy, setPhotoBusy] = useState(false);
+  const [applicationInfo, setApplicationInfo] = useState<ApplicationMe | null>(null);
+  const [applicationLoading, setApplicationLoading] = useState(false);
+  const [applicationName, setApplicationName] = useState("");
+  const [applicationConsent, setApplicationConsent] = useState(false);
+  const [applicationSubmitting, setApplicationSubmitting] = useState(false);
+  const [applicationError, setApplicationError] = useState("");
+  const [adminFilter, setAdminFilter] = useState<AdminApplicationFilter>("pending");
+  const [adminApplications, setAdminApplications] = useState<AdminApplication[]>([]);
+  const [adminApplicationsLoading, setAdminApplicationsLoading] = useState(false);
+  const [adminApplicationsError, setAdminApplicationsError] = useState("");
+  const [reviewNotes, setReviewNotes] = useState<Record<number, string>>({});
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const [reviewError, setReviewError] = useState("");
 
   const refreshMe = useCallback(async () => {
     try {
@@ -79,6 +112,99 @@ export default function App() {
       window.history.replaceState({}, "", nextUrl);
     }
   }, []);
+
+  const refreshApplication = useCallback(async () => {
+    setApplicationLoading(true);
+    setApplicationError("");
+    try {
+      const response = await fetch("/api/applications/me", { credentials: "same-origin" });
+      const result = await response.json() as ApplicationMe & { error?: string };
+      if (!response.ok) throw new Error(result.error ?? "APPLICATION_STATUS_FAILED");
+      setApplicationInfo(result);
+      if (result.status === "rejected") setApplicationName(result.realName ?? "");
+      else if (result.status === "none") setApplicationName("");
+      setApplicationConsent(false);
+    } catch (error) {
+      setApplicationError(error instanceof Error ? error.message : "APPLICATION_STATUS_FAILED");
+    } finally {
+      setApplicationLoading(false);
+    }
+  }, []);
+
+  const loadAdminApplications = useCallback(async () => {
+    setAdminApplicationsLoading(true);
+    setAdminApplicationsError("");
+    try {
+      const response = await fetch("/api/admin/applications?status=" + adminFilter, { credentials: "same-origin" });
+      const result = await response.json() as { items?: AdminApplication[]; error?: string };
+      if (!response.ok || !Array.isArray(result.items)) throw new Error(result.error ?? "APPLICATION_LIST_FAILED");
+      setAdminApplications(result.items);
+    } catch (error) {
+      setAdminApplicationsError(error instanceof Error ? error.message : "APPLICATION_LIST_FAILED");
+      setAdminApplications([]);
+    } finally {
+      setAdminApplicationsLoading(false);
+    }
+  }, [adminFilter]);
+
+  useEffect(() => {
+    if (!account?.authenticated || account.roles.volunteer !== null) {
+      setApplicationInfo(null);
+      return;
+    }
+    void refreshApplication();
+  }, [account?.authenticated, account?.roles.volunteer, refreshApplication]);
+
+  useEffect(() => {
+    if (!account?.authenticated || !account.roles.admin) {
+      setAdminApplications([]);
+      return;
+    }
+    void loadAdminApplications();
+  }, [account?.authenticated, account?.roles.admin, loadAdminApplications]);
+
+  async function submitApplication() {
+    if (!account?.authenticated || !applicationConsent || !applicationName.trim()) return;
+    setApplicationSubmitting(true);
+    setApplicationError("");
+    try {
+      const response = await fetch("/api/applications", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": account.csrfToken },
+        credentials: "same-origin",
+        body: JSON.stringify({ realName: applicationName, consent: applicationConsent }),
+      });
+      const result = await response.json() as { status?: string; error?: string };
+      if (!response.ok) throw new Error(result.error ?? "APPLICATION_SUBMIT_FAILED");
+      await refreshMe();
+      await refreshApplication();
+    } catch (error) {
+      setApplicationError(error instanceof Error ? error.message : "APPLICATION_SUBMIT_FAILED");
+    } finally {
+      setApplicationSubmitting(false);
+    }
+  }
+
+  async function reviewApplication(id: string, decision: "approve" | "reject", note: string) {
+    if (!account?.authenticated || reviewBusy) return;
+    setReviewBusy(true);
+    setReviewError("");
+    try {
+      const response = await fetch("/api/admin/applications/" + encodeURIComponent(id) + "/" + decision, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": account.csrfToken },
+        credentials: "same-origin",
+        body: JSON.stringify({ note }),
+      });
+      const result = await response.json() as { status?: string; error?: string };
+      if (!response.ok) throw new Error(result.error ?? "APPLICATION_REVIEW_FAILED");
+      await loadAdminApplications();
+    } catch (error) {
+      setReviewError(error instanceof Error ? error.message : "APPLICATION_REVIEW_FAILED");
+    } finally {
+      setReviewBusy(false);
+    }
+  }
 
   useEffect(() => {
     if (!account?.authenticated || account.roles.admin !== "super_admin") {
@@ -371,6 +497,79 @@ export default function App() {
                 登出
               </button>
               {logoutError ? <p className="logout-error" role="alert">{logoutError}</p> : null}
+              {account.roles.volunteer === null ? (
+                <section className="drive-panel application-panel" aria-label="志工申請">
+                  <h3>志工申請</h3>
+                  {applicationLoading ? <p className="drive-detail">正在載入申請狀態…</p> : null}
+                  {applicationError ? <p className="logout-error" role="alert">{applicationError}</p> : null}
+                  {applicationInfo?.status === "pending" ? (
+                    <>
+                      <p className="drive-detail">申請已送出，等待管理員審核。</p>
+                      <p className="drive-detail">送出時間：{applicationInfo.appliedAt ? new Date(applicationInfo.appliedAt).toLocaleString("zh-TW", { timeZone: "Asia/Taipei" }) : "—"}</p>
+                    </>
+                  ) : null}
+                  {applicationInfo && (applicationInfo.status === "none" || applicationInfo.status === "rejected") ? (
+                    <>
+                      {applicationInfo.status === "rejected" ? <p className="logout-error">您先前的申請未通過，可以修改後重新送出。</p> : null}
+                      <label className="drive-detail application-field">真實姓名
+                        <input className="application-input" type="text" maxLength={30} value={applicationName} onChange={event => setApplicationName(event.target.value)} />
+                      </label>
+                      <p className="application-privacy">本平台僅蒐集您的真實姓名與 LINE 顯示名稱、LINE 帳號識別碼，用於確認志工身分、排班聯繫及服務紀錄，不會提供給第三方。資料保存在本平台的雲端資料庫，您可以隨時聯絡管理員查詢、更正或刪除您的資料。</p>
+                      <label className="application-consent">
+                        <input type="checkbox" checked={applicationConsent} onChange={event => setApplicationConsent(event.target.checked)} />
+                        <span>我已閱讀並同意上述個人資料蒐集說明</span>
+                      </label>
+                      <button className="drive-button" type="button" disabled={!applicationConsent || !applicationName.trim() || applicationSubmitting} onClick={submitApplication}>
+                        {applicationSubmitting ? "送出中…" : "送出志工申請"}
+                      </button>
+                    </>
+                  ) : null}
+                </section>
+              ) : null}
+              {account.roles.admin === "super_admin" || account.roles.admin === "admin" ? (
+                <section className="drive-panel application-review-panel" aria-label="志工申請審核">
+                  <h3>志工申請審核</h3>
+                  <p className="drive-detail">請對照您的志工名冊後再核准。</p>
+                  <div className="application-filters">
+                    {([
+                      ["pending", "待審核"],
+                      ["approved", "已核准"],
+                      ["rejected", "未通過"],
+                      ["all", "全部"],
+                    ] as Array<[AdminApplicationFilter, string]>).map(([value, label]) => (
+                      <button className={"drive-button" + (adminFilter === value ? " application-filter-active" : "")} type="button" key={value} onClick={() => { setAdminFilter(value); setReviewNotes({}); }}>{label}</button>
+                    ))}
+                  </div>
+                  {adminApplicationsError ? <p className="logout-error" role="alert">{adminApplicationsError}</p> : null}
+                  {reviewError ? <p className="logout-error" role="alert">{reviewError}</p> : null}
+                  {adminApplicationsLoading ? <p className="drive-detail">載入申請清單中…</p> : adminApplications.length === 0 ? (
+                    <p className="drive-detail">目前沒有資料</p>
+                  ) : adminApplications.map((item, index) => (
+                    <div className="application-review-item" key={item.id}>
+                      <p className="application-person"><strong>{item.realName}</strong><span>{item.displayName || "未提供 LINE 顯示名稱"}</span></p>
+                      <p className="drive-detail">申請時間：{item.appliedAt ? new Date(item.appliedAt).toLocaleString("zh-TW", { timeZone: "Asia/Taipei" }) : "—"}</p>
+                      <p className="drive-detail">狀態：{item.status === "pending" ? "待審核" : item.status === "approved" ? "已核准" : "未通過"}</p>
+                      {item.rejectedCount > 0 ? <p className="drive-detail">曾被拒絕 {item.rejectedCount} 次</p> : null}
+                      {item.status !== "pending" ? (
+                        <>
+                          <p className="drive-detail">審核時間：{item.reviewedAt ? new Date(item.reviewedAt).toLocaleString("zh-TW", { timeZone: "Asia/Taipei" }) : "—"}</p>
+                          <p className="drive-detail">審核備註：{item.reviewNote || "—"}</p>
+                        </>
+                      ) : (
+                        <>
+                          <label className="drive-detail application-field">審核備註（選填）
+                            <input className="application-input" type="text" maxLength={200} value={reviewNotes[index] ?? ""} onChange={event => setReviewNotes(old => ({ ...old, [index]: event.target.value }))} />
+                          </label>
+                          <div className="application-review-actions">
+                            <button className="drive-button" type="button" disabled={reviewBusy} onClick={() => void reviewApplication(item.id, "approve", reviewNotes[index] ?? "")}>核准</button>
+                            <button className="drive-button application-reject-button" type="button" disabled={reviewBusy} onClick={() => void reviewApplication(item.id, "reject", reviewNotes[index] ?? "")}>拒絕</button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  ))}
+                </section>
+              ) : null}
               {account.roles.admin === "super_admin" ? (
                 <>
                 <section className="drive-panel" aria-label="Google Drive 連線測試">
