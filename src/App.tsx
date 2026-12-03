@@ -62,6 +62,35 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const query = new URLSearchParams(window.location.search);
+    const drive = query.get("drive");
+    if (drive === "connected") setDriveNotice("Google Drive 已連線");
+    else if (drive === "error") setDriveNotice("Google Drive 連線失敗：" + (query.get("reason") ?? "unknown"));
+    if (drive) {
+      query.delete("drive");
+      query.delete("reason");
+      const nextUrl = window.location.pathname + (query.toString() ? "?" + query.toString() : "") + window.location.hash;
+      window.history.replaceState({}, "", nextUrl);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!account?.authenticated || account.roles.admin !== "super_admin") {
+      setDriveStatus(null);
+      return;
+    }
+    let active = true;
+    fetch("/api/admin/drive/status", { credentials: "same-origin" })
+      .then(async response => {
+        if (!response.ok) throw new Error("DRIVE_STATUS_FAILED");
+        return await response.json() as DriveStatus;
+      })
+      .then(result => { if (active) setDriveStatus(result); })
+      .catch(() => { if (active) setDriveStatus(null); });
+    return () => { active = false; };
+  }, [account]);
+
+  useEffect(() => {
     let active = true;
 
     async function checkServices() {
@@ -101,6 +130,27 @@ export default function App() {
       active = false;
     };
   }, [refreshMe]);
+
+  async function testDriveUpload() {
+    if (!account?.authenticated || account.roles.admin !== "super_admin") return;
+    setDriveLoading(true);
+    setDriveUploadError("");
+    setDriveUploadName("");
+    try {
+      const response = await fetch("/api/admin/drive/test-upload", {
+        method: "POST",
+        headers: { "X-CSRF-Token": account.csrfToken },
+        credentials: "same-origin",
+      });
+      const result = await response.json() as { ok?: boolean; name?: string; error?: string };
+      if (!response.ok || !result.ok || !result.name) throw new Error(result.error ?? "DRIVE_UPLOAD_FAILED");
+      setDriveUploadName(result.name);
+    } catch (error) {
+      setDriveUploadError(error instanceof Error ? error.message : "DRIVE_UPLOAD_FAILED");
+    } finally {
+      setDriveLoading(false);
+    }
+  }
 
   async function logout() {
     if (!account?.authenticated) return;
