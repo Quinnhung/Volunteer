@@ -55,7 +55,7 @@
 
 - Session ID 使用密碼學安全亂數產生。
 - Firestore 儲存 Session ID 雜湊值，不儲存原始值。
-- Cookie 設定 `HttpOnly`、`Secure`、`SameSite=Lax`；依實際網域架構調整 Path / Domain。
+- Cookie 使用 `__Host-vfs_session`，設定 `HttpOnly`、`Secure`、`SameSite=Lax`、`Path=/`，不設定 Domain。
 - 絕對期限 30 天、閒置期限 14 天（D-016）。
 - 登出、停用帳號、重要角色變更時撤銷相關 Session。
 - 寫入型 API 驗證 Origin 及 CSRF Token。
