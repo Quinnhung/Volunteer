@@ -68,8 +68,7 @@ Cloudflare Worker：
 - README、PRD、ARCHITECTURE、DATA_MODEL、SECURITY、ROADMAP、DECISIONS、PHASE0_RUNBOOK。
 
 ### LINE Login 真實端到端測試已成功
-2026-12-03 使用者實際透過 LINE 登入，成功看到：
-登入成功後首頁顯示登入者名稱及由 Firestore 判斷的角色；R04 實作待 Cloudflare Production 實測。
+2026-12-03 使用者曾以 LINE 帳號完成舊版 POC，當時成功看到「LINE 身分驗證成功」頁面。R04 已改為驗證成功後建立網站 Session 並導回首頁；新 Session 流程仍待 Cloudflare Production 實測。
 
 已驗證：
 1. 導向 LINE 授權頁。
