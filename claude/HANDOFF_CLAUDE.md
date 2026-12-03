@@ -1,4 +1,4 @@
-# Claude 交接：Volunteer Flow Sync 技術審查（2026-12-03 更新：PR #6 已合併並實測通過）
+# Claude 交接：Volunteer Flow Sync 技術審查（2026-12-03 更新：PR #7 R07 複查通過，待合併與實測）
 
 給下一個 Claude 對話：開始時先讀本文件，再到 GitHub 確認最新狀態（不要假設本文件之後狀態未變）。
 
@@ -45,7 +45,7 @@
 2. **R07 已發出**（`claude/prompts/R07.md`，分 4 階段）：使用者決策：照片 JPEG／PNG／HEIC／HEIF 上限 30 MiB；影片 MP4／MOV 不設上限（以 Drive 空間為限）；上傳時由使用者選日期，存到主資料夾下 YYYY-MM-DD 子資料夾；POC 只開放 super_admin。設計：8 MiB 分段經 Worker 轉送 Drive resumable upload（Session URI AES-GCM 加密存 driveUploadSessions，AAD 與 Refresh Token 不同）、offset 必須等於 uploadedBytes、首段檢查檔頭、GET 查詢進度（bytes */total）、DELETE 取消、driveFolders/{date} 以 exists:false 防重複建資料夾、完成寫 photoUploads。也包含 R06 三個小修正與 Runbook 第 13 節實測結果。
    - 進度：小G每次只完成一個階段。階段 1（phase-0/photo-upload @ 4b9f764）已複查通過：三項修正與匯出正確，build 過，drive 49／poc 23／session 37 全過（含新增「檢查資料夾遇 Drive 500 → drive_failed 不新建」）。已請使用者讓小G繼續階段 2～4。
    - **PR #7（@ 8e6b337）複查：建置失敗**（App.tsx super_admin 分支兩個 section 未用 Fragment 包；photos.ts 的 Meta 型別缺 Date，12 處 TS2322）。本機補上後 typecheck／build 過，photos 55／drive 49／session 37／poc 23 全過。另有：photos.ts 兩個未使用函式（driveError 含錯誤型別轉換、checkActive）、前端同一檔案可重複加入清單、DATA_MODEL 概覽表一行含字面 \n。已發 R07-1（`claude/prompts/R07-1.md`）一次修正；指示已在副本上模擬驗證可通過 typecheck。
-   - R07-1 回來後：確認只改 App.tsx、photos.ts、DATA_MODEL.md，重跑 build 與四組測試，檢查去重邏輯，然後合併並帶使用者做 Runbook 第 14 節實測（特別注意 8 MiB 分段是否超過 Workers 免費方案 CPU 限制）。
+   - **R07-1（PR #7 @ 01a98e7）已複查通過**：只改 App.tsx、photos.ts、DATA_MODEL.md；build／dry-run 過；photos 55／drive 49／session 37／poc 23 全過；與 main 試合併無衝突。殘留小問題（不阻擋）：取消後重選同一檔案會產生相同 React key 的第二筆，之後 Phase 4 正式上傳介面再處理。已請使用者合併並做 Runbook 第 14 節手機實測（重點：8 MiB 分段是否超過 Workers 免費方案 CPU 限制，若 1102／暫停頻繁就把 CHUNK_SIZE 降為 4 MiB）。
    - 原複查重點（已完成）：需新寫 photos.test.ts（模擬 Drive resumable：308 Range、200 完成、404 過期、檔頭、offset 不符、非本人 404、同日期併發建資料夾）；注意 Workers 免費方案單請求 10 ms CPU，8 MiB arrayBuffer 是否會超時需實測，必要時降為 4 MiB。
 3. Phase 1（志工申請／審核、管理員頁面）需先向使用者確認業務規則：申請表欄位、拒絕後可否重新申請等（見 docs/ROADMAP.md、docs/PRD.md）。
 4. 可考慮把模擬測試放進 repo（tests/），讓審查更可重現。
