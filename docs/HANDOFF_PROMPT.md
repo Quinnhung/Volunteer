@@ -33,23 +33,25 @@
 
 - Repository：`https://github.com/Quinnhung/Volunteer`
 - Default branch：`main`
-- 開發分支：`phase-0/scaffold`
+- 開發分支：`phase-0/firestore-poc`
 - 前端：React + Vite + TypeScript
 - Hosting / API：Cloudflare Workers + Static Assets，單一 Worker 同時提供 SPA 與 `/api/*`
 - 身分：LINE Login v2.1 / OpenID Connect
-- 資料庫：Firebase Cloud Firestore（尚未串接）
+- 資料庫：Firestore 已建立，POC 實作中
 - 照片：Google Drive API v3 / 個人 My Drive（尚未串接）
 
 Cloudflare Worker：
 - 名稱：`volunteer-flow-sync`
 - 測試網址：`https://volunteer-flow-sync.q-7e3.workers.dev`
-- Git build branch：`phase-0/scaffold`（PR #1 合併時改為 `main`）
+- Git build branch：`main`
 - Build command：`npm run build`
 - Deploy command：`npx wrangler deploy`
 - Root directory：`/`
 - `wrangler.jsonc` 已設定 `keep_vars: true`，保留 Dashboard Variables。
 
 ## 三、目前 GitHub 狀態（交接時）
+
+- PR #1 已於 2026-12-03 合併至 main，merge commit：`7d2d79ba3f109e3540a66d56a5c5912d49a585fa`。
 
 - PR #1 已通過 Claude 審查（R01）；合併後 production branch 改為 `main`，之後的開發分支從 `main` 建立。
 
@@ -109,6 +111,8 @@ Callback：
 不需要重新建立 LINE Channel，也不要要求使用者提供 Secret 值。
 
 ## 五、下一步工作：Firebase / Firestore POC
+
+Firebase 專案、區域、服務帳號已完成，見 `docs/FIRESTORE_POC.md`。
 
 請依下列順序帶領使用者：
 

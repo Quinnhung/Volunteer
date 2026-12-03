@@ -91,7 +91,7 @@
 
 ## D-012：main 為正式部署分支
 
-- 狀態：Accepted（PR #1 合併時生效）
+- 狀態：Accepted（2026-12-03 已生效）
 - 決策：PR #1 合併後，Cloudflare Workers Builds 的 production branch 由 `phase-0/scaffold` 改為 `main`。
 - 新功能一律從 `main` 建立功能分支（例如 `phase-0/firestore-poc`），經 Pull Request 與 Claude 審查後合併。
 - 不直接 commit 到 `main`；唯一例外是專案擁有者上傳 `claude/` 內的審查指示文件。
@@ -112,3 +112,19 @@
 | 一次性綁定碼作為志工加入流程 | 自行申請、管理員審核 |
 | 管理員 Google 帳號登入 | 管理員也使用 LINE Login |
 | LINE Bot 發送排班及公告通知 | V1 網站內顯示任務、個人班表及公告 |
+
+## D-014：Firestore 專案與存取方式
+
+- 狀態：Accepted
+- Firebase / Google Cloud Project：`volunteer-flow-sync`（位於 `tamee.org` 組織下）。
+- Firestore：Standard edition、Native mode、資料庫 `(default)`、位置 `asia-east1`。
+- Security Rules 全部拒絕 Client 存取；後端存取權限由 IAM 控制。
+- Worker 使用專用服務帳號 `vfs-worker@volunteer-flow-sync.iam.gserviceaccount.com`，僅授予 `roles/datastore.user`，透過 Firestore REST API 存取。
+- 不使用 `firebase-admin`；服務帳號金鑰只存在 Cloudflare Secret。
+
+## D-015：測試端點規範
+
+- 狀態：Accepted
+- `/api/dev/*` 必須同時符合 `DEV_ENDPOINTS_ENABLED=true` 與 `Authorization: Bearer DEV_API_TOKEN`，否則回傳一般 404，不透露端點存在。
+- 測試資料只能寫入 `_poc_` 開頭的 collection。
+- 測試端點平時保持關閉，測試完成立即關閉；正式上線前移除或保持關閉。

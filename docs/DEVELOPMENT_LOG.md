@@ -153,3 +153,14 @@ Volunteer Flow Sync 是一套純網頁志工管理平台，約 20–30 位初期
 - Claude 驗證：`npm install`／typecheck／build、`wrangler deploy --dry-run` 通過；線上 `/api/health`、diagnostics、LINE 登入導向（PKCE S256、`__Host-` Cookie）正常；與 main 試合併無衝突。
 - lockfile：原本沒有 lockfile；直接產生的 lockfile 會因 vite optional peer `@types/node` 與 wrangler→cloudflare SDK 的 `@types/node@18` 衝突導致 `npm ci` 失敗；以明列 `@types/node ^22.20.7` 解決，並以 npm 10.9.2 驗證 `npm ci` 與 build 通過。
 - 分支策略：見 D-012；PR #1 合併時 Cloudflare production branch 由 `phase-0/scaffold` 改為 `main`，後續功能分支從 `main` 建立。
+
+
+## 10. 2026-12-03 PR #1 合併與 Firestore 準備
+
+- PR #1 已以 merge commit `7d2d79ba3f109e3540a66d56a5c5912d49a585fa` 合併至 `main`。
+- Cloudflare Workers Builds production branch 已由 `phase-0/scaffold` 改為 `main`。
+- 專案擁有者於 2026-12-03 以手機瀏覽器實測 LINE Login，通過。
+- Firebase / Google Cloud Project：`volunteer-flow-sync`，位於 `tamee.org` 組織下。
+- Firestore：Standard edition、Native mode、`(default)` 資料庫、位置 `asia-east1`；Security Rules 全部拒絕 Client 存取。
+- 已建立服務帳號 `vfs-worker@volunteer-flow-sync.iam.gserviceaccount.com`，僅授予 `roles/datastore.user`；尚未建立金鑰。
+- R02 開始實作 Worker 服務帳號 JWT、Firestore REST API 讀寫與交易併發 POC；金鑰只會透過 Cloudflare Secret 設定，不進入 GitHub 或對話。

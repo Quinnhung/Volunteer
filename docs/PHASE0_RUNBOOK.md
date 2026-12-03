@@ -161,7 +161,7 @@ npm run deploy
 
 目前 Cloudflare Git 部署設定：
 - Repository：`Quinnhung/Volunteer`
-- Branch：`phase-0/scaffold`（PR #1 合併時改為 `main`）
+- Branch：`main`（2026-12-03 起）
 - 依賴安裝：依 `package-lock.json`（npm ci）
 - Build command：`npm run build`
 - Deploy command：`npx wrangler deploy`
@@ -188,7 +188,7 @@ Cloudflare 2026-12-02 Build 已完成 Bun install、typecheck、Vite build 及 W
 | PKCE + state + nonce 流程 | 通過 | Callback 完成且身分驗證成功 |
 | LINE Token 交換 | 通過 | 成功取得並在後端使用 ID Token |
 | LINE ID Token Verify | 通過 | 顯示「LINE 身分驗證成功」 |
-| 手機瀏覽器登入 | 尚未測試 | 後續補測 |
+| 手機瀏覽器登入 | 通過 | 2026-12-03 專案擁有者以手機實測 |
 | 正式網站 Session | 未實作 | 不屬於目前 POC 範圍 |
 | Firestore | 未串接 | 下一個工作重點 |
 

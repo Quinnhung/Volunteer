@@ -83,7 +83,7 @@ npm run deploy
 - [x] LINE Login OAuth / PKCE / ID Token 驗證 POC
 - [x] 實際 LINE Channel 設定與端到端身分驗證測試
 - [ ] 正式 Session 與角色驗證
-- [ ] Firestore 串接
+- [ ] Firestore 串接（POC 進行中）
 - [ ] 志工申請及管理員審核
 - [ ] 任務、排班及出勤
 - [ ] Google Drive 原始照片上傳
