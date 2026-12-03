@@ -33,7 +33,7 @@
 
 - Repository：`https://github.com/Quinnhung/Volunteer`
 - Default branch：`main`
-- 開發分支：`phase-0/drive-oauth`
+- 開發分支：`phase-0/photo-upload`
 - 前端：React + Vite + TypeScript
 - Hosting / API：Cloudflare Workers + Static Assets，單一 Worker 同時提供 SPA 與 `/api/*`
 - 身分：LINE Login v2.1 / OpenID Connect
@@ -110,7 +110,7 @@ Callback：
 
 ## 五、下一步工作
 
-R06 Google Drive OAuth 連線已實作，待 Claude 審查與實測；照片分段上傳與續傳為 R07.
+R07 照片與影片分段上傳已實作，待 Claude 審查與實測。
 
 後續工作請依 Claude 最新指示執行；不要自行推測 Phase 1 的資料結構或業務規則。Firestore 實測結果與測試方式見 `docs/FIRESTORE_POC.md`。測試端點平時保持關閉，任何重新測試完成後都必須立即關閉。
 ## 六、交接時必須遵守

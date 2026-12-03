@@ -246,3 +246,14 @@ Claude 以模擬 LINE／Firestore 執行 31 項 Session 測試，全部通過，
 - T4：src/App.tsx 與必要樣式加入 super_admin Drive 連線狀態、連線／重新連線、測試檔上傳及 OAuth 回跳訊息。
 - T5：更新 .env.example、DECISIONS、DATA_MODEL、SECURITY、PHASE0_RUNBOOK、ROADMAP、HANDOFF_PROMPT。
 - 尚未執行 typecheck、build 與 Google Drive 實測；Cloudflare／Google Cloud 設定由專案擁有者另行完成。
+
+
+## 15. 2026-12-03 R07 照片與影片分段上傳
+
+- R06 正式環境實測：super_admin 以專案擁有者 Workspace 帳號連線 Drive、上傳測試檔至「Volunteer Flow Sync 照片」資料夾、重新連線仍沿用同一資料夾，均通過。
+- 使用者決策：照片 JPEG／PNG／HEIC／HEIF 上限 30 MiB；影片 MP4／MOV 不設 App 大小上限；使用者選擇上傳日期並歸入 YYYY-MM-DD 子資料夾；保留原始檔不壓縮；POC 只開放 super_admin。
+- 階段 1 T1：修正 Drive Access Token refresh Promise 清理、資料夾 GET 失敗處理；匯出 Drive 模組指定函式／常數／型別並支援自訂 AAD。
+- 階段 2 T2／T3：新增 worker/photos.ts，實作日期資料夾映射、Resumable Upload session、8 MiB 分段、檔頭驗證、進度查詢／續傳／取消及 photoUploads 中繼資料寫入；worker/index.ts 加入 photo handler 路由。
+- 階段 3 T4：加入 super_admin 手機照片／影片上傳介面、日期選擇、前端格式與大小檢查、進度、續傳、暫停及取消。
+- 階段 4 T5：更新 DECISIONS、DATA_MODEL、SECURITY、PHASE0_RUNBOOK、ROADMAP、HANDOFF_PROMPT。
+- 尚未執行 typecheck、build 與實際照片／影片上傳實測；需由 Claude 審查與專案擁有者完成實測。

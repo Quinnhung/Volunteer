@@ -273,7 +273,7 @@ Claude 以模擬 LINE／Firestore 執行 31 項 Session 測試，全部通過，
 
 正式 Session 與第一位 super_admin 初始化已於 2026-12-03 完成實測；後續依 Claude 最新指示執行。Firestore 連線與交易 POC 已完成；正式業務資料結構及志工流程仍依 `docs/ROADMAP.md` 規劃。
 
-## 13. Google Drive 連線測試（R06，待實測）
+## 13. Google Drive 連線測試（R06，2026-12-03 實測通過）
 
 ### 前置設定摘要
 
@@ -285,9 +285,27 @@ Claude 以模擬 LINE／Firestore 執行 31 項 Session 測試，全部通過，
 
 | 項目 | 預期結果 | 結果 |
 |---|---|---|
-| super_admin 連線成功並顯示帳號與資料夾 | 顯示指定帳號及資料夾名稱 | 待測試 |
-| Drive 出現「Volunteer Flow Sync 照片」資料夾 | 專用資料夾建立完成 | 待測試 |
-| 上傳測試檔成功且檔案出現在資料夾 | 測試文字檔可在資料夾內檢視 | 待測試 |
-| 非 super_admin 呼叫 status 回 403 | 回應 FORBIDDEN | 待測試 |
-| 以其他帳號授權被拒 | Callback reason 為 account_mismatch | 待測試 |
-| 重新連線沿用同一資料夾 | 使用既有 folderId，不重複建立 | 待測試 |
+| super_admin 連線成功並顯示帳號與資料夾 | 顯示指定帳號及資料夾名稱 | 通過（2026-12-03） |
+| Drive 出現「Volunteer Flow Sync 照片」資料夾 | 專用資料夾建立完成 | 通過（2026-12-03） |
+| 上傳測試檔成功且檔案出現在資料夾 | 測試文字檔可在資料夾內檢視 | 通過（2026-12-03） |
+| 非 super_admin 呼叫 status 回 403 | 回應 FORBIDDEN | Claude 模擬測試通過，未實測 |
+| 以其他帳號授權被拒 | Callback reason 為 account_mismatch | Claude 模擬測試通過，未實測 |
+| 重新連線沿用同一資料夾 | 使用既有 folderId，不重複建立 | 通過（2026-12-03） |
+
+
+## 14. 照片與影片上傳測試（R07，待實測）
+
+| 項目 | 預期結果 | 結果 |
+|---|---|---|
+| 手機上傳 JPEG | 原始 JPEG 上傳完成 | 待測試 |
+| iPhone 上傳 HEIC | 原始 HEIC 上傳完成 | 待測試 |
+| 上傳 PNG | PNG 上傳完成 | 待測試 |
+| 上傳 MP4 或 MOV 短影片 | 原始影片上傳完成 | 待測試 |
+| 30 MiB 以上照片被拒 | 前端與 API 均拒絕 | 待測試 |
+| 不支援格式被拒 | 前端與 API 均拒絕 | 待測試 |
+| 上傳中切換飛航模式後恢復可續傳 | 查詢 Drive 進度並接續上傳 | 待測試 |
+| 關閉頁面後重新選同一檔案可續傳 | 以 localStorage uploadId 接續 | 待測試 |
+| 取消後重新上傳 | 取消工作階段後可建立新工作階段 | 待測試 |
+| 檔案出現在 Drive 對應日期資料夾 | 檔案位於 YYYY-MM-DD 子資料夾 | 待測試 |
+| Firestore photoUploads 有對應紀錄 | 中繼資料寫入成功 | 待測試 |
+| 兩個檔案選同一日期只建立一個日期資料夾 | 共用同一 driveFolders/{date} 對照 | 待測試 |
