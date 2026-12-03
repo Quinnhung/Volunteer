@@ -214,7 +214,7 @@ Cloudflare 2026-12-02 Build 已完成 Bun install、typecheck、Vite build 及 W
 - 最終診斷：`channelIdPresent=true`、`channelSecretPresent=true`、`callbackUrlPresent=true`、`stateSecretPresent=true`、`stateSecretLengthValid=true`、`configured=true`。
 - 未在紀錄中保存任何 Secret 值。
 
-## 10. 正式 Session 測試
+## 11. 正式 Session 測試
 
 ### Cloudflare 設定
 
@@ -235,6 +235,6 @@ Cloudflare 2026-12-02 Build 已完成 Bun install、typecheck、Vite build 及 W
 | 第二次初始化 | 回傳 `ALREADY_BOOTSTRAPPED` | 待測試 |
 | 測試完成後關閉端點 | `DEV_ENDPOINTS_ENABLED=false)，端點回 404 | 待測試 |
 
-## 11. 下一步
+## 12. 下一步
 
 依 `docs/ROADMAP.md`，下一階段先確認 Firebase Project 與 Firestore 區域，再設計 Worker 安全存取 Firestore 的 POC。尚未決定資料庫區域或認證實作前，不要建立正式資料結構或提交憑證。
