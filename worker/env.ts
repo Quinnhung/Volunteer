@@ -6,4 +6,5 @@ export interface Env {
   GCP_SERVICE_ACCOUNT_JSON?: string;
   DEV_ENDPOINTS_ENABLED?: string;
   DEV_API_TOKEN?: string;
+  SESSION_HASH_SECRET?: string;
 }
