@@ -429,21 +429,3 @@ a.line-button:hover {
   font-size: 12px;
   line-height: 1.6;
 }
-
-.drive-panel {
-  margin-top: 24px;
-  padding: 18px;
-  border: 1px solid #dce8de;
-  border-radius: 14px;
-  background: #f8fbf8;
-}
-.drive-panel h3 { margin: 0 0 12px; color: #244832; font-size: 15px; }
-.drive-detail { margin: 6px 0; color: #68776c; font-size: 12px; overflow-wrap: anywhere; }
-.drive-button {
-  width: 100%; min-height: 44px; margin-top: 12px;
-  border: 1px solid #cbdccc; border-radius: 10px; background: #fff;
-  color: #2f704b; font-size: 13px; font-weight: 700; cursor: pointer;
-}
-.drive-button:disabled { opacity: .55; cursor: wait; }
-.drive-success, .drive-notice { color: #2f704b; font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
-.drive-notice { margin: 10px 0; }

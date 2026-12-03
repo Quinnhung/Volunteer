@@ -76,6 +76,11 @@ Worker 名稱：`volunteer-flow-sync`
 | `LINE_LOGIN_CALLBACK_URL` | Text / Variable | 上述 HTTPS Callback URL |
 | `LINE_OAUTH_STATE_SECRET` | Secret | 獨立隨機值，至少 32 字元；不可拿 Channel Secret 代替 |
 | `SESSION_HASH_SECRET` | Secret | Session ID 雜湊及 CSRF token 衍生用獨立隨機值，至少 32 字元 |
+| `GOOGLE_OAUTH_CLIENT_ID` | Text | Google Web OAuth Client ID |
+| `GOOGLE_OAUTH_CLIENT_SECRET` | Secret | Google OAuth Client Secret |
+| `GOOGLE_OAUTH_CALLBACK_URL` | Text | Google OAuth Callback URL |
+| `DRIVE_TOKEN_ENCRYPTION_KEY` | Secret | 32 bytes 隨機 AES-256-GCM 金鑰的 base64/base64url |
+| `DRIVE_OWNER_EMAIL` | Text | 允許連線的專案擁有者 Workspace 帳號 |
 
 注意：
 - 以上名稱必須完全一致；舊名稱 `LINE_CHANNEL_ID`、`LINE_CHANNEL_SECRET` 不會被目前程式讀取。
@@ -267,3 +272,22 @@ Claude 以模擬 LINE／Firestore 執行 31 項 Session 測試，全部通過，
 ## 12. 下一步
 
 正式 Session 與第一位 super_admin 初始化已於 2026-12-03 完成實測；後續依 Claude 最新指示執行。Firestore 連線與交易 POC 已完成；正式業務資料結構及志工流程仍依 `docs/ROADMAP.md` 規劃。
+
+## 13. Google Drive 連線測試（R06，待實測）
+
+### 前置設定摘要
+
+- 在 Google Cloud 啟用 Google Drive API。
+- OAuth 同意畫面設為 Internal。
+- 建立 Web 應用程式 OAuth Client，並設定 Callback URL。
+- Cloudflare Worker 設定五個變數：`GOOGLE_OAUTH_CLIENT_ID`（Text）、`GOOGLE_OAUTH_CLIENT_SECRET`（Secret）、`GOOGLE_OAUTH_CALLBACK_URL`（Text）、`DRIVE_TOKEN_ENCRYPTION_KEY`（Secret，32 bytes 隨機值 base64/base64url）、`DRIVE_OWNER_EMAIL`（Text）。
+- 由專案擁有者在 Google Cloud 與 Cloudflare 後台完成設定；真實 Secret 不可提交 repo 或貼入對話。
+
+| 項目 | 預期結果 | 結果 |
+|---|---|---|
+| super_admin 連線成功並顯示帳號與資料夾 | 顯示指定帳號及資料夾名稱 | 待測試 |
+| Drive 出現「Volunteer Flow Sync 照片」資料夾 | 專用資料夾建立完成 | 待測試 |
+| 上傳測試檔成功且檔案出現在資料夾 | 測試文字檔可在資料夾內檢視 | 待測試 |
+| 非 super_admin 呼叫 status 回 403 | 回應 FORBIDDEN | 待測試 |
+| 以其他帳號授權被拒 | Callback reason 為 account_mismatch | 待測試 |
+| 重新連線沿用同一資料夾 | 使用既有 folderId，不重複建立 | 待測試 |

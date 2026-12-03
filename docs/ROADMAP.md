@@ -27,7 +27,7 @@
 | Firestore | POC 完成 | Worker 以服務帳號經 REST API 讀寫；transaction 併發與重複報名已實測通過 |
 | 志工申請／審核 | 未開始 | Phase 1 |
 | 任務、班次、報名、出勤 | 未開始 | Phase 2–3 |
-| Google Drive 照片上傳 | 未開始 | Phase 4 |
+| Google Drive 照片上傳 | R06 OAuth 連線實作中 | Phase 0 / Phase 4 |
 
 ## Phase 0 — 環境與關鍵技術驗證
 
@@ -70,12 +70,13 @@
 - [x] 驗證 transaction 及併發搶名額 POC。
 - [ ] 文件化備份、資料刪除及資料保存政策。
 
-### D. Google Drive 個人帳號（後續）
+### D. Google Drive（專案擁有者 Workspace 帳號）
 
+- [ ] OAuth 連線、加密保存 Refresh Token、建立專用資料夾、測試上傳（R06 實作，待實測）。
 - [ ] 建立或選定 Google Cloud Project（可評估與 Firebase 共用）。
 - [ ] 啟用 Google Drive API。
 - [ ] 設定 OAuth consent screen 及 Web OAuth Client。
-- [ ] 由專案管理者個人 Google One 帳號完成 OAuth 授權。
+- [ ] 由專案擁有者的 tamee.org Google Workspace 帳號完成 OAuth 授權。
 - [ ] 取得並安全保存 Offline Refresh Token。
 - [ ] 建立專案專用 My Drive 資料夾。
 - [ ] 驗證 Drive Resumable Upload。

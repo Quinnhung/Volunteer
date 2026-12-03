@@ -26,19 +26,19 @@
 - 出勤由管理員人工登記，不做 QR Code 簽到。
 - 班次報名採先搶先贏，Firestore transaction 必須防止超收與重複報名。
 - Firestore 是唯一正式資料來源；Google Sheets 不是主資料庫。
-- 照片使用專案管理者個人 Google One / My Drive，透過 Google OAuth 由後端操作；不要把 Service Account 當作個人 My Drive 檔案擁有者。
+- 照片使用專案擁有者的 tamee.org Google Workspace 帳號 My Drive，透過 Google OAuth 由後端操作；不要把 Service Account 當作 Drive 檔案擁有者。
 - GAS / Google Sheets 可在後續作為報表同步工具。
 
 ## 二、目前技術架構
 
 - Repository：`https://github.com/Quinnhung/Volunteer`
 - Default branch：`main`
-- 開發分支：`phase-0/session-followup`
+- 開發分支：`phase-0/drive-oauth`
 - 前端：React + Vite + TypeScript
 - Hosting / API：Cloudflare Workers + Static Assets，單一 Worker 同時提供 SPA 與 `/api/*`
 - 身分：LINE Login v2.1 / OpenID Connect
 - 資料庫：Firestore POC 已完成並實測通過；測試端點平時關閉
-- 照片：Google Drive API v3 / 個人 My Drive（尚未串接）
+- 照片：Google Drive API v3 / Workspace My Drive（R06 OAuth 連線 POC 已實作，待實測）
 
 Cloudflare Worker：
 - 名稱：`volunteer-flow-sync`
@@ -110,7 +110,7 @@ Callback：
 
 ## 五、下一步工作
 
-Phase 0 剩餘：Google Drive 照片上傳 POC，由 Claude 以 R06 指派。
+R06 Google Drive OAuth 連線已實作，待 Claude 審查與實測；照片分段上傳與續傳為 R07.
 
 後續工作請依 Claude 最新指示執行；不要自行推測 Phase 1 的資料結構或業務規則。Firestore 實測結果與測試方式見 `docs/FIRESTORE_POC.md`。測試端點平時保持關閉，任何重新測試完成後都必須立即關閉。
 ## 六、交接時必須遵守

@@ -73,7 +73,9 @@
 
 ## 6. Google Drive OAuth
 
-- Google OAuth 採 Server-side Web Application flow。
+- Google OAuth 採 Server-side Web Application flow；同意畫面設為 Internal。
+- 只接受 `DRIVE_OWNER_EMAIL` 指定帳號；授權使用 state Cookie（HMAC 簽章、10 分鐘）與 PKCE S256，並綁定發起者的 Session。
+- ID Token 只用來確認帳號，不保存。
 - OAuth Client Secret、Refresh Token 加密金鑰僅存 Cloudflare Secrets。
 - Refresh Token 儲存在加密後端資料，不存瀏覽器 Local Storage、Session Storage 或公開設定檔。
 - Access Token 僅在 Worker 記憶體內短暫使用。
@@ -90,16 +92,18 @@
 - `LINE_LOGIN_CHANNEL_ID`
 - `LINE_LOGIN_CHANNEL_SECRET`
 - `LINE_LOGIN_CALLBACK_URL`
-- `SESSION_HASH_SECRET`
-- 不另設 CSRF Secret；CSRF token 由 `SESSION_HASH_SECRET` 以不同標籤衍生（D-016）。
-- `FIREBASE_PROJECT_ID`
-- `FIREBASE_SERVICE_ACCOUNT`（若使用此方式，內容以 Secret 注入）
+- `LINE_OAUTH_STATE_SECRET`
+- `SESSION_HASH_SECRET`（CSRF token 由此以不同標籤衍生）
+- `GCP_SERVICE_ACCOUNT_JSON`
+- `DEV_ENDPOINTS_ENABLED`
+- `DEV_API_TOKEN`
 - `GOOGLE_OAUTH_CLIENT_ID`
 - `GOOGLE_OAUTH_CLIENT_SECRET`
+- `GOOGLE_OAUTH_CALLBACK_URL`
 - `DRIVE_TOKEN_ENCRYPTION_KEY`
-- `APP_BASE_URL`
+- `DRIVE_OWNER_EMAIL`
 
-實際命名依 Worker bindings 最終設計調整。GitHub 只保存 `.env.example` 的空值範本，不得保存真實值。
+各 Secret 使用獨立隨機值，不得共用。GitHub 只保存 `.env.example` 的空值範本，不得保存真實值。
 
 ## 8. 審核與 Audit Log
 
