@@ -75,6 +75,7 @@ Worker 名稱：`volunteer-flow-sync`
 | `LINE_LOGIN_CHANNEL_SECRET` | Secret | LINE Login Channel Secret |
 | `LINE_LOGIN_CALLBACK_URL` | Text / Variable | 上述 HTTPS Callback URL |
 | `LINE_OAUTH_STATE_SECRET` | Secret | 獨立隨機值，至少 32 字元；不可拿 Channel Secret 代替 |
+| `SESSION_HASH_SECRET` | Secret | Session ID 雜湊及 CSRF token 衍生用獨立隨機值，至少 32 字元 |
 
 注意：
 - 以上名稱必須完全一致；舊名稱 `LINE_CHANNEL_ID`、`LINE_CHANNEL_SECRET` 不會被目前程式讀取。
@@ -130,7 +131,19 @@ GET /api/auth/line/diagnostics
 - 不將 Access Token 或 ID Token 傳回瀏覽器、不記錄 Token。
 - Callback 完成或失敗後清除 OAuth state Cookie。
 
-## 7. POC 尚未完成的部分
+## 7. R04 正式 Session 與超級管理員初始化（待實測）
+
+R04 已實作以下功能，尚待 Cloudflare Production 環境實際驗證：
+
+- LINE ID Token 驗證成功後，建立 Firestore 使用者資料及正式網站 Session。
+- Session Cookie 為 HttpOnly、Secure、SameSite=Lax、Path=/；絕對期限 30 天，閒置期限 14 天。
+- `GET /api/me` 從 Firestore 讀取使用者及角色，不信任前端角色資料。
+- `POST /api/auth/logout` 檢查 Origin 與 CSRF token，並撤銷 Session。
+- `POST /api/dev/bootstrap-super-admin` 受測試端點開關、Bearer Token、Origin 及有效 Session 保護，只能初始化一次。
+
+尚待實作的項目包括志工申請及審核流程、其他業務 API 的完整權限中介層，以及登入速率限制。
+
+## 8. 後續待實作項目
 
 此 POC 只證明 LINE 身分驗證可通過，不會建立正式網站 Session，也不會授予志工或管理員角色。
 
@@ -145,7 +158,7 @@ GET /api/auth/line/diagnostics
 
 不要將 POC 驗證成功畫面當作正式登入成功。
 
-## 8. Cloudflare 部署
+## 9. Cloudflare 部署
 
 登入 Cloudflare：
 
@@ -169,7 +182,7 @@ npm run deploy
 
 Cloudflare 2026-12-02 Build 已完成 Bun install、typecheck、Vite build 及 Worker deploy。正式部署仍應以最新 Cloudflare Deployments 記錄為準。
 
-## 9. Phase 0 實際驗證紀錄
+## 10. Phase 0 實際驗證紀錄
 
 驗證日期：2026-12-03
 環境：Cloudflare Worker Production（workers.dev 測試網址）
@@ -201,6 +214,27 @@ Cloudflare 2026-12-02 Build 已完成 Bun install、typecheck、Vite build 及 W
 - 最終診斷：`channelIdPresent=true`、`channelSecretPresent=true`、`callbackUrlPresent=true`、`stateSecretPresent=true`、`stateSecretLengthValid=true`、`configured=true`。
 - 未在紀錄中保存任何 Secret 值。
 
-## 10. 下一步
+## 10. 正式 Session 測試
+
+### Cloudflare 設定
+
+新增以下 Production Secret：
+
+- `SESSION_HASH_SECRET`：Secret，至少 32 字元，使用獨立隨機值；不得與 LINE OAuth State Secret 共用，也不可寫入 repo 或 Log。
+
+超級管理員初始化測試期間，需暫時將既有 `DEV_ENDPOINTS_ENABLED` 設為 `true)，完成後立即改回 `false` 並重新部署。初始化端點仍須提供正確 Bearer Token、同源 Origin 與有效 Session。
+
+### 測試項目
+
+| 測試項目 | 預期結果 | 結果 |
+|---|---|---|
+| LINE 登入後首頁顯示名稱與身分 | 顯示登入者名稱及 Firestore 判定角色 | 待測試 |
+| 重新整理首頁 | 仍維持登入狀態 | 待測試 |
+| 登出 | Session 撤銷並回到未登入狀態 | 待測試 |
+| 超級管理員初始化 | 第一次成功，回傳角色 super_admin | 待測試 |
+| 第二次初始化 | 回傳 `ALREADY_BOOTSTRAPPED` | 待測試 |
+| 測試完成後關閉端點 | `DEV_ENDPOINTS_ENABLED=false)，端點回 404 | 待測試 |
+
+## 11. 下一步
 
 依 `docs/ROADMAP.md`，下一階段先確認 Firebase Project 與 Firestore 區域，再設計 Worker 安全存取 Firestore 的 POC。尚未決定資料庫區域或認證實作前，不要建立正式資料結構或提交憑證。
