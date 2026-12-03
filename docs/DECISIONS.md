@@ -1,6 +1,6 @@
 # 專案決策紀錄（DECISIONS）
 
-- 更新日期：2026-12-02
+- 更新日期：2026-12-03
 - 專案：Volunteer Flow Sync
 
 本文件記錄已確認決策、調整原因及已被新決策取代的舊方案。
@@ -59,10 +59,49 @@
 - 狀態：Accepted
 - Repository：`Quinnhung/Volunteer`
 - 預設分支：`main`
-- 初始 Repository 僅有基本 README，尚無網站程式碼。
-- 建議前端 React + Vite + TypeScript，部署於 Cloudflare Pages。
-- API 使用 Cloudflare Workers。
-- 具體框架與 Firestore Worker 存取方式應於 Phase 0 完成 POC 後定案。
+- 前端採 React + Vite + TypeScript。
+- 部署採 Cloudflare Workers Static Assets：同一 Worker 提供 SPA 靜態資產及 /api/*。
+- 使用 Cloudflare Vite Plugin 在本機以 Worker Runtime 執行 API。
+- 此決策取代原本 Pages + 獨立 API Worker 的拆分部署，減少同源 Cookie、CORS 與部署設定複雜度。
+- Firestore Worker 存取方式仍須於 POC 後定案。
+
+## D-009：Phase 0 開發分支與程式骨架
+
+- 狀態：Accepted
+- 開發分支：phase-0/scaffold
+- 本分支建立 React + Vite + TypeScript 前端、Cloudflare Worker API、LINE Login PKCE 驗證 POC、環境範本及 Phase 0 Runbook。
+- POC 只確認 LINE 身分，尚未建立正式網站 Session，也未連接 Firestore 或授予志工／管理員角色。
+- 完成檢查後再以 Pull Request 合併至 main。
+
+## D-010：Cloudflare Worker Variables 保留
+
+- 狀態：Accepted
+- 決策：`wrangler.jsonc` 設定 `keep_vars: true`。
+- 原因：LINE Login 設定曾在 Cloudflare Dashboard 建立，但部署後 Worker 未讀到前三項明文變數；加入設定後，重新部署時保留 Dashboard Variables。
+- Secret 仍需以 Worker Secret 正確建立；`keep_vars` 不會代替 Secret 建立或驗證。
+- 部署後仍須以診斷 API 確認執行環境實際讀到的值。
+
+## D-011：LINE Login POC 已通過真實帳號端到端測試
+
+- 狀態：Verified
+- 日期：2026-12-03
+- 決策／驗證結果：使用 Cloudflare workers.dev HTTPS 網址，實際完成 LINE 授權、Callback、Authorization Code 交換及 LINE Verify ID Token 驗證。
+- 成功頁只表示 LINE 身分已驗證；不得視為網站正式 Session，也不代表志工或管理員角色已授予。
+- 正式 Session、Firestore 使用者查詢及角色授權仍待開發。
+
+## D-012：main 為正式部署分支
+
+- 狀態：Accepted（PR #1 合併時生效）
+- 決策：PR #1 合併後，Cloudflare Workers Builds 的 production branch 由 `phase-0/scaffold` 改為 `main`。
+- 新功能一律從 `main` 建立功能分支（例如 `phase-0/firestore-poc`），經 Pull Request 與 Claude 審查後合併。
+- 不直接 commit 到 `main`；唯一例外是專案擁有者上傳 `claude/` 內的審查指示文件。
+
+## D-013：鎖定依賴版本
+
+- 狀態：Accepted
+- 決策：提交 `package-lock.json`，Cloudflare 建置依 lockfile 安裝（npm ci）。
+- `@types/node` 明列為 devDependency（`^22.20.7`），解決 vite optional peer 與 wrangler 相依套件的版本衝突，否則 `npm ci` 會失敗。
+- 修改依賴時，`package.json` 與 `package-lock.json` 必須在同一個 commit 一起更新。
 
 ## 已被取代的舊方案
 

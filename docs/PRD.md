@@ -23,7 +23,7 @@
 | 排班方式 | 先搶先贏，必須防止超收 |
 | 正式資料庫 | Firebase Cloud Firestore |
 | 照片儲存 | 專案管理者個人 Google One / My Drive，經 OAuth 授權 |
-| 網站部署 | GitHub + Cloudflare Pages / Workers |
+| 網站部署 | GitHub + Cloudflare Workers Static Assets（單一 Worker 提供前端與 API） |
 | LINE Bot / LIFF | V1 不使用；現有 Messaging API Channel 保留作為未來擴充可能 |
 
 ## 3. 使用者及角色
