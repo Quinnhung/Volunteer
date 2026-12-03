@@ -2,7 +2,7 @@
 
 - 版本：V1.2 Phase 0 LINE Login POC verified
 - 更新日期：2026-12-03
-- 目前狀態：Cloudflare Worker 已部署；LINE Login 已完成真實帳號端到端身分驗證；Firestore 連線與交易 POC 已實測通過。正式 Session 與第一位 super_admin 初始化已由 R04 實作，待 Cloudflare 實測；Firestore 正式業務資料結構與志工流程尚未完成。
+- 目前狀態：Cloudflare Worker 已部署；LINE Login 已完成真實帳號端到端身分驗證；Firestore 連線與交易 POC 已實測通過。正式 Session 與角色查詢已於 2026-12-03 實測通過；第一位 super_admin 已由 Firebase 主控台手動初始化；Firestore 正式業務資料結構與志工流程尚未完成。
 
 ## 開發原則
 
@@ -23,7 +23,7 @@
 | Cloudflare 建置與部署 | 完成 | Cloudflare Build 中 Bun install、typecheck、build、deploy 成功 |
 | LINE Login 設定 | 完成 | LINE Login Channel、Web App、Callback URL 及 Worker Variables / Secrets 已設定 |
 | LINE Login 端到端驗證 | 完成 | 真實 LINE 帳號登入；Callback、Token 交換及 ID Token Verify 成功 |
-| 正式網站 Session | 實作完成，待實測 | R04：LINE callback 建立 Session；/api/me 查詢登入者與角色；登出撤銷 Session |
+| 正式網站 Session | 完成並實測 | R04：LINE callback 建立 Session；/api/me 查詢登入者與角色；登出撤銷 Session（2026-12-03） |
 | Firestore | POC 完成 | Worker 以服務帳號經 REST API 讀寫；transaction 併發與重複報名已實測通過 |
 | 志工申請／審核 | 未開始 | Phase 1 |
 | 任務、班次、報名、出勤 | 未開始 | Phase 2–3 |
@@ -85,9 +85,9 @@
 ### Phase 0 驗收
 
 - [x] LINE 登入可以完成並由後端驗證。
-- [ ] Worker 可建立及撤銷正式網站 Session。（R04 實作完成，待實測）
-- [ ] 管理員／志工身分只能由 Firestore 後端資料決定。（R04 實作完成，待實測）
-- [ ] 第一位 super_admin 可透過一次性受保護初始化程序建立。（R04 實作完成，待實測）
+- [x] Worker 可建立及撤銷正式網站 Session（2026-12-03 實測通過）。
+- [x] 管理員／志工身分只能由 Firestore 後端資料決定（2026-12-03 實測通過）。
+- [x] 第一位 super_admin 已由專案擁有者於 2026-12-03 在 Firebase 主控台手動初始化。
 - [x] Firestore transaction 能阻止最後一個名額被多人同時取得。
 - [ ] 手機上傳的原始照片可保存至管理者個人 My Drive。
 - [ ] 上傳中斷後可查詢狀態並續傳，或明確重新啟動失敗工作階段。
@@ -95,9 +95,9 @@
 
 ## Phase 1 — 正式登入、申請與審核
 
-- [ ] 實作正式 Session、登出及 Session 撤銷。（R04 實作完成，待實測）
+- [x] 實作正式 Session、登出及 Session 撤銷（2026-12-03 實測通過）。
 - [ ] 建立 users、volunteerApplications、volunteers、admins。
-- [ ] 建立受控的第一位 super_admin 初始化程序。（R04 實作完成，待實測）
+- [x] 完成第一位 super_admin 初始化（Firebase 主控台手動程序，2026-12-03）。
 - [ ] 志工自行提交申請，預設 pending。
 - [ ] 管理員審核、核准及拒絕。
 - [ ] 建立不同角色的首頁及 API 權限。
