@@ -95,9 +95,9 @@
 
 ## Phase 1 — 正式登入、申請與審核
 
-- [ ] 實作正式 Session、登出及 Session 撤銷。
+- [ ] 實作正式 Session、登出及 Session 撤銷。（R04 實作完成，待實測）
 - [ ] 建立 users、volunteerApplications、volunteers、admins。
-- [ ] 建立受控的第一位 super_admin 初始化程序。
+- [ ] 建立受控的第一位 super_admin 初始化程序。（R04 實作完成，待實測）
 - [ ] 志工自行提交申請，預設 pending。
 - [ ] 管理員審核、核准及拒絕。
 - [ ] 建立不同角色的首頁及 API 權限。
