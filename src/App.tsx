@@ -12,6 +12,7 @@ type LineLoginConfig = {
 type ConnectionState = "checking" | "online" | "offline";
 type MeState = "checking" | "ready" | "error";
 type DriveStatus = { configured: boolean; connected: boolean; status: string; connectedEmail: string | null; folderName: string | null; folderId: string | null; connectedAt: string | null };
+type PhotoTask = { file: File; key: string; id?: string; sent: number; state: string; error?: string };
 
 type MeResponse =
   | { authenticated: false }
@@ -47,6 +48,11 @@ export default function App() {
   const [driveUploadError, setDriveUploadError] = useState("");
   const [driveUploadName, setDriveUploadName] = useState("");
   const [driveNotice, setDriveNotice] = useState("");
+  const [driveStatusFailed, setDriveStatusFailed] = useState(false);
+  const [photoDate, setPhotoDate] = useState(() => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei" }).format(new Date()));
+  const [photoTasks, setPhotoTasks] = useState<PhotoTask[]>([]);
+  const [photoErrors, setPhotoErrors] = useState<string[]>([]);
+  const [photoBusy, setPhotoBusy] = useState(false);
 
   const refreshMe = useCallback(async () => {
     try {
@@ -86,7 +92,7 @@ export default function App() {
         return await response.json() as DriveStatus;
       })
       .then(result => { if (active) setDriveStatus(result); })
-      .catch(() => { if (active) setDriveStatus(null); });
+      .catch(() => { if (active) { setDriveStatus(null); setDriveStatusFailed(true); } });
     return () => { active = false; };
   }, [account]);
 
@@ -150,6 +156,91 @@ export default function App() {
     } finally {
       setDriveLoading(false);
     }
+  }
+
+
+  function changePhotoFiles(event: React.ChangeEvent<HTMLInputElement>) {
+    const next: PhotoTask[] = [];
+    const errors: string[] = [];
+    for (const file of Array.from(event.target.files ?? [])) {
+      const ext = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
+      if (![".jpg", ".jpeg", ".png", ".heic", ".heif", ".mp4", ".mov"].includes(ext)) { errors.push(file.name + "：不支援的格式"); continue; }
+      if ([".jpg", ".jpeg", ".png", ".heic", ".heif"].includes(ext) && file.size > 31457280) { errors.push(file.name + "：照片超過 30 MiB"); continue; }
+      const key = "vfs_upload:" + photoDate + "|" + file.name + "|" + file.size + "|" + file.lastModified;
+      next.push({ file, key, id: localStorage.getItem(key) ?? undefined, sent: 0, state: "待上傳" });
+    }
+    setPhotoErrors(errors); setPhotoTasks(old => [...old, ...next]); event.target.value = "";
+  }
+  function patchPhoto(key: string, fields: Partial<PhotoTask>) {
+    setPhotoTasks(old => old.map(task => task.key === key ? { ...task, ...fields } : task));
+  }
+  async function runPhoto(task: PhotoTask) {
+    if (!account?.authenticated || account.roles.admin !== "super_admin") return;
+    let id = task.id ?? localStorage.getItem(task.key) ?? undefined;
+    let sent = task.sent;
+    patchPhoto(task.key, { state: "上傳中", error: undefined });
+    async function status(idValue: string) {
+      const res = await fetch("/api/photos/uploads/" + idValue, { credentials: "same-origin" });
+      if (res.status === 404) return null;
+      if (!res.ok) throw new Error((await res.json() as { error?: string }).error ?? "DRIVE_STATUS_FAILED");
+      return await res.json() as { status: string; uploadedBytes?: number };
+    }
+    try {
+      if (id) {
+        const st = await status(id).catch(() => null);
+        if (!st || ["expired", "cancelled", "failed"].includes(st.status)) { localStorage.removeItem(task.key); id = undefined; sent = 0; }
+        else if (st.status === "completed") { localStorage.removeItem(task.key); patchPhoto(task.key, { state: "完成", sent: task.file.size, id }); return; }
+        else sent = st.uploadedBytes ?? 0;
+      }
+      if (!id) {
+        const res = await fetch("/api/photos/uploads", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-CSRF-Token": account.csrfToken }, body: JSON.stringify({ fileName: task.file.name, size: task.file.size, date: photoDate }) });
+        const data = await res.json() as { uploadId?: string; error?: string };
+        if (!res.ok || !data.uploadId) throw new Error(data.error ?? "UPLOAD_CREATE_FAILED");
+        id = data.uploadId; localStorage.setItem(task.key, id);
+      }
+      while (sent < task.file.size) {
+        const part = task.file.slice(sent, Math.min(sent + 8388608, task.file.size));
+        let ok = false;
+        for (let retry = 0; retry < 5 && !ok; retry++) {
+          try {
+            const res = await fetch("/api/photos/uploads/" + id + "?offset=" + sent, { method: "PUT", credentials: "same-origin", headers: { "X-CSRF-Token": account.csrfToken }, body: part });
+            const data = await res.json() as { status?: string; uploadedBytes?: number; error?: string };
+            if (res.ok && data.status === "completed") { localStorage.removeItem(task.key); patchPhoto(task.key, { state: "完成", sent: task.file.size, id }); return; }
+            if (res.ok && data.status === "active") { sent = data.uploadedBytes ?? sent + part.size; ok = true; }
+            else if (res.status === 409 && data.error === "OFFSET_MISMATCH") { sent = data.uploadedBytes ?? sent; ok = true; }
+            else if (res.status >= 500 || data.error === "DRIVE_UPLOAD_FAILED") {
+              const st = await status(id);
+              if (st?.status === "completed") { localStorage.removeItem(task.key); patchPhoto(task.key, { state: "完成", sent: task.file.size, id }); return; }
+              if (st?.status === "active") sent = st.uploadedBytes ?? sent;
+              else throw new Error(data.error ?? "UPLOAD_FAILED");
+              await new Promise(resolve => setTimeout(resolve, [1000, 2000, 4000, 8000, 16000][retry]));
+            } else throw new Error(data.error ?? "UPLOAD_FAILED");
+          } catch (err) {
+            if (retry === 4) { patchPhoto(task.key, { state: "已暫停", sent, id, error: err instanceof Error ? err.message : "NETWORK_ERROR" }); return; }
+            await new Promise(resolve => setTimeout(resolve, [1000, 2000, 4000, 8000, 16000][retry]));
+            const st = await status(id).catch(() => null);
+            if (st?.status === "completed") { localStorage.removeItem(task.key); patchPhoto(task.key, { state: "完成", sent: task.file.size, id }); return; }
+            if (st?.status === "active") sent = st.uploadedBytes ?? sent;
+          }
+        }
+        if (!ok) { patchPhoto(task.key, { state: "已暫停", sent, id }); return; }
+        patchPhoto(task.key, { sent, id, state: "上傳中" });
+      }
+      localStorage.removeItem(task.key); patchPhoto(task.key, { state: "完成", sent: task.file.size, id });
+    } catch (err) { patchPhoto(task.key, { state: "失敗", error: err instanceof Error ? err.message : "UPLOAD_FAILED", id, sent }); }
+  }
+  async function runPhotoQueue() {
+    if (photoBusy) return;
+    setPhotoBusy(true);
+    try { for (const task of photoTasks.filter(t => ["待上傳", "已暫停", "失敗"].includes(t.state))) await runPhoto(task); }
+    finally { setPhotoBusy(false); }
+  }
+  async function cancelPhoto(task: PhotoTask) {
+    if (task.id) {
+      const res = await fetch("/api/photos/uploads/" + task.id, { method: "DELETE", credentials: "same-origin", headers: { "X-CSRF-Token": account?.authenticated ? account.csrfToken : "" } });
+      if (!res.ok && res.status !== 404) { patchPhoto(task.key, { error: (await res.json() as { error?: string }).error ?? "CANCEL_FAILED" }); return; }
+    }
+    localStorage.removeItem(task.key); patchPhoto(task.key, { state: "已取消" });
   }
 
   async function logout() {
@@ -275,8 +366,8 @@ export default function App() {
               {account.roles.admin === "super_admin" ? (
                 <section className="drive-panel" aria-label="Google Drive 連線測試">
                   <h3>Google Drive 連線（測試）</h3>
-                  <p className="drive-detail">設定：{driveStatus ? (driveStatus.configured ? "已完成" : "未完成") : "載入中"}</p>
-                  <p className="drive-detail">連線狀態：{driveStatus ? (driveStatus.status === "connected" ? "已連線" : driveStatus.status === "reauth_required" ? "需要重新授權" : "未連線") : "載入中"}</p>
+                  <p className="drive-detail">設定：{driveStatusFailed ? "狀態讀取失敗" : driveStatus ? (driveStatus.configured ? "已完成" : "未完成") : "載入中"}</p>
+                  <p className="drive-detail">連線狀態：{driveStatusFailed ? "狀態讀取失敗" : driveStatus ? (driveStatus.status === "connected" ? "已連線" : driveStatus.status === "reauth_required" ? "需要重新授權" : "未連線") : "載入中"}</p>
                   <p className="drive-detail">連線帳號：{driveStatus?.connectedEmail ?? "—"}</p>
                   <p className="drive-detail">資料夾名稱：{driveStatus?.folderName ?? "—"}</p>
                   <button className="drive-button" type="button" onClick={() => { window.location.href = "/api/admin/drive/connect"; }}>
@@ -290,6 +381,24 @@ export default function App() {
                   {driveUploadName ? <p className="drive-success" role="status">已上傳：{driveUploadName}</p> : null}
                   {driveUploadError ? <p className="logout-error" role="alert">{driveUploadError}</p> : null}
                 </section>
+                {driveStatus?.connected ? (
+                  <section className="drive-panel photo-upload-panel" aria-label="照片影片上傳測試">
+                    <h3>照片／影片上傳（測試）</h3>
+                    <label className="drive-detail">上傳日期<input className="photo-date-input" type="date" value={photoDate} onChange={event => setPhotoDate(event.target.value)} /></label>
+                    <label className="drive-detail">選擇照片或影片<input className="photo-file-input" type="file" multiple accept="image/jpeg,image/png,image/heic,image/heif,video/mp4,video/quicktime,.jpg,.jpeg,.png,.heic,.heif,.mp4,.mov" onChange={changePhotoFiles} /></label>
+                    <p className="photo-upload-help">上傳期間請保持此頁開啟；若中斷，重新選擇同一個檔案與同一日期即可從中斷處繼續。</p>
+                    {photoErrors.map((error, i) => <p className="logout-error" key={i}>{error}</p>)}
+                    {photoTasks.map(task => <div className="photo-upload-item" key={task.key}>
+                      <div className="photo-upload-heading"><strong>{task.file.name}</strong><span>{task.state}</span></div>
+                      <p className="drive-detail">{(task.sent / 1048576).toFixed(2)} / {(task.file.size / 1048576).toFixed(2)} MiB（{Math.floor(task.sent / Math.max(task.file.size, 1) * 100)}%）</p>
+                      <progress className="photo-progress" max={task.file.size} value={task.sent} />
+                      {task.error ? <p className="logout-error">{task.error}</p> : null}
+                      {["已暫停", "失敗"].includes(task.state) ? <button className="drive-button" type="button" disabled={photoBusy} onClick={() => void runPhoto(task)}>繼續</button> : null}
+                      {!["完成", "已取消"].includes(task.state) ? <button className="drive-button" type="button" disabled={photoBusy} onClick={() => void cancelPhoto(task)}>取消</button> : null}
+                    </div>)}
+                    {photoTasks.some(task => ["待上傳", "已暫停", "失敗"].includes(task.state)) ? <button className="drive-button" type="button" disabled={photoBusy} onClick={() => void runPhotoQueue()}>{photoBusy ? "依序上傳中…" : "開始／繼續上傳"}</button> : null}
+                  </section>
+                ) : null}
               ) : null}
 
             </>

@@ -447,3 +447,10 @@ a.line-button:hover {
 .drive-button:disabled { opacity: .55; cursor: wait; }
 .drive-success, .drive-notice { color: #2f704b; font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
 .drive-notice { margin: 10px 0; }
+
+.photo-date-input, .photo-file-input { display:block; width:100%; margin-top:8px; padding:10px; border:1px solid #cbdccc; border-radius:9px; background:#fff; color:#2f704b; font:inherit; font-size:12px; }
+.photo-upload-help { color:#78867b; font-size:11px; line-height:1.7; }
+.photo-upload-item { margin-top:14px; padding:12px; border:1px solid #dce8de; border-radius:10px; background:#fff; }
+.photo-upload-heading { display:flex; justify-content:space-between; gap:10px; font-size:12px; overflow-wrap:anywhere; }
+.photo-upload-heading span { flex:0 0 auto; color:#558066; }
+.photo-progress { width:100%; height:9px; }
