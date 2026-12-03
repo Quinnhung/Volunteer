@@ -29,6 +29,7 @@
 | `announcements` | 網站公告 |
 | `photoUploads` | Google Drive 照片索引 |
 | `sessions` | 後端網站 Session |
+| `system` | 系統初始化及全域狀態文件 |
 | `driveUploadSessions` | 後端管理的 Drive Resumable Upload 工作階段 |
 | `systemIntegrations` | 加密的外部服務授權資料 |
 | `auditLogs` | 管理及敏感操作紀錄 |
