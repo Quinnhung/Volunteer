@@ -24,7 +24,7 @@
 | LINE Login 設定 | 完成 | LINE Login Channel、Web App、Callback URL 及 Worker Variables / Secrets 已設定 |
 | LINE Login 端到端驗證 | 完成 | 真實 LINE 帳號登入；Callback、Token 交換及 ID Token Verify 成功 |
 | 正式網站 Session | 未開始 | POC 成功頁明確不代表正式登入 |
-| Firestore | 未開始 | 尚未建立或連線 |
+| Firestore | POC 進行中 | Project 與 Native mode 已建立；Worker REST / transaction POC 開發中 |
 | 志工申請／審核 | 未開始 | Phase 1 |
 | 任務、班次、報名、出勤 | 未開始 | Phase 2–3 |
 | Google Drive 照片上傳 | 未開始 | Phase 4 |
@@ -53,21 +53,20 @@
 - [x] 驗證 workers.dev HTTPS、Cookie、Callback 及 API 路由。
 - [x] 在 wrangler.jsonc 設定 `keep_vars: true`，避免部署時覆蓋 Dashboard 設定的明文 Variables。
 - [x] 加入 package-lock.json，Cloudflare 依 lockfile 安裝（R01）
-- [ ] PR #1 合併時將 Cloudflare production branch 改為 main
+- [x] PR #1 合併時將 Cloudflare production branch 改為 main
 - [ ] 決定及設定正式自訂網域（目前使用 workers.dev 網址）。
 - [ ] 正式上線前檢查是否移除或限制 `/api/auth/line/diagnostics`。
 
 ### C. Firebase / Firestore（下一個工作重點）
 
-- [ ] 確認是否已有可供本專案使用的 Firebase / Google Cloud Project。
-- [ ] 若無，建立或選定 Firebase Project。
-- [ ] 評估並決定 Firestore 資料庫區域（建立後不易變更，需先確認）。
-- [ ] 啟用 Firestore Native mode。
-- [ ] 設計 Cloudflare Worker 到 Firestore 的安全伺服器端認證方式；先比較 Firestore REST API + OAuth 服務帳號 JWT 與可行的 Worker 相容方案，不可直接假設 Firebase Admin SDK 可在 Worker Runtime 使用。
-- [ ] 建立最小權限 IAM / Service Account（如採用此方案）。
+- [x] 確認／建立 Firebase Project。
+- [x] 決定資料庫區域（asia-east1）。
+- [x] 啟用 Firestore Native mode。
+- [x] 設計 Worker 認證方式（REST + 服務帳號 JWT）。
+- [x] 建立最小權限服務帳號（roles/datastore.user）。
+- [x] 設定 Security Rules 拒絕 Client 存取。
 - [ ] 將必要憑證以 Cloudflare Secret 安全保存，不提交 GitHub、不放前端。
 - [ ] 驗證 Worker 可讀寫測試文件。
-- [ ] 設定拒絕未授權 Client 直接存取的 Security Rules；確認後端存取權限另由 IAM 控制。
 - [ ] 驗證 transaction 及併發搶名額 POC。
 - [ ] 文件化備份、資料刪除及資料保存政策。
 

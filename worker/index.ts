@@ -1,9 +1,5 @@
-interface Env {
-  LINE_LOGIN_CHANNEL_ID?: string;
-  LINE_LOGIN_CHANNEL_SECRET?: string;
-  LINE_LOGIN_CALLBACK_URL?: string;
-  LINE_OAUTH_STATE_SECRET?: string;
-}
+import type { Env } from "./env";
+import { handleDevRequest } from "./dev-poc";
 
 interface OAuthState {
   state: string;
@@ -349,6 +345,11 @@ export default {
 
     if (url.pathname === "/api/auth/line/callback" && request.method === "GET") {
       return completeLineLogin(request, env);
+    }
+
+    if (url.pathname.startsWith("/api/dev/")) {
+      const devResponse = await handleDevRequest(request, env, url);
+      if (devResponse) return devResponse;
     }
 
     if (url.pathname.startsWith("/api/")) {

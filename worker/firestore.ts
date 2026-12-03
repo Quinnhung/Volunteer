@@ -1,0 +1,179 @@
+export type FsValue =
+  | { stringValue: string }
+  | { integerValue: string }
+  | { booleanValue: boolean }
+  | { timestampValue: string }
+  | { nullValue: null }
+  | { mapValue: { fields: Record<string, FsValue> } };
+
+export class FirestoreError extends Error {
+  readonly stage: string;
+  readonly status: number;
+  readonly grpcStatus: string;
+  constructor(stage: string, status: number, grpcStatus: string, message: string) {
+    super(message);
+    this.name = "FirestoreError";
+    this.stage = stage;
+    this.status = status;
+    this.grpcStatus = grpcStatus;
+  }
+}
+
+export interface FirestoreContext { projectId: string; token: string; }
+
+const API_ROOT = "https://firestore.googleapis.com/v1";
+function basePath(projectId: string): string {
+  return API_ROOT + "/projects/" + encodeURIComponent(projectId) +
+    "/databases/(default)/documents";
+}
+function documentName(ctx: FirestoreContext, path: string): string {
+  return "projects/" + ctx.projectId + "/databases/(default)/documents/" + path;
+}
+function pathUrl(ctx: FirestoreContext, path: string): string {
+  const encoded = path.split("/").map((part) => encodeURIComponent(part)).join("/");
+  return basePath(ctx.projectId) + "/" + encoded;
+}
+
+export function toFields(
+  obj: Record<string, string | number | boolean | Date | null>,
+): Record<string, FsValue> {
+  const result: Record<string, FsValue> = {};
+  for (const [key, value] of Object.entries(obj)) {
+    if (value instanceof Date) result[key] = { timestampValue: value.toISOString() };
+    else if (typeof value === "string") result[key] = { stringValue: value };
+    else if (typeof value === "number") result[key] = { integerValue: String(Math.trunc(value)) };
+    else if (typeof value === "boolean") result[key] = { booleanValue: value };
+    else if (value === null) result[key] = { nullValue: null };
+  }
+  return result;
+}
+
+export function fromFields(
+  fields: Record<string, FsValue> | undefined,
+): Record<string, string | number | boolean | null> {
+  const result: Record<string, string | number | boolean | null> = {};
+  if (!fields) return result;
+  for (const [key, value] of Object.entries(fields)) {
+    if ("stringValue" in value) result[key] = value.stringValue;
+    else if ("integerValue" in value) result[key] = Number(value.integerValue);
+    else if ("booleanValue" in value) result[key] = value.booleanValue;
+    else if ("timestampValue" in value) result[key] = value.timestampValue;
+    else if ("nullValue" in value) result[key] = null;
+  }
+  return result;
+}
+
+async function requestJson(
+  ctx: FirestoreContext, stage: string, url: string, init: RequestInit,
+): Promise<unknown> {
+  const headers = new Headers(init.headers);
+  headers.set("Authorization", "Bearer " + ctx.token);
+  headers.set("Content-Type", "application/json");
+  const response = await fetch(url, { ...init, headers });
+  if (!response.ok) {
+    let grpcStatus = "";
+    let message = "";
+    try {
+      const body = await response.json() as {
+        error?: { status?: unknown; message?: unknown };
+      };
+      if (typeof body.error?.status === "string") grpcStatus = body.error.status;
+      if (typeof body.error?.message === "string") message = body.error.message;
+    } catch { /* Response body is intentionally not exposed. */ }
+    throw new FirestoreError(stage, response.status, grpcStatus, message);
+  }
+  if (response.status === 204) return null;
+  return response.json();
+}
+
+export async function getDocument(
+  ctx: FirestoreContext, path: string,
+): Promise<{ exists: boolean; fields: Record<string, FsValue> | undefined; updateTime?: string }> {
+  const response = await fetch(pathUrl(ctx, path), {
+    method: "GET",
+    headers: { Authorization: "Bearer " + ctx.token, "Content-Type": "application/json" },
+  });
+  if (response.status === 404) return { exists: false, fields: undefined };
+  if (!response.ok) {
+    let grpcStatus = "";
+    let message = "";
+    try {
+      const body = await response.json() as {
+        error?: { status?: unknown; message?: unknown };
+      };
+      if (typeof body.error?.status === "string") grpcStatus = body.error.status;
+      if (typeof body.error?.message === "string") message = body.error.message;
+    } catch { /* Response body is intentionally not exposed. */ }
+    throw new FirestoreError("getDocument", response.status, grpcStatus, message);
+  }
+  const data = await response.json() as { fields?: Record<string, FsValue>; updateTime?: string };
+  return { exists: true, fields: data.fields, updateTime: data.updateTime };
+}
+
+export async function listDocuments(
+  ctx: FirestoreContext, collectionPath: string,
+): Promise<Array<{ id: string; fields: Record<string, FsValue> | undefined }>> {
+  const response = await requestJson(
+    ctx, "listDocuments", pathUrl(ctx, collectionPath) + "?pageSize=100", { method: "GET" },
+  ) as { documents?: Array<{ name?: string; fields?: Record<string, FsValue> }> };
+  return (response.documents ?? []).map((doc) => ({
+    id: doc.name?.split("/").pop() ?? "",
+    fields: doc.fields,
+  }));
+}
+
+export async function commit(
+  ctx: FirestoreContext, writes: Array<Record<string, unknown>>, transaction?: string,
+): Promise<unknown> {
+  const body: { writes: Array<Record<string, unknown>>; transaction?: string } = { writes };
+  if (transaction) body.transaction = transaction;
+  return requestJson(ctx, "commit", basePath(ctx.projectId) + ":commit", {
+    method: "POST", body: JSON.stringify(body),
+  });
+}
+
+export async function batchGetInTransaction(
+  ctx: FirestoreContext, paths: string[], transaction?: string,
+): Promise<{
+  transaction: string;
+  docs: Map<string, { exists: boolean; fields: Record<string, FsValue> | undefined }>;
+}> {
+  const body: {
+    documents: string[];
+    transaction?: string;
+    newTransaction?: { readWrite: Record<string, never> };
+  } = { documents: paths.map((path) => documentName(ctx, path)) };
+  if (transaction) body.transaction = transaction;
+  else body.newTransaction = { readWrite: {} };
+
+  const response = await requestJson(
+    ctx, "batchGetInTransaction", basePath(ctx.projectId) + ":batchGet", {
+      method: "POST", body: JSON.stringify(body),
+    },
+  ) as Array<{
+    found?: { name?: string; fields?: Record<string, FsValue> };
+    missing?: string;
+    transaction?: string;
+  }>;
+
+  let transactionId = transaction ?? "";
+  const docs = new Map<string, { exists: boolean; fields: Record<string, FsValue> | undefined }>();
+  for (const item of response) {
+    if (typeof item.transaction === "string") transactionId = item.transaction;
+    const name = item.found?.name ?? item.missing;
+    if (!name) continue;
+    const marker = name.indexOf("/documents/");
+    const path = marker >= 0 ? name.slice(marker + "/documents/".length) : name;
+    docs.set(path, { exists: Boolean(item.found), fields: item.found?.fields });
+  }
+  if (!transactionId) {
+    throw new FirestoreError("batchGetInTransaction", 502, "", "Missing transaction ID");
+  }
+  return { transaction: transactionId, docs };
+}
+
+export async function rollback(ctx: FirestoreContext, transaction: string): Promise<void> {
+  await requestJson(ctx, "rollback", basePath(ctx.projectId) + ":rollback", {
+    method: "POST", body: JSON.stringify({ transaction }),
+  });
+}
