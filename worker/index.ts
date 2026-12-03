@@ -319,7 +319,7 @@ async function completeLineLogin(request: Request, env: Env): Promise<Response> 
       const ctx = await getFirestoreContext(env);
       const userSub = claims.sub!;
       const displayName = typeof claims.name === "string"
-        ? claims.name.trim().slice(0, 100)
+        ? Array.from(claims.name.trim()).slice(0, 100).join("")
         : "";
       const pictureUrl = typeof claims.picture === "string" &&
         claims.picture.startsWith("https://")
