@@ -54,7 +54,7 @@ Cloudflare Worker：
 - PR #1 已於 2026-12-03 以 merge commit `7d2d79ba3f109e3540a66d56a5c5912d49a585fa` 合併至 `main`。
 - Cloudflare Workers Builds production branch 已改為 `main`。
 - PR #1：`https://github.com/Quinnhung/Volunteer/pull/1`（已合併）。
-- 本階段工作分支：`phase-0/firestore-poc`，由上述 merge commit 所在的最新 `main` 建立；最新 HEAD 請以 GitHub 為準。
+- 本階段工作分支：`phase-0/firestore-poc-followup`，由 Firestore POC 合併後的最新 `main` 建立；最新 HEAD 請以 GitHub 為準。
 - 新功能一律從 `main` 建立獨立分支，經 Draft PR 與 Claude 審查；不直接 commit 到 `main`。
 
 ## 四、已完成且不要重做的工作
