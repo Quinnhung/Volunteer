@@ -145,7 +145,7 @@ R04 已實作以下功能，尚待 Cloudflare Production 環境實際驗證：
 
 ## 8. 後續待實作項目
 
-此 POC 只證明 LINE 身分驗證可通過，不會建立正式網站 Session，也不會授予志工或管理員角色。
+LINE Login POC 已完成身分驗證；R04 已實作網站 Session 與角色查詢，尚待第 11 節實測。志工申請及管理員日常授權流程仍未完成。
 
 後續待實作：
 - 志工申請及管理員審核。
@@ -154,7 +154,7 @@ R04 已實作以下功能，尚待 Cloudflare Production 環境實際驗證：
 - 所有寫入型業務 API 的 CSRF / Origin 檢查及登入速率限制。
 - 正式網域 Callback URL 及正式環境 Secrets 管理。
 
-不要將 POC 驗證成功畫面當作正式登入成功。
+完成第 11 節實測前，不要將 R04 程式視為正式登入已通過線上驗收。
 
 ## 9. Cloudflare 部署
 
