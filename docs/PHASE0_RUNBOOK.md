@@ -202,8 +202,8 @@ Cloudflare 2026-12-02 Build 已完成 Bun install、typecheck、Vite build 及 W
 | LINE Token 交換 | 通過 | 成功取得並在後端使用 ID Token |
 | LINE ID Token Verify | 通過 | 顯示「LINE 身分驗證成功」 |
 | 手機瀏覽器登入 | 通過 | 2026-12-03 專案擁有者以手機實測 |
-| 正式網站 Session | 未實作 | 不屬於目前 POC 範圍 |
-| Firestore | 未串接 | 下一個工作重點 |
+| 正式網站 Session | 待測試 | R04 已實作，實測項目見第 11 節 |
+| Firestore | POC 通過 | Worker 連線及 transaction 已實測，見 docs/FIRESTORE_POC.md |
 
 ### 設定問題排除紀錄
 
@@ -222,7 +222,7 @@ Cloudflare 2026-12-02 Build 已完成 Bun install、typecheck、Vite build 及 W
 
 - `SESSION_HASH_SECRET`：Secret，至少 32 字元，使用獨立隨機值；不得與 LINE OAuth State Secret 共用，也不可寫入 repo 或 Log。
 
-超級管理員初始化測試期間，需暫時將既有 `DEV_ENDPOINTS_ENABLED` 設為 `true)，完成後立即改回 `false` 並重新部署。初始化端點仍須提供正確 Bearer Token、同源 Origin 與有效 Session。
+超級管理員初始化測試期間，需暫時將既有 `DEV_ENDPOINTS_ENABLED` 設為 `true`，完成後立即改回 `false` 並重新部署。初始化端點仍須提供正確 Bearer Token、同源 Origin 與有效 Session。
 
 ### 測試項目
 
@@ -233,7 +233,7 @@ Cloudflare 2026-12-02 Build 已完成 Bun install、typecheck、Vite build 及 W
 | 登出 | Session 撤銷並回到未登入狀態 | 待測試 |
 | 超級管理員初始化 | 第一次成功，回傳角色 super_admin | 待測試 |
 | 第二次初始化 | 回傳 `ALREADY_BOOTSTRAPPED` | 待測試 |
-| 測試完成後關閉端點 | `DEV_ENDPOINTS_ENABLED=false)，端點回 404 | 待測試 |
+| 測試完成後關閉端點 | `DEV_ENDPOINTS_ENABLED=false`，端點回 404 | 待測試 |
 
 ## 12. 下一步
 
