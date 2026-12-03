@@ -121,6 +121,7 @@
 - Security Rules 全部拒絕 Client 存取；後端存取權限由 IAM 控制。
 - Worker 使用專用服務帳號 `vfs-worker@volunteer-flow-sync.iam.gserviceaccount.com`，僅授予 `roles/datastore.user`，透過 Firestore REST API 存取。
 - 不使用 `firebase-admin`；服務帳號金鑰只存在 Cloudflare Secret。
+- 2026-12-03 實測：服務帳號換取 token、讀寫及 transaction 併發驗證通過（見 docs/FIRESTORE_POC.md）。
 
 ## D-015：測試端點規範
 
