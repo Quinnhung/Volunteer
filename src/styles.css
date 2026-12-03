@@ -402,3 +402,30 @@ a.line-button:hover {
     transition-duration: 0.01ms !important;
   }
 }
+
+
+.logout-button {
+  width: 100%;
+  min-height: 48px;
+  margin-top: 24px;
+  border: 1px solid #d7e4d9;
+  border-radius: 12px;
+  background: #fff;
+  color: #2f704b;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 160ms ease, border-color 160ms ease;
+}
+
+.logout-button:hover {
+  border-color: #9abda5;
+  background: #f4f8f4;
+}
+
+.logout-error {
+  margin: 12px 0 0;
+  color: #a34d3f;
+  font-size: 12px;
+  line-height: 1.6;
+}
