@@ -20,7 +20,7 @@
 1. `git clone https://github.com/Quinnhung/volunteer` 到 `/home/claude/quinnhung/volunteer`（公開；已存在就 fetch），checkout PR 分支，確認 HEAD 與回報的 SHA 相同。
 2. 用 Cloudflare 建置環境同版 npm：`npx -y npm@10.9.2 ci` → `npm run build`（含 typecheck）→ `npx wrangler deploy --dry-run`。
 3. 讀 worker/ 與 src/ 的 diff，對照 docs/SECURITY.md；文件變更逐條對照該輪 prompt（`claude/prompts/`）。
-4. 跑模擬測試：本專案文件 `claude/tests/poc.test.ts`（23 項：Firestore REST、JWT 簽章、race 交易含隨機衝突、子請求數、bootstrap 應回 404）、`claude/tests/drive.test.ts`（49 項，R06 起：Google OAuth／Drive 全模擬，含 state Cookie 竄改／過期／跨 Session、帳號不符、scope 缺、PKCE、加密保存、資料夾沿用、refresh、invalid_grant、不外洩 token）與 `claude/tests/session.test.ts`（37 項：LINE callback、Session、CSRF、登出與重新登入、閒置／絕對期限、bootstrap 應回 404、主控台手動初始化後的角色、Session 文件讀取後被刪除時不建立殘缺文件）。放在 `/home/claude/tests/`，用 repo 的 `node_modules/.bin/esbuild x.test.ts --bundle --platform=node --format=esm --outfile=x.test.mjs && node x.test.mjs`。
+4. 跑模擬測試：本專案文件 `claude/tests/poc.test.ts`（23 項：Firestore REST、JWT 簽章、race 交易含隨機衝突、子請求數、bootstrap 應回 404）、`claude/tests/photos.test.ts`（55 項，R07 起：分段上傳全模擬，含權限、格式／大小／日期驗證、同日期併發建資料夾、offset、檔頭、Drive 只收部分、最後回應遺失、過期、取消、空間滿、不外洩 Session URI）、`claude/tests/drive.test.ts`（49 項，R06 起：Google OAuth／Drive 全模擬，含 state Cookie 竄改／過期／跨 Session、帳號不符、scope 缺、PKCE、加密保存、資料夾沿用、refresh、invalid_grant、不外洩 token）與 `claude/tests/session.test.ts`（37 項：LINE callback、Session、CSRF、登出與重新登入、閒置／絕對期限、bootstrap 應回 404、主控台手動初始化後的角色、Session 文件讀取後被刪除時不建立殘缺文件）。放在 `/home/claude/tests/`，用 repo 的 `node_modules/.bin/esbuild x.test.ts --bundle --platform=node --format=esm --outfile=x.test.mjs && node x.test.mjs`。
    - 要確認新檢查真的有效：`git checkout origin/main -- worker/` 後再跑一次（應失敗），跑完 `git checkout <PR 分支> -- worker/` 還原。
 5. GitHub API：`gh api` 對這個 repo 沒有權限（公開 repo 只開放 git 讀取，不需要為此要求 push 權限）。PR 描述與留言用 WebFetch 讀 PR 頁；同站連續抓會被限流，一次抓一頁。部署結果以使用者看 Cloudflare「部署」頁為準。
 
@@ -44,6 +44,8 @@
    - 已合併並實測通過。R07 要請小G把 Runbook 第 13 節測試表前 3 項與第 6 項改為「通過（2026-12-03）」；「非 super_admin 回 403」「其他帳號被拒」兩項未實測，標「Claude 模擬測試通過」；D-018 狀態改為實測通過。
 2. **R07 已發出**（`claude/prompts/R07.md`，分 4 階段）：使用者決策：照片 JPEG／PNG／HEIC／HEIF 上限 30 MiB；影片 MP4／MOV 不設上限（以 Drive 空間為限）；上傳時由使用者選日期，存到主資料夾下 YYYY-MM-DD 子資料夾；POC 只開放 super_admin。設計：8 MiB 分段經 Worker 轉送 Drive resumable upload（Session URI AES-GCM 加密存 driveUploadSessions，AAD 與 Refresh Token 不同）、offset 必須等於 uploadedBytes、首段檢查檔頭、GET 查詢進度（bytes */total）、DELETE 取消、driveFolders/{date} 以 exists:false 防重複建資料夾、完成寫 photoUploads。也包含 R06 三個小修正與 Runbook 第 13 節實測結果。
    - 進度：小G每次只完成一個階段。階段 1（phase-0/photo-upload @ 4b9f764）已複查通過：三項修正與匯出正確，build 過，drive 49／poc 23／session 37 全過（含新增「檢查資料夾遇 Drive 500 → drive_failed 不新建」）。已請使用者讓小G繼續階段 2～4。
-   - 複查重點：需新寫 photos.test.ts（模擬 Drive resumable：308 Range、200 完成、404 過期、檔頭、offset 不符、非本人 404、同日期併發建資料夾）；注意 Workers 免費方案單請求 10 ms CPU，8 MiB arrayBuffer 是否會超時需實測，必要時降為 4 MiB。
+   - **PR #7（@ 8e6b337）複查：建置失敗**（App.tsx super_admin 分支兩個 section 未用 Fragment 包；photos.ts 的 Meta 型別缺 Date，12 處 TS2322）。本機補上後 typecheck／build 過，photos 55／drive 49／session 37／poc 23 全過。另有：photos.ts 兩個未使用函式（driveError 含錯誤型別轉換、checkActive）、前端同一檔案可重複加入清單、DATA_MODEL 概覽表一行含字面 \n。已發 R07-1（`claude/prompts/R07-1.md`）一次修正；指示已在副本上模擬驗證可通過 typecheck。
+   - R07-1 回來後：確認只改 App.tsx、photos.ts、DATA_MODEL.md，重跑 build 與四組測試，檢查去重邏輯，然後合併並帶使用者做 Runbook 第 14 節實測（特別注意 8 MiB 分段是否超過 Workers 免費方案 CPU 限制）。
+   - 原複查重點（已完成）：需新寫 photos.test.ts（模擬 Drive resumable：308 Range、200 完成、404 過期、檔頭、offset 不符、非本人 404、同日期併發建資料夾）；注意 Workers 免費方案單請求 10 ms CPU，8 MiB arrayBuffer 是否會超時需實測，必要時降為 4 MiB。
 3. Phase 1（志工申請／審核、管理員頁面）需先向使用者確認業務規則：申請表欄位、拒絕後可否重新申請等（見 docs/ROADMAP.md、docs/PRD.md）。
 4. 可考慮把模擬測試放進 repo（tests/），讓審查更可重現。
