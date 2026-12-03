@@ -165,9 +165,9 @@ async function signup(
       ], transaction);
       return { volunteerId, outcome: "registered", tries: attempt };
     } catch (error) {
-      if (transaction) {
+      if (transaction && !isConflict(error)) {
         try { await rollback(ctx, transaction); } catch {
-          // The transaction may already have been aborted by Firestore.
+          // Ignore rollback failures; preserve the original error.
         }
       }
       if (isConflict(error)) {
@@ -260,14 +260,16 @@ async function handleDeleteRace(env: Env, shiftId: string): Promise<Response> {
   }
   const ctx = await firestoreContext(env);
   const registrations = await listDocuments(ctx, "_poc_shifts/" + shiftId + "/registrations");
+  const shiftPath = "_poc_shifts/" + shiftId;
+  const shiftDoc = await getDocument(ctx, shiftPath);
   const shiftName = "projects/" + ctx.projectId +
-    "/databases/(default)/documents/_poc_shifts/" + shiftId;
+    "/databases/(default)/documents/" + shiftPath;
   const writes: Array<Record<string, unknown>> = registrations.map((registration) => ({
     delete: shiftName + "/registrations/" + registration.id,
   }));
-  writes.push({ delete: shiftName });
-  await commit(ctx, writes);
-  return json({ deleted: registrations.length + 1 });
+  if (shiftDoc.exists) writes.push({ delete: shiftName });
+  if (writes.length > 0) await commit(ctx, writes);
+  return json({ deleted: registrations.length + (shiftDoc.exists ? 1 : 0) });
 }
 
 export async function handleDevRequest(

@@ -2,7 +2,7 @@
 
 - 版本：V1.2 Phase 0 LINE Login POC verified
 - 更新日期：2026-12-03
-- 目前狀態：Cloudflare Worker 已部署；LINE Login 已完成真實帳號端到端身分驗證。正式 Session、Firestore 與志工流程尚未實作。
+- 目前狀態：Cloudflare Worker 已部署；LINE Login 已完成真實帳號端到端身分驗證；Firestore 連線與交易 POC 已實測通過。正式 Session、Firestore 正式資料結構與志工流程尚未實作。
 
 ## 開發原則
 
@@ -24,7 +24,7 @@
 | LINE Login 設定 | 完成 | LINE Login Channel、Web App、Callback URL 及 Worker Variables / Secrets 已設定 |
 | LINE Login 端到端驗證 | 完成 | 真實 LINE 帳號登入；Callback、Token 交換及 ID Token Verify 成功 |
 | 正式網站 Session | 未開始 | POC 成功頁明確不代表正式登入 |
-| Firestore | POC 進行中 | Project 與 Native mode 已建立；Worker REST / transaction POC 開發中 |
+| Firestore | POC 完成 | Worker 以服務帳號經 REST API 讀寫；transaction 併發與重複報名已實測通過 |
 | 志工申請／審核 | 未開始 | Phase 1 |
 | 任務、班次、報名、出勤 | 未開始 | Phase 2–3 |
 | Google Drive 照片上傳 | 未開始 | Phase 4 |
@@ -57,7 +57,7 @@
 - [ ] 決定及設定正式自訂網域（目前使用 workers.dev 網址）。
 - [ ] 正式上線前檢查是否移除或限制 `/api/auth/line/diagnostics`。
 
-### C. Firebase / Firestore（下一個工作重點）
+### C. Firebase / Firestore（POC 已完成）
 
 - [x] 確認／建立 Firebase Project。
 - [x] 決定資料庫區域（asia-east1）。
@@ -65,9 +65,9 @@
 - [x] 設計 Worker 認證方式（REST + 服務帳號 JWT）。
 - [x] 建立最小權限服務帳號（roles/datastore.user）。
 - [x] 設定 Security Rules 拒絕 Client 存取。
-- [ ] 將必要憑證以 Cloudflare Secret 安全保存，不提交 GitHub、不放前端。
-- [ ] 驗證 Worker 可讀寫測試文件。
-- [ ] 驗證 transaction 及併發搶名額 POC。
+- [x] 將必要憑證以 Cloudflare Secret 安全保存，不提交 GitHub、不放前端。
+- [x] 驗證 Worker 可讀寫測試文件。
+- [x] 驗證 transaction 及併發搶名額 POC。
 - [ ] 文件化備份、資料刪除及資料保存政策。
 
 ### D. Google Drive 個人帳號（後續）
@@ -87,7 +87,7 @@
 - [x] LINE 登入可以完成並由後端驗證。
 - [ ] Worker 可建立及撤銷正式網站 Session。
 - [ ] 管理員／志工身分只能由 Firestore 後端資料決定。
-- [ ] Firestore transaction 能阻止最後一個名額被多人同時取得。
+- [x] Firestore transaction 能阻止最後一個名額被多人同時取得。
 - [ ] 手機上傳的原始照片可保存至管理者個人 My Drive。
 - [ ] 上傳中斷後可查詢狀態並續傳，或明確重新啟動失敗工作階段。
 - [ ] Secret 不會暴露在前端、GitHub 或 Log，並完成安全檢查。

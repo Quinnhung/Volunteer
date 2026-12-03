@@ -1,7 +1,7 @@
 # Firestore POC
 
 - 更新日期：2026-12-03
-- 狀態：Worker REST API 與交易 POC 實作中，尚待 Cloudflare Secret 設定及實際連線測試。
+- 狀態：Firestore 連線與交易 POC 已完成實測（2026-12-03）；測試端點已關閉。
 
 ## Firebase / Google Cloud 專案資訊
 
@@ -16,7 +16,7 @@
 | Security Rules | 全部拒絕 Client read/write（`allow read, write: if false`） |
 | Service Account | `vfs-worker@volunteer-flow-sync.iam.gserviceaccount.com` |
 | IAM role | 僅 `roles/datastore.user` |
-| Service Account key | 尚未建立；不在此文件保存任何金鑰內容 |
+| Service Account key | 已建立；只存在 Cloudflare Secret，不在 repo 保存 |
 
 ## 存取方式
 
@@ -48,7 +48,7 @@ Cloudflare Worker 使用服務帳號私鑰，在 Worker Runtime 以 Web Crypto �
 - Body 可省略；預設 `capacity=2`、`attempts=5`。
 - 限制：`1 ≤ capacity ≤ 3`、`capacity + 1 ≤ attempts ≤ 5`。
 - 建立 `_poc_shifts/{shiftId}`，同時送出不同志工報名與一筆 v1 重複報名。
-- 每筆報名以 Firestore transaction 讀取班次與個人報名文件，再以交易寫入報名文件及更新名額計數；交易衝突最多重試 4 次。
+- 每筆報名以 Firestore transaction 讀取班次與個人報名文件，再以交易寫入報名文件及更新名額計數；每筆報名最多嘗試 4 次（含第一次）。
 - 回傳結果及以下驗收項目：
 
 | checks | 通過標準 |
@@ -70,12 +70,20 @@ Cloudflare Worker 使用服務帳號私鑰，在 Worker Runtime 以 Web Crypto �
 
 | 項目 | 結果 | 日期 | 備註 |
 |---|---|---|---|
-| 服務帳號 JWT 換取 access token | 待測試 | 待測試 | 尚未建立金鑰及 Cloudflare Secret |
-| Firestore health 讀寫 | 待測試 | 待測試 |  |
-| Race transaction 併發搶名額 | 待測試 | 待測試 |  |
-| 重複報名防護 | 待測試 | 待測試 |  |
-| Race 測試資料清除 | 待測試 | 待測試 |  |
+| 服務帳號 JWT 換取 access token | 通過 | 2026-12-03 | health 成功即證明換取成功 |
+| Firestore health 讀寫 | 通過 | 2026-12-03 | wroteAt 與 readBackAt 相同 |
+| Race transaction 併發搶名額 | 通過 | 2026-12-03 | capacity 2、attempts 5；3 筆發生交易衝突並自動重試；registeredCount=2=報名文件數 |
+| 重複報名防護 | 通過 | 2026-12-03 | 第二筆 v1 判定 duplicate |
+| Race 測試資料清除 | 通過 | 2026-12-03 | deleted=3；重複執行時計數問題已於 R03 修正 |
+| 測試端點關閉 | 通過 | 2026-12-03 | DEV_ENDPOINTS_ENABLED=false 後回 404 |
+| Claude 本機模擬測試 | 通過 | 2026-12-03 | 60 輪含 30%/60% 隨機交易衝突，一致性全部成立；最多 36 個子請求 |
 
+## 重新測試方式
+
+1. 在 Cloudflare Worker 設定中，將 `DEV_ENDPOINTS_ENABLED` 改為 `true`，並部署。
+2. 使用 curl 呼叫受保護端點，並在 Authorization header 帶入 `Bearer <DEV_API_TOKEN>`；不得將 token 寫入 repo、文件或 Log。
+3. 可依序測試 health、race 與刪除 race 測試資料端點。
+4. 測試完成後，立即將 `DEV_ENDPOINTS_ENABLED` 改回 `false` 並部署，確認端點回傳 404。
 ## 安全注意
 
 - 測試端點預設關閉（`DEV_ENDPOINTS_ENABLED=false`）。
