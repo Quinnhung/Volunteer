@@ -137,7 +137,7 @@ R04 已完成正式 Session 與角色查詢實作，並於 2026-12-03 在 Cloudf
 
 - LINE 登入後回到首頁，顯示登入者名稱及「尚未申請成為志工」：通過。
 - 重新整理首頁後仍維持登入：通過。
-- 登出與重新登入：原始測試紀錄標示為「【登出結果】」，結果細節待補確認，未據此判定通過。
+- 登出與重新登入：通過（專案擁有者確認）。
 - Claude 以模擬 LINE／Firestore 執行 31 項 Session 測試，全部通過，涵蓋登入、Cookie 屬性、Session ID 雜湊儲存、/api/me 不外洩 sub、CSRF、Origin、登出、閒置與絕對期限，以及 Firestore 故障時不發 Cookie。
 - `POST /api/dev/bootstrap-super-admin` 實測回 404，測試端點開關／Token 設定未生效；因此改由專案擁有者在 Firebase 主控台手動初始化第一位 super_admin，完成後首頁顯示「超級管理員」：通過。
 - 初始化測試後，`DEV_ENDPOINTS_ENABLED` 已設為 `false`，`DEV_API_TOKEN` 已更換；R05 已移除初始化端點。
@@ -215,7 +215,7 @@ Cloudflare 2026-12-02 Build 已完成 Bun install、typecheck、Vite build 及 W
 | LINE Token 交換 | 通過 | 成功取得並在後端使用 ID Token |
 | LINE ID Token Verify | 通過 | 顯示「LINE 身分驗證成功」 |
 | 手機瀏覽器登入 | 通過 | 2026-12-03 專案擁有者以手機實測 |
-| 正式網站 Session | 待測試 | R04 已實作，實測項目見第 11 節 |
+| 正式網站 Session | 通過 | 2026-12-03 實測，見第 11 節 |
 | Firestore | POC 通過 | Worker 連線及 transaction 已實測，見 docs/FIRESTORE_POC.md |
 
 ### 設定問題排除紀錄
@@ -245,7 +245,7 @@ Cloudflare 2026-12-02 Build 已完成 Bun install、typecheck、Vite build 及 W
 |---|---|---|
 | LINE 登入後首頁顯示名稱與身分 | 通過 | 顯示登入者名稱及「尚未申請成為志工」 |
 | 重新整理首頁 | 通過 | 重新整理後維持登入 |
-| 登出與重新登入 | 待確認 | 原始回報僅標示「【登出結果】」，尚無可判讀的具體結果 |
+| 登出與重新登入 | 通過 | 專案擁有者確認通過 |
 | bootstrap 初始化端點 | 404 | 測試端點開關／Token 設定未生效；後續改採 Firebase 主控台手動初始化 |
 | Firebase 主控台手動初始化 | 通過 | 建立 admins 與 system/bootstrap 後，首頁顯示「超級管理員」 |
 | 測試後關閉開發端點 | 通過 | `DEV_ENDPOINTS_ENABLED=false`，`DEV_API_TOKEN` 已更換 |

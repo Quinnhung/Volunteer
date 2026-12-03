@@ -52,7 +52,7 @@ Cloudflare Worker：
 ## 三、目前 GitHub 狀態（交接時）
 
 - PR #1 已於 2026-12-03 以 merge commit `7d2d79ba3f109e3540a66d56a5c5912d49a585fa` 合併至 `main`。
-- PR #3（Firestore POC）已於 2026-12-03 合併至 `main`。
+- PR #3（Firestore POC）已於 2026-12-03 以 merge commit `e7398ae02284e37ac1ce6879cf5de5faa6e235d6` 合併至 `main`。
 - PR #4（正式 Session 與 super_admin 初始化）已合併至 `main`，merge commit `a6c3aaa`。
 - Cloudflare Workers Builds production branch 已改為 `main`。
 - PR #1：`https://github.com/Quinnhung/Volunteer/pull/1`（已合併）。
@@ -69,7 +69,7 @@ Cloudflare Worker：
 - README、PRD、ARCHITECTURE、DATA_MODEL、SECURITY、ROADMAP、DECISIONS、PHASE0_RUNBOOK。
 
 ### LINE Login 與正式 Session 已實測
-2026-12-03 使用者完成 LINE 登入、網站 Session 與角色顯示實測：首頁顯示名稱與「尚未申請成為志工」，重新整理維持登入；第一位 super_admin 由 Firebase 主控台手動建立後，首頁顯示「超級管理員」。登出與重新登入的原始結果標示為「【登出結果】」，細節待確認。Claude 模擬 LINE／Firestore 的 31 項 Session 測試全部通過。
+2026-12-03 使用者完成 LINE 登入、網站 Session 與角色顯示實測：首頁顯示名稱與「尚未申請成為志工」，重新整理維持登入；第一位 super_admin 由 Firebase 主控台手動建立後，首頁顯示「超級管理員」。登出與重新登入亦已確認通過。Claude 模擬 LINE／Firestore 的 31 項 Session 測試全部通過。
 
 已驗證：
 1. 導向 LINE 授權頁。
@@ -82,7 +82,7 @@ Cloudflare Worker：
 
 安全實作包括 Authorization Code + PKCE S256、HMAC 簽章 state Cookie、Secure / HttpOnly / SameSite=Lax、短效 Cookie；Token 不回傳瀏覽器，也不記錄在 Log。
 
-**重要界線：** LINE Login 只證明 LINE 身分；R04 已在 ID Token 驗證成功後建立網站 Session，並由 Worker 查詢 Firestore 判斷角色。R04 程式尚待 Cloudflare Production 實測；不得將尚未實測的程式視為已完成線上驗收。
+**重要界線：** LINE Login 只證明 LINE 身分；R04 已在 ID Token 驗證成功後建立網站 Session，並由 Worker 查詢 Firestore 判斷角色。正式 Session 與角色判斷已於 2026-12-03 在 Cloudflare Production 實測通過。
 
 ### Cloudflare 環境變數問題已解決
 Worker 目前讀取以下四個名稱（必須完全一致）：

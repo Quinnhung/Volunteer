@@ -163,6 +163,6 @@ export async function revokeSession(
       fields: toFields({ revokedAt: new Date() }),
     },
     updateMask: { fieldPaths: ["revokedAt"] },
-        currentDocument: { exists: true },
+    currentDocument: { exists: true },
   }]);
 }

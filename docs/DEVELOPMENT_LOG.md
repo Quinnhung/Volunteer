@@ -215,7 +215,7 @@ Volunteer Flow Sync 是一套純網頁志工管理平台，約 20–30 位初期
 
 - LINE 登入後回到首頁，顯示登入者名稱與「尚未申請成為志工」：通過。
 - 重新整理首頁後維持登入：通過。
-- 登出與重新登入：原始測試回報標示「【登出結果】」，具體結果尚待確認，不在此推定通過。
+- 登出與重新登入：通過（原始回報漏填結果，經專案擁有者確認後於 R05-1 補記）。
 - `POST /api/dev/bootstrap-super-admin` 實測回 404，測試端點開關／Token 設定未生效。
 - 因初始化端點無法使用，專案擁有者改在 Firebase 主控台手動建立 admins 文件及根層 system/bootstrap；完成後首頁顯示「超級管理員」：通過。
 - 測試後 `DEV_ENDPOINTS_ENABLED` 已改回 `false`，`DEV_API_TOKEN` 已更換。
@@ -230,3 +230,9 @@ Claude 以模擬 LINE／Firestore 執行 31 項 Session 測試，全部通過，
 - T2：`worker/session.ts` 的 `readSession()` 更新 `lastSeenAt` 與 `revokeSession()` 寫入均加入 `currentDocument: { exists: true }`，避免文件遭刪除後意外建立殘缺文件。
 - T3：更新 D-016／D-017、Runbook、Roadmap、Security、Development Log、Handoff Prompt 及 README，記錄實測結果、手動初始化程序及 Phase 0 驗收完成狀態。
 - 第一位 super_admin 已由 Firebase 主控台建立；新增或撤銷管理員改由 Phase 1 網站功能處理，並寫入 Audit Log。
+
+### Claude 複查（R05）
+
+- worker/ 變更正確；以 npm 10.9.2 執行 npm ci、typecheck、build、wrangler deploy --dry-run 皆通過。
+- 模擬測試全部通過：Firestore／JWT／交易 23 項、Session 37 項（含初始化端點回 404、Session 文件讀取後被刪除時不建立殘缺文件）。
+- R05-1：補記登出實測，並修正 Runbook、Handoff Prompt、Data Model 中的過時文字。
