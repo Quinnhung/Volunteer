@@ -1,4 +1,4 @@
-# Claude 交接：Volunteer Flow Sync 技術審查（2026-12-03 更新：PR #7 R07 複查通過，待合併與實測）
+# Claude 交接：Volunteer Flow Sync 技術審查（2026-12-03 更新：Phase 0 全部完成）
 
 給下一個 Claude 對話：開始時先讀本文件，再到 GitHub 確認最新狀態（不要假設本文件之後狀態未變）。
 
@@ -27,6 +27,8 @@
 ## 3. 目前系統狀態
 
 - Repo：Quinnhung/Volunteer；PR #6（R06）以 merge commit db3d551 合併，之後 main 只有使用者上傳 claude/ 檔案的 commit。repo 的 claude/ 有使用者上傳的交接、測試、prompt 副本，以本專案文件為準。
+- **Phase 0 全部完成（2026-12-03）**：PR #7（R07＋R07-1）以 merge commit 2449c35 合併；使用者手機實測 Runbook 第 14 節主要項目全部通過：照片＋短影片上傳完成並出現在「Volunteer Flow Sync 照片/2026-12-03」、畫質為原檔、飛航模式中斷後續傳、關閉分頁後重選同檔續傳。8 MiB 分段在 Workers 免費方案下未遇到 CPU 問題。線上 POST /api/photos/uploads 未登入回 401。
+  - 待下一輪 R 請小G記錄：Runbook 第 14 節已實測項（JPEG/HEIC 依實際、短影片、飛航模式續傳、關頁續傳、Drive 日期資料夾）改「通過（2026-12-03）」，其餘（30 MiB 拒絕、不支援格式、取消後重傳、Firestore 紀錄、同日期單一資料夾）標「Claude 模擬測試通過」；D-019 改實測通過；ROADMAP Phase 0 驗收兩項 Drive 打勾、里程碑 Google Drive 改完成。
 - **R06 正式環境實測全部通過（使用者 2026-12-03 確認）**：設定顯示已完成、以 q@tamee.org 連線、上傳測試檔成功且出現在「Volunteer Flow Sync 照片」資料夾、重新連線仍只有一個資料夾。Cloudflare 已設定 Google OAuth 5 個變數；Google Auth Platform 為 Internal。線上 /api/admin/drive/status 未登入回 401。
 - PR #5 合併後 Cloudflare 正式部署成功（使用者確認）；線上 /api/health 200、/api/me 未登入回 authenticated:false、POST /api/dev/bootstrap-super-admin 回 404。合併後的正式環境登出／重新登入複測：通過（使用者手機確認）。
 - Cloudflare 預覽建置（非 main 分支）曾顯示 Failed，原因未查；不影響正式部署，之後 PR 若再出現可請使用者貼建置記錄。
@@ -39,13 +41,12 @@
 
 ## 4. 下一步
 
-1. **PR #6（R06，phase-0/drive-oauth @ eb46429）已複查通過**：小G第一次未動工，改用 `claude/prompts/R06-continue.md` 分三階段完成。build 通過；poc 23、session 37、drive 48 項中 47 過。唯一失敗是邊界情況：Google 若回傳 expires_in ≤ 300 秒，getDriveAccessToken 的 refreshPromise 不會清除，之後一直回傳舊 token（Google 實際給 3599 秒，不影響）。與 main 試合併無衝突（main 多了使用者上傳的 claude/R06*.md）。
-   - 留給 R07 一併修：(a) getDriveAccessToken 的 finally 一律 `refreshPromise = null`；(b) callback 檢查舊資料夾時只有 404 或 trashed 才建新資料夾，其他錯誤回 drive_failed，避免暫時錯誤產生重複資料夾；(c) 前端 status 讀取失敗時顯示錯誤而非一直「載入中」。
-   - 已合併並實測通過。R07 要請小G把 Runbook 第 13 節測試表前 3 項與第 6 項改為「通過（2026-12-03）」；「非 super_admin 回 403」「其他帳號被拒」兩項未實測，標「Claude 模擬測試通過」；D-018 狀態改為實測通過。
-2. **R07 已發出**（`claude/prompts/R07.md`，分 4 階段）：使用者決策：照片 JPEG／PNG／HEIC／HEIF 上限 30 MiB；影片 MP4／MOV 不設上限（以 Drive 空間為限）；上傳時由使用者選日期，存到主資料夾下 YYYY-MM-DD 子資料夾；POC 只開放 super_admin。設計：8 MiB 分段經 Worker 轉送 Drive resumable upload（Session URI AES-GCM 加密存 driveUploadSessions，AAD 與 Refresh Token 不同）、offset 必須等於 uploadedBytes、首段檢查檔頭、GET 查詢進度（bytes */total）、DELETE 取消、driveFolders/{date} 以 exists:false 防重複建資料夾、完成寫 photoUploads。也包含 R06 三個小修正與 Runbook 第 13 節實測結果。
-   - 進度：小G每次只完成一個階段。階段 1（phase-0/photo-upload @ 4b9f764）已複查通過：三項修正與匯出正確，build 過，drive 49／poc 23／session 37 全過（含新增「檢查資料夾遇 Drive 500 → drive_failed 不新建」）。已請使用者讓小G繼續階段 2～4。
-   - **PR #7（@ 8e6b337）複查：建置失敗**（App.tsx super_admin 分支兩個 section 未用 Fragment 包；photos.ts 的 Meta 型別缺 Date，12 處 TS2322）。本機補上後 typecheck／build 過，photos 55／drive 49／session 37／poc 23 全過。另有：photos.ts 兩個未使用函式（driveError 含錯誤型別轉換、checkActive）、前端同一檔案可重複加入清單、DATA_MODEL 概覽表一行含字面 \n。已發 R07-1（`claude/prompts/R07-1.md`）一次修正；指示已在副本上模擬驗證可通過 typecheck。
-   - **R07-1（PR #7 @ 01a98e7）已複查通過**：只改 App.tsx、photos.ts、DATA_MODEL.md；build／dry-run 過；photos 55／drive 49／session 37／poc 23 全過；與 main 試合併無衝突。殘留小問題（不阻擋）：取消後重選同一檔案會產生相同 React key 的第二筆，之後 Phase 4 正式上傳介面再處理。已請使用者合併並做 Runbook 第 14 節手機實測（重點：8 MiB 分段是否超過 Workers 免費方案 CPU 限制，若 1102／暫停頻繁就把 CHUNK_SIZE 降為 4 MiB）。
-   - 原複查重點（已完成）：需新寫 photos.test.ts（模擬 Drive resumable：308 Range、200 完成、404 過期、檔頭、offset 不符、非本人 404、同日期併發建資料夾）；注意 Workers 免費方案單請求 10 ms CPU，8 MiB arrayBuffer 是否會超時需實測，必要時降為 4 MiB。
-3. Phase 1（志工申請／審核、管理員頁面）需先向使用者確認業務規則：申請表欄位、拒絕後可否重新申請等（見 docs/ROADMAP.md、docs/PRD.md）。
-4. 可考慮把模擬測試放進 repo（tests/），讓審查更可重現。
+1. **R08 已發出**（`claude/prompts/R08.md`，3 階段，分支 phase-1/applications）：Phase 1 志工申請與審核。使用者決策（2026-12-03）：
+   - 志工名冊約 21 位，在使用者自己的 Excel，**不放上網站、不匯入**；網站只記「真實姓名 ↔ LINE 帳號」。
+   - 申請只填真實姓名（不收手機），必勾個資告知同意（版本 2026-12-03-v1，告知文字由 Claude 草擬，使用者可再改）。
+   - 管理員對照 Excel 人工核准；super_admin 與 admin 都能審核；被拒可隨時重新申請，保留 rejectedCount；結果只在網站顯示。
+   - 設計：worker/applications.ts；GET /api/applications/me、POST /api/applications、GET /api/admin/applications?status=、POST /api/admin/applications/{id}/approve|reject；審核以 getDocument 的 updateTime 作 currentDocument 前置條件；核准建立 volunteers/{sub}（exists:false）；所有動作寫 auditLogs。R08 也請小G補記 Phase 0 實測結果。
+   - 複查要寫 applications.test.ts：未勾同意、姓名驗證、重複送出、被拒重送保留次數、非管理員 403、admin 可審核、並發審核只成功一次、核准後 /api/me 顯示 volunteer active、不回傳 reviewedBy／LINE sub 給一般使用者。
+   - Phase 1 後續：public/_headers 安全標頭、登入速率限制、super_admin 新增／停用 admin 的介面。
+2. 歷史紀錄：R05～R07 細節見 `claude/prompts/`；PR #5（c75d2c7）、#6（db3d551）、#7（2449c35）皆已合併。殘留小問題：上傳清單取消後重選同檔會有重複 React key（Phase 4 處理）。
+3. 可考慮把模擬測試放進 repo（tests/），讓審查更可重現。
