@@ -33,7 +33,7 @@
 
 - Repository：`https://github.com/Quinnhung/Volunteer`
 - Default branch：`main`
-- 開發分支：`phase-0/session`
+- 開發分支：`phase-0/session-followup`
 - 前端：React + Vite + TypeScript
 - Hosting / API：Cloudflare Workers + Static Assets，單一 Worker 同時提供 SPA 與 `/api/*`
 - 身分：LINE Login v2.1 / OpenID Connect
@@ -52,10 +52,11 @@ Cloudflare Worker：
 ## 三、目前 GitHub 狀態（交接時）
 
 - PR #1 已於 2026-12-03 以 merge commit `7d2d79ba3f109e3540a66d56a5c5912d49a585fa` 合併至 `main`。
-- PR #3（Firestore POC）已於 2026-12-03 以 merge commit `e7398ae02284e37ac1ce6879cf5de5faa6e235d6` 合併至 `main`。
+- PR #3（Firestore POC）已於 2026-12-03 合併至 `main`。
+- PR #4（正式 Session 與 super_admin 初始化）已合併至 `main`，merge commit `a6c3aaa`。
 - Cloudflare Workers Builds production branch 已改為 `main`。
 - PR #1：`https://github.com/Quinnhung/Volunteer/pull/1`（已合併）。
-- 本階段工作分支：`phase-0/session`，由 PR #3 合併後的最新 `main` 建立；最新 HEAD 請以 GitHub 為準。
+- R05 工作分支：`phase-0/session-followup`，由 PR #4 合併後的最新 `main` 建立；最新 HEAD 請以 GitHub 為準。
 - 新功能一律從 `main` 建立獨立分支，經 Draft PR 與 Claude 審查；不直接 commit 到 `main`。
 
 ## 四、已完成且不要重做的工作
@@ -67,8 +68,8 @@ Cloudflare Worker：
 - LINE OAuth start / callback。
 - README、PRD、ARCHITECTURE、DATA_MODEL、SECURITY、ROADMAP、DECISIONS、PHASE0_RUNBOOK。
 
-### LINE Login 真實端到端測試已成功
-2026-12-03 使用者曾以 LINE 帳號完成舊版 POC，當時成功看到「LINE 身分驗證成功」頁面。R04 已改為驗證成功後建立網站 Session 並導回首頁；新 Session 流程仍待 Cloudflare Production 實測。
+### LINE Login 與正式 Session 已實測
+2026-12-03 使用者完成 LINE 登入、網站 Session 與角色顯示實測：首頁顯示名稱與「尚未申請成為志工」，重新整理維持登入；第一位 super_admin 由 Firebase 主控台手動建立後，首頁顯示「超級管理員」。登出與重新登入的原始結果標示為「【登出結果】」，細節待確認。Claude 模擬 LINE／Firestore 的 31 項 Session 測試全部通過。
 
 已驗證：
 1. 導向 LINE 授權頁。
@@ -109,7 +110,7 @@ Callback：
 
 ## 五、下一步工作
 
-正式 Session（R04）已實作，待實測。Firestore POC 已完成。
+Phase 0 剩餘：Google Drive 照片上傳 POC，由 Claude 以 R06 指派。
 
 後續工作請依 Claude 最新指示執行；不要自行推測 Phase 1 的資料結構或業務規則。Firestore 實測結果與測試方式見 `docs/FIRESTORE_POC.md`。測試端點平時保持關閉，任何重新測試完成後都必須立即關閉。
 ## 六、交接時必須遵守
