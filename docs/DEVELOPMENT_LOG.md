@@ -236,3 +236,13 @@ Claude 以模擬 LINE／Firestore 執行 31 項 Session 測試，全部通過，
 - worker/ 變更正確；以 npm 10.9.2 執行 npm ci、typecheck、build、wrangler deploy --dry-run 皆通過。
 - 模擬測試全部通過：Firestore／JWT／交易 23 項、Session 37 項（含初始化端點回 404、Session 文件讀取後被刪除時不建立殘缺文件）。
 - R05-1：補記登出實測，並修正 Runbook、Handoff Prompt、Data Model 中的過時文字。
+
+## 14. 2026-12-03 R06 Google Drive OAuth 連線
+
+- 決策摘要：照片儲存改為專案擁有者的 tamee.org Google Workspace 帳號 My Drive；OAuth 同意畫面 Internal，scope 為 openid、email、drive.file，且僅接受 DRIVE_OWNER_EMAIL 指定帳號。
+- T1：worker/env.ts 新增五個 Google Drive OAuth 環境變數。
+- T2：新增 worker/drive.ts，實作 super_admin 授權檢查、HMAC state Cookie、PKCE S256、Refresh Token AES-256-GCM 加密、OAuth Callback、Drive 資料夾建立／沿用、Firestore 整合設定與 auditLogs 寫入、狀態查詢、Access Token refresh 快取及測試檔上傳。
+- T3：worker/index.ts 僅新增 drive handler import 與路由分派。
+- T4：src/App.tsx 與必要樣式加入 super_admin Drive 連線狀態、連線／重新連線、測試檔上傳及 OAuth 回跳訊息。
+- T5：更新 .env.example、DECISIONS、DATA_MODEL、SECURITY、PHASE0_RUNBOOK、ROADMAP、HANDOFF_PROMPT。
+- 尚未執行 typecheck、build 與 Google Drive 實測；Cloudflare／Google Cloud 設定由專案擁有者另行完成。

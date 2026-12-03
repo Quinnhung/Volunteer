@@ -206,6 +206,18 @@ Drive Session URI 視為敏感資料，只能由 Worker 存取，禁止回傳前
 
 ### 3.13 systemIntegrations/googleDrive
 
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| status | string | connected / reauth_required |
+| connectedEmail | string | 已連線帳號（小寫） |
+| scope | string | Token 回應的 scope 字串 |
+| refreshTokenEncrypted | string | 加密 Refresh Token，格式 `v1.<iv>.<密文>` |
+| folderId | string | Drive 專用資料夾 ID |
+| folderName | string | 資料夾名稱 |
+| connectedAt | timestamp | 連線時間 |
+| connectedBySub | string | 連線操作者 LINE sub |
+| updatedAt | timestamp | 最近更新時間（可選） |
+
 保存 Google Drive 連線狀態及經加密的 OAuth Refresh Token。加密金鑰由 Cloudflare Secret 提供；不得把明文 Token 提交 GitHub。
 
 ### 3.14 auditLogs/{logId}

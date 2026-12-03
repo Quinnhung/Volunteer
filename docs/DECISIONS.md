@@ -33,10 +33,10 @@
 - 決策：V1 出勤由管理員透過網站後台人工登記。
 - 不開發 QR Code 自助簽到。
 
-## D-005：Google Drive 使用個人 My Drive
+## D-005：Google Drive 使用專案擁有者的 My Drive
 
 - 狀態：Accepted
-- 決策：照片儲存使用專案管理者的 Google One 個人帳號空間。
+- 決策：照片儲存在專案擁有者的 tamee.org Google Workspace 帳號 My Drive（2026-12-03 改定，原為 Google One 個人帳號）。
 - 技術方向：Google OAuth Server-side Web Flow，後端代表帳號操作 My Drive。
 - 不使用 Service Account 作為照片檔案擁有者；不假設此個人空間是 Shared Drive。
 - Refresh Token 需加密保存並有重新授權流程。
@@ -148,3 +148,13 @@
 - 第一位 `super_admin` 由專案擁有者於 2026-12-03 在 Firebase 主控台手動建立 `admins/{專案擁有者的 LINE sub}` 與 `system/bootstrap`。
 - 原規劃的 `/api/dev/bootstrap-super-admin` 端點已於 R05 移除。
 - 之後新增或撤銷管理員，須由已登入的 `super_admin` 在網站內操作並寫入 `auditLogs`（Phase 1 實作）。
+
+## D-018：Google Drive OAuth 連線
+
+- 狀態：Accepted（R06 實作，待實測）
+- OAuth 同意畫面設定為 Internal；scope 為 `openid`、`email`、`https://www.googleapis.com/auth/drive.file`。
+- 只接受 `DRIVE_OWNER_EMAIL` 指定帳號完成連線。
+- Refresh Token 以 AES-256-GCM 加密保存在 `systemIntegrations/googleDrive`，金鑰為 `DRIVE_TOKEN_ENCRYPTION_KEY`。
+- Access Token 只在 Worker 記憶體快取。
+- 只有 super_admin 可連線與測試；Refresh Token 失效時狀態改為 `reauth_required`，需重新連線。
+- App 建立專用資料夾「Volunteer Flow Sync 照片」。

@@ -11,6 +11,7 @@ type LineLoginConfig = {
 
 type ConnectionState = "checking" | "online" | "offline";
 type MeState = "checking" | "ready" | "error";
+type DriveStatus = { configured: boolean; connected: boolean; status: string; connectedEmail: string | null; folderName: string | null; folderId: string | null; connectedAt: string | null };
 
 type MeResponse =
   | { authenticated: false }
@@ -41,6 +42,11 @@ export default function App() {
   const [meState, setMeState] = useState<MeState>("checking");
   const [account, setAccount] = useState<MeResponse | null>(null);
   const [logoutError, setLogoutError] = useState("");
+  const [driveStatus, setDriveStatus] = useState<DriveStatus | null>(null);
+  const [driveLoading, setDriveLoading] = useState(false);
+  const [driveUploadError, setDriveUploadError] = useState("");
+  const [driveUploadName, setDriveUploadName] = useState("");
+  const [driveNotice, setDriveNotice] = useState("");
 
   const refreshMe = useCallback(async () => {
     try {
@@ -54,6 +60,35 @@ export default function App() {
       setMeState("error");
     }
   }, []);
+
+  useEffect(() => {
+    const query = new URLSearchParams(window.location.search);
+    const drive = query.get("drive");
+    if (drive === "connected") setDriveNotice("Google Drive 已連線");
+    else if (drive === "error") setDriveNotice("Google Drive 連線失敗：" + (query.get("reason") ?? "unknown"));
+    if (drive) {
+      query.delete("drive");
+      query.delete("reason");
+      const nextUrl = window.location.pathname + (query.toString() ? "?" + query.toString() : "") + window.location.hash;
+      window.history.replaceState({}, "", nextUrl);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!account?.authenticated || account.roles.admin !== "super_admin") {
+      setDriveStatus(null);
+      return;
+    }
+    let active = true;
+    fetch("/api/admin/drive/status", { credentials: "same-origin" })
+      .then(async response => {
+        if (!response.ok) throw new Error("DRIVE_STATUS_FAILED");
+        return await response.json() as DriveStatus;
+      })
+      .then(result => { if (active) setDriveStatus(result); })
+      .catch(() => { if (active) setDriveStatus(null); });
+    return () => { active = false; };
+  }, [account]);
 
   useEffect(() => {
     let active = true;
@@ -95,6 +130,27 @@ export default function App() {
       active = false;
     };
   }, [refreshMe]);
+
+  async function testDriveUpload() {
+    if (!account?.authenticated || account.roles.admin !== "super_admin") return;
+    setDriveLoading(true);
+    setDriveUploadError("");
+    setDriveUploadName("");
+    try {
+      const response = await fetch("/api/admin/drive/test-upload", {
+        method: "POST",
+        headers: { "X-CSRF-Token": account.csrfToken },
+        credentials: "same-origin",
+      });
+      const result = await response.json() as { ok?: boolean; name?: string; error?: string };
+      if (!response.ok || !result.ok || !result.name) throw new Error(result.error ?? "DRIVE_UPLOAD_FAILED");
+      setDriveUploadName(result.name);
+    } catch (error) {
+      setDriveUploadError(error instanceof Error ? error.message : "DRIVE_UPLOAD_FAILED");
+    } finally {
+      setDriveLoading(false);
+    }
+  }
 
   async function logout() {
     if (!account?.authenticated) return;
@@ -216,6 +272,26 @@ export default function App() {
                 登出
               </button>
               {logoutError ? <p className="logout-error" role="alert">{logoutError}</p> : null}
+              {account.roles.admin === "super_admin" ? (
+                <section className="drive-panel" aria-label="Google Drive 連線測試">
+                  <h3>Google Drive 連線（測試）</h3>
+                  <p className="drive-detail">設定：{driveStatus ? (driveStatus.configured ? "已完成" : "未完成") : "載入中"}</p>
+                  <p className="drive-detail">連線狀態：{driveStatus ? (driveStatus.status === "connected" ? "已連線" : driveStatus.status === "reauth_required" ? "需要重新授權" : "未連線") : "載入中"}</p>
+                  <p className="drive-detail">連線帳號：{driveStatus?.connectedEmail ?? "—"}</p>
+                  <p className="drive-detail">資料夾名稱：{driveStatus?.folderName ?? "—"}</p>
+                  <button className="drive-button" type="button" onClick={() => { window.location.href = "/api/admin/drive/connect"; }}>
+                    {driveStatus?.connected ? "重新連線" : "連線 Google Drive"}
+                  </button>
+                  {driveStatus?.connected ? (
+                    <button className="drive-button" type="button" disabled={driveLoading} onClick={testDriveUpload}>
+                      {driveLoading ? "上傳中…" : "上傳測試檔"}
+                    </button>
+                  ) : null}
+                  {driveUploadName ? <p className="drive-success" role="status">已上傳：{driveUploadName}</p> : null}
+                  {driveUploadError ? <p className="logout-error" role="alert">{driveUploadError}</p> : null}
+                </section>
+              ) : null}
+
             </>
           ) : (
             <>
@@ -226,6 +302,8 @@ export default function App() {
               {showLoginButton()}
             </>
           )}
+
+          {driveNotice ? <p className="drive-notice" role="status">{driveNotice}</p> : null}
 
           <div className={`setup-note ${lineConfigured ? "setup-note-ready" : ""}`}>
             <span className="note-indicator" />
