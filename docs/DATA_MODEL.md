@@ -182,11 +182,12 @@
 |---|---|---|
 | userSub | string | LINE sub |
 | createdAt | timestamp | Session 建立時間 |
-| expiresAt | timestamp | 到期時間 |
+| expiresAt | timestamp | 絕對到期時間（建立後 30 天） |
+| lastSeenAt | timestamp | 最近使用時間，每小時最多更新一次 |
 | revokedAt | timestamp | 撤銷時間（可選） |
 | userAgentHash | string | 可選的風險偵測資訊 |
 
-瀏覽器 Cookie 使用原始隨機 Session ID；Firestore 文件 ID 使用 Session ID 的雜湊值。TTL 僅作為清理機制，API 仍須自行檢查 expiresAt。
+瀏覽器 Cookie 使用 32 bytes 隨機 Session ID；Firestore 文件 ID 為 `HMAC-SHA256(SESSION_HASH_SECRET, "session:"+sessionId)`，不保存原始 Session ID。Session 閒置 14 天即失效。TTL 僅作為清理機制，API 仍須自行檢查 expiresAt、lastSeenAt 與 revokedAt。
 
 ### 3.12 driveUploadSessions/{uploadId}
 
@@ -207,6 +208,13 @@ Drive Session URI 視為敏感資料，只能由 Worker 存取，禁止回傳前
 保存 Google Drive 連線狀態及經加密的 OAuth Refresh Token。加密金鑰由 Cloudflare Secret 提供；不得把明文 Token 提交 GitHub。
 
 ### 3.14 auditLogs/{logId}
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| action | string | 操作類型 |
+| actorSub | string | 操作者 LINE sub |
+| targetSub | string | 操作目標 LINE sub |
+| createdAt | timestamp | 操作時間 |
 
 記錄操作者、操作類型、目標文件、時間、結果及必要的修改摘要。避免記錄密碼、Token、完整個資或照片內容。
 
@@ -239,3 +247,12 @@ Drive Session URI 視為敏感資料，只能由 Worker 存取，禁止回傳前
 ## 6. 個資與保存期限
 
 申請資料、聯絡資訊、出勤紀錄及照片皆可能包含個人資料。正式上線前需決定資料保存期限、刪除或匿名化流程、管理員可見範圍及使用者個資告知內容。
+
+### 3.15 system/bootstrap
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| completedAt | timestamp | 第一次超級管理員初始化完成時間 |
+| completedBySub | string | 執行初始化者的 LINE sub |
+
+此文件只能建立一次；以 Firestore 寫入前置條件 `currentDocument: { exists: false }` 防止重複初始化。
