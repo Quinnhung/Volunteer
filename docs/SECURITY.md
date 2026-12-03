@@ -47,16 +47,16 @@
 - 不能因為使用者是第一位登入者、申請者或具有特定 LINE 名稱而自動成為管理員。
 
 ### 超級管理員初始化
-- 第一位 super_admin 透過一次性的受控部署程序建立。
-- 初始化完成後移除或停用初始化機制。
-- 不允許公開 API 建立第一位管理員。
+- 第一位 super_admin 透過一次性受保護初始化端點建立；必須同時驗證測試端點開關、Bearer Token、Origin 及有效網站 Session。
+- 初始化完成後立即關閉測試端點。
+- 不允許未受保護的公開 API 建立第一位管理員。
 
 ## 4. Session / Cookie
 
 - Session ID 使用密碼學安全亂數產生。
 - Firestore 儲存 Session ID 雜湊值，不儲存原始值。
-- Cookie 設定 `HttpOnly`、`Secure`、`SameSite=Lax`；依實際網域架構調整 Path / Domain。
-- 設定絕對期限及閒置期限（實際時間待定）。
+- Cookie 使用 `__Host-vfs_session`，設定 `HttpOnly`、`Secure`、`SameSite=Lax`、`Path=/`，不設定 Domain。
+- 絕對期限 30 天、閒置期限 14 天（D-016）。
 - 登出、停用帳號、重要角色變更時撤銷相關 Session。
 - 寫入型 API 驗證 Origin 及 CSRF Token。
 - 同一網站與 API 優先採同源部署，避免寬鬆 CORS。
@@ -91,7 +91,7 @@
 - `LINE_LOGIN_CHANNEL_SECRET`
 - `LINE_LOGIN_CALLBACK_URL`
 - `SESSION_HASH_SECRET`
-- `CSRF_SECRET`
+- 不另設 CSRF Secret；CSRF token 由 `SESSION_HASH_SECRET` 以不同標籤衍生（D-016）。
 - `FIREBASE_PROJECT_ID`
 - `FIREBASE_SERVICE_ACCOUNT`（若使用此方式，內容以 Secret 注入）
 - `GOOGLE_OAUTH_CLIENT_ID`

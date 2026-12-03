@@ -186,3 +186,25 @@ Volunteer Flow Sync 是一套純網頁志工管理平台，約 20–30 位初期
 - T1：`signup()` catch 僅在 transaction 存在且錯誤不是 transaction conflict 時 rollback；ABORTED / 409 衝突不再額外消耗 rollback 子請求。重試次數、等待時間與結果格式不變。
 - T2：刪除 race 前查詢 shift 文件；僅在 shift 存在時加入 delete，writes 為空時不呼叫 commit，回傳實際刪除文件數。
 - T3：JWT claims 的 scope 改用既有常數 `TOKEN_SCOPE`，行為不變。
+
+## 12. 2026-12-03 R04 正式 Session 實作
+
+### 設計與安全措施
+
+- LINE Login 原有 Authorization Code、state、PKCE、nonce 及 ID Token 驗證流程保留；驗證成功後才建立網站 Session。
+- Session ID 使用 32 bytes 密碼學亂數，只存放於 `__Host-vfs_session` HttpOnly / Secure / SameSite=Lax Cookie；Firestore 文件 ID 使用 `HMAC-SHA256(SESSION_HASH_SECRET, "session:"+sessionId)`，不保存原始 ID。
+- Session 絕對期限 30 天、閒置期限 14 天；`lastSeenAt` 每小時最多更新一次；登出以 `revokedAt` 撤銷。
+- CSRF token 由 `SESSION_HASH_SECRET` 以 `csrf:` 標籤衍生；登出及初始化端點檢查 Origin，登出另驗證 CSRF token。
+- 每次 `/api/me` 由 Worker 重新查詢 users、admins、volunteers、volunteerApplications 判斷身分及角色；角色不寫入 Session，也不信任前端傳入值。
+- 第一位 super_admin 透過受 DEV endpoint 開關、Bearer Token、Origin 及有效 Session 保護的一次性端點初始化；以 `system/bootstrap` 不存在前置條件保證一次性，並同時寫入 admins 與 auditLogs。
+
+### R04 程式與文件
+
+- 新增 `worker/gcp.ts` 共用 Firestore context。
+- 新增非交易式 `batchGet()`；未修改 Firestore 既有函式。
+- 新增 `worker/session.ts`、`worker/auth-api.ts`。
+- 更新 `worker/dev-poc.ts`，新增 bootstrap-super-admin 路由。
+- 更新 `worker/index.ts`，LINE callback 建立 Session 並註冊 /api/me、logout 路由。
+- 更新 `src/App.tsx` 與 `src/styles.css`，首頁顯示登入者與角色、提供登出。
+- 更新 DECISIONS、SECURITY、DATA_MODEL、PHASE0_RUNBOOK、ROADMAP、HANDOFF_PROMPT 及 `.env.example`。
+- 本次尚未執行 typecheck、build 或 Cloudflare Production 實測；需由 Claude 審查及專案擁有者完成實際環境驗證。

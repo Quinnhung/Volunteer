@@ -172,6 +172,39 @@ export async function batchGetInTransaction(
   return { transaction: transactionId, docs };
 }
 
+export async function batchGet(
+  ctx: FirestoreContext,
+  paths: string[],
+): Promise<Map<string, { exists: boolean; fields: Record<string, FsValue> | undefined }>> {
+  const response = await requestJson(
+    ctx,
+    "batchGet",
+    basePath(ctx.projectId) + ":batchGet",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        documents: paths.map((path) => documentName(ctx, path)),
+      }),
+    },
+  ) as Array<{
+    found?: { name?: string; fields?: Record<string, FsValue> };
+    missing?: string;
+  }>;
+
+  const docs = new Map<string, {
+    exists: boolean;
+    fields: Record<string, FsValue> | undefined;
+  }>();
+  for (const item of response) {
+    const name = item.found?.name ?? item.missing;
+    if (!name) continue;
+    const marker = name.indexOf("/documents/");
+    const path = marker >= 0 ? name.slice(marker + "/documents/".length) : name;
+    docs.set(path, { exists: Boolean(item.found), fields: item.found?.fields });
+  }
+  return docs;
+}
+
 export async function rollback(ctx: FirestoreContext, transaction: string): Promise<void> {
   await requestJson(ctx, "rollback", basePath(ctx.projectId) + ":rollback", {
     method: "POST", body: JSON.stringify({ transaction }),

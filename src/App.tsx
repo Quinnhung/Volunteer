@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 type ApiHealth = {
   status: string;
@@ -10,43 +10,107 @@ type LineLoginConfig = {
 };
 
 type ConnectionState = "checking" | "online" | "offline";
+type MeState = "checking" | "ready" | "error";
+
+type MeResponse =
+  | { authenticated: false }
+  | {
+      authenticated: true;
+      displayName: string;
+      roles: {
+        admin: "super_admin" | "admin" | null;
+        volunteer: "active" | "suspended" | null;
+        application: "pending" | "approved" | "rejected" | null;
+      };
+      csrfToken: string;
+    };
+
+function identityLabel(account: Extract<MeResponse, { authenticated: true }>): string {
+  if (account.roles.admin === "super_admin") return "超級管理員";
+  if (account.roles.admin === "admin") return "管理員";
+  if (account.roles.volunteer === "active") return "志工";
+  if (account.roles.volunteer === "suspended") return "志工（已停權）";
+  if (account.roles.application === "pending") return "志工申請審核中";
+  if (account.roles.application === "rejected") return "志工申請未通過";
+  return "尚未申請成為志工";
+}
 
 export default function App() {
   const [connection, setConnection] = useState<ConnectionState>("checking");
   const [lineConfigured, setLineConfigured] = useState(false);
+  const [meState, setMeState] = useState<MeState>("checking");
+  const [account, setAccount] = useState<MeResponse | null>(null);
+  const [logoutError, setLogoutError] = useState("");
+
+  const refreshMe = useCallback(async () => {
+    try {
+      const response = await fetch("/api/me", { credentials: "same-origin" });
+      if (!response.ok) throw new Error("Unable to read session");
+      const result = (await response.json()) as MeResponse;
+      setAccount(result);
+      setMeState("ready");
+    } catch {
+      setAccount(null);
+      setMeState("error");
+    }
+  }, []);
 
   useEffect(() => {
     let active = true;
 
     async function checkServices() {
-      try {
-        const [healthResponse, configResponse] = await Promise.all([
-          fetch("/api/health", { credentials: "same-origin" }),
-          fetch("/api/auth/line/config", { credentials: "same-origin" }),
-        ]);
+      const [healthResult, configResult] = await Promise.allSettled([
+        fetch("/api/health", { credentials: "same-origin" }),
+        fetch("/api/auth/line/config", { credentials: "same-origin" }),
+      ]);
 
-        if (!healthResponse.ok || !configResponse.ok) {
-          throw new Error("API unavailable");
+      if (!active) return;
+
+      if (healthResult.status === "fulfilled" && healthResult.value.ok) {
+        try {
+          const health = (await healthResult.value.json()) as ApiHealth;
+          setConnection(health.status === "ok" ? "online" : "offline");
+        } catch {
+          setConnection("offline");
         }
-
-        const health = (await healthResponse.json()) as ApiHealth;
-        const config = (await configResponse.json()) as LineLoginConfig;
-
-        if (!active) return;
-        setConnection(health.status === "ok" ? "online" : "offline");
-        setLineConfigured(config.configured);
-      } catch {
-        if (!active) return;
+      } else {
         setConnection("offline");
+      }
+
+      if (configResult.status === "fulfilled" && configResult.value.ok) {
+        try {
+          const config = (await configResult.value.json()) as LineLoginConfig;
+          setLineConfigured(config.configured);
+        } catch {
+          setLineConfigured(false);
+        }
+      } else {
         setLineConfigured(false);
       }
     }
 
     void checkServices();
+    void refreshMe();
     return () => {
       active = false;
     };
-  }, []);
+  }, [refreshMe]);
+
+  async function logout() {
+    if (!account?.authenticated) return;
+    setLogoutError("");
+    try {
+      const response = await fetch("/api/auth/logout", {
+        method: "POST",
+        headers: { "X-CSRF-Token": account.csrfToken },
+        credentials: "same-origin",
+      });
+      if (!response.ok) throw new Error("Logout failed");
+      await refreshMe();
+    } catch {
+      setLogoutError("登出失敗，請重新整理後再試");
+    }
+  }
 
   const connectionLabel =
     connection === "checking"
@@ -54,6 +118,22 @@ export default function App() {
       : connection === "online"
         ? "系統 API 已連線"
         : "目前無法連線至 API";
+
+  const showLoginButton = () => (
+    lineConfigured ? (
+      <a className="line-button" href="/api/auth/line/start">
+        <span className="line-icon" aria-hidden="true">LINE</span>
+        <span>使用 LINE 登入</span>
+        <span className="button-arrow" aria-hidden="true">→</span>
+      </a>
+    ) : (
+      <button className="line-button line-button-disabled" disabled>
+        <span className="line-icon" aria-hidden="true">LINE</span>
+        <span>LINE 登入尚待設定</span>
+        <span className="button-arrow" aria-hidden="true">→</span>
+      </button>
+    )
+  );
 
   return (
     <main className="page-shell">
@@ -116,44 +196,56 @@ export default function App() {
             <span />
           </div>
           <p className="panel-kicker">WELCOME</p>
-          <h2>歡迎使用志工平台</h2>
-          <p className="panel-description">
-            使用 LINE 帳號登入，開始管理或參與志工服務。
-          </p>
 
-          {lineConfigured ? (
-            <a className="line-button" href="/api/auth/line/start">
-              <span className="line-icon" aria-hidden="true">LINE</span>
-              <span>開始 LINE 登入測試</span>
-              <span className="button-arrow" aria-hidden="true">→</span>
-            </a>
+          {meState === "checking" ? (
+            <>
+              <h2>確認登入狀態中…</h2>
+              <p className="panel-description">正在確認目前的網站登入狀態。</p>
+            </>
+          ) : meState === "error" ? (
+            <>
+              <h2>暫時無法確認登入狀態</h2>
+              <p className="panel-description">請稍後重新整理頁面。</p>
+              {showLoginButton()}
+            </>
+          ) : account?.authenticated ? (
+            <>
+              <h2>{account.displayName ? account.displayName + "，你好" : "你好"}</h2>
+              <p className="panel-description">{identityLabel(account)}</p>
+              <button className="logout-button" type="button" onClick={logout}>
+                登出
+              </button>
+              {logoutError ? <p className="logout-error" role="alert">{logoutError}</p> : null}
+            </>
           ) : (
-            <button className="line-button line-button-disabled" disabled>
-              <span className="line-icon" aria-hidden="true">LINE</span>
-              <span>LINE 登入尚待設定</span>
-              <span className="button-arrow" aria-hidden="true">→</span>
-            </button>
+            <>
+              <h2>歡迎使用志工平台</h2>
+              <p className="panel-description">
+                使用 LINE 帳號登入，開始管理或參與志工服務。
+              </p>
+              {showLoginButton()}
+            </>
           )}
 
           <div className={`setup-note ${lineConfigured ? "setup-note-ready" : ""}`}>
             <span className="note-indicator" />
             <span>
               {lineConfigured
-                ? "LINE Login 環境變數已設定，可進行身分驗證測試。"
-                : "目前為 Phase 0 開發環境，需先設定 LINE Login Channel 才能測試登入。"}
+                ? "LINE 登入已啟用。"
+                : "目前需先設定 LINE Login Channel 才能登入。"}
             </span>
           </div>
 
           <div className="panel-divider" />
           <p className="privacy-note">
-            登入只用於驗證 LINE 身分。志工資格及管理員權限仍由系統審核與授權。
+            系統依後端資料判斷志工資格及管理員權限。
           </p>
         </aside>
       </section>
 
       <footer className="site-footer">
         <span>© Volunteer Flow Sync</span>
-        <span>V1 · Phase 0 技術驗證</span>
+        <span>V1 · Phase 0</span>
       </footer>
     </main>
   );

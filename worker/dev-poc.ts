@@ -9,7 +9,8 @@ import {
   rollback,
   toFields,
 } from "./firestore";
-import { getAccessToken, parseServiceAccount } from "./google-auth";
+import { getFirestoreContext } from "./gcp";
+import { isSessionConfigured, readSession } from "./session";
 
 const encoder = new TextEncoder();
 const JSON_HEADERS = {
@@ -64,13 +65,8 @@ function errorResponse(error: unknown): Response {
   return json({ error: "INTERNAL_ERROR" }, 500);
 }
 
-async function firestoreContext(env: Env): Promise<{ projectId: string; token: string }> {
-  const account = parseServiceAccount(env.GCP_SERVICE_ACCOUNT_JSON);
-  return { projectId: account.projectId, token: await getAccessToken(account) };
-}
-
 async function handleHealth(env: Env): Promise<Response> {
-  const ctx = await firestoreContext(env);
+  const ctx = await getFirestoreContext(env);
   const wroteAt = new Date();
   await commit(ctx, [{
     update: {
@@ -212,7 +208,7 @@ async function handleRace(request: Request, env: Env): Promise<Response> {
     attempts < capacity + 1 || attempts > 5
   ) return json({ error: "INVALID_INPUT" }, 400);
 
-  const ctx = await firestoreContext(env);
+  const ctx = await getFirestoreContext(env);
   const shiftId = "race-" + Date.now() + "-" + randomSuffix();
   const createdAt = new Date();
   const shiftName = "projects/" + ctx.projectId +
@@ -258,7 +254,7 @@ async function handleDeleteRace(env: Env, shiftId: string): Promise<Response> {
   if (!/^race-[0-9]+-[a-z0-9]{4}$/.test(shiftId)) {
     return json({ error: "INVALID_INPUT" }, 400);
   }
-  const ctx = await firestoreContext(env);
+  const ctx = await getFirestoreContext(env);
   const registrations = await listDocuments(ctx, "_poc_shifts/" + shiftId + "/registrations");
   const shiftPath = "_poc_shifts/" + shiftId;
   const shiftDoc = await getDocument(ctx, shiftPath);
@@ -272,12 +268,96 @@ async function handleDeleteRace(env: Env, shiftId: string): Promise<Response> {
   return json({ deleted: registrations.length + (shiftDoc.exists ? 1 : 0) });
 }
 
+
+function randomAuditId(): string {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+  const bytes = new Uint8Array(20);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (byte) => alphabet[byte % alphabet.length]).join("");
+}
+
+async function handleBootstrapSuperAdmin(
+  request: Request,
+  env: Env,
+  url: URL,
+): Promise<Response> {
+  if (request.headers.get("Origin") !== url.origin) {
+    return json({ error: "ORIGIN_MISMATCH" }, 403);
+  }
+  if (!isSessionConfigured(env)) {
+    return json({ error: "SESSION_NOT_CONFIGURED" }, 503);
+  }
+
+  const ctx = await getFirestoreContext(env);
+  const session = await readSession(request, env, ctx);
+  if (!session) return json({ error: "LOGIN_REQUIRED" }, 401);
+
+  const admins = await listDocuments(ctx, "admins");
+  if (admins.length > 0) return json({ error: "ALREADY_BOOTSTRAPPED" }, 409);
+
+  const userDoc = await getDocument(ctx, "users/" + session.userSub);
+  const user = fromFields(userDoc.fields);
+  const displayName = typeof user.displayName === "string" ? user.displayName : "";
+  const now = new Date();
+  const auditId = randomAuditId();
+  const documentName = (path: string) =>
+    "projects/" + ctx.projectId + "/databases/(default)/documents/" + path;
+
+  try {
+    await commit(ctx, [
+      {
+        update: {
+          name: documentName("system/bootstrap"),
+          fields: toFields({ completedAt: now, completedBySub: session.userSub }),
+        },
+        currentDocument: { exists: false },
+      },
+      {
+        update: {
+          name: documentName("admins/" + session.userSub),
+          fields: toFields({
+            lineSub: session.userSub,
+            role: "super_admin",
+            status: "active",
+            grantedAt: now,
+            grantedBy: "bootstrap",
+          }),
+        },
+        currentDocument: { exists: false },
+      },
+      {
+        update: {
+          name: documentName("auditLogs/" + auditId),
+          fields: toFields({
+            action: "bootstrap_super_admin",
+            actorSub: session.userSub,
+            targetSub: session.userSub,
+            createdAt: now,
+          }),
+        },
+        currentDocument: { exists: false },
+      },
+    ]);
+  } catch (error) {
+    if (error instanceof FirestoreError &&
+        (error.grpcStatus === "FAILED_PRECONDITION" || error.grpcStatus === "ALREADY_EXISTS")) {
+      return json({ error: "ALREADY_BOOTSTRAPPED" }, 409);
+    }
+    throw error;
+  }
+
+  return json({ ok: true, role: "super_admin", displayName });
+}
+
 export async function handleDevRequest(
   request: Request, env: Env, url: URL,
 ): Promise<Response | null> {
   if (!url.pathname.startsWith("/api/dev/")) return null;
   if (!(await isAuthorized(request, env))) return null;
   try {
+    if (url.pathname === "/api/dev/bootstrap-super-admin" && request.method === "POST") {
+      return await handleBootstrapSuperAdmin(request, env, url);
+    }
     if (url.pathname === "/api/dev/firestore/health" && request.method === "GET") {
       return await handleHealth(env);
     }

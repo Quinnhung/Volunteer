@@ -33,7 +33,7 @@
 
 - Repository：`https://github.com/Quinnhung/Volunteer`
 - Default branch：`main`
-- 開發分支：`phase-0/firestore-poc-followup`
+- 開發分支：`phase-0/session`
 - 前端：React + Vite + TypeScript
 - Hosting / API：Cloudflare Workers + Static Assets，單一 Worker 同時提供 SPA 與 `/api/*`
 - 身分：LINE Login v2.1 / OpenID Connect
@@ -52,9 +52,10 @@ Cloudflare Worker：
 ## 三、目前 GitHub 狀態（交接時）
 
 - PR #1 已於 2026-12-03 以 merge commit `7d2d79ba3f109e3540a66d56a5c5912d49a585fa` 合併至 `main`。
+- PR #3（Firestore POC）已於 2026-12-03 以 merge commit `e7398ae02284e37ac1ce6879cf5de5faa6e235d6` 合併至 `main`。
 - Cloudflare Workers Builds production branch 已改為 `main`。
 - PR #1：`https://github.com/Quinnhung/Volunteer/pull/1`（已合併）。
-- 本階段工作分支：`phase-0/firestore-poc-followup`，由 Firestore POC 合併後的最新 `main` 建立；最新 HEAD 請以 GitHub 為準。
+- 本階段工作分支：`phase-0/session`，由 PR #3 合併後的最新 `main` 建立；最新 HEAD 請以 GitHub 為準。
 - 新功能一律從 `main` 建立獨立分支，經 Draft PR 與 Claude 審查；不直接 commit 到 `main`。
 
 ## 四、已完成且不要重做的工作
@@ -67,8 +68,7 @@ Cloudflare Worker：
 - README、PRD、ARCHITECTURE、DATA_MODEL、SECURITY、ROADMAP、DECISIONS、PHASE0_RUNBOOK。
 
 ### LINE Login 真實端到端測試已成功
-2026-12-03 使用者實際透過 LINE 登入，成功看到：
-「LINE 身分驗證成功。已成功驗證 LINE 帳號。這是 Phase 0 技術驗證；目前尚未建立網站登入 Session，也不代表已取得志工或管理員權限。」
+2026-12-03 使用者曾以 LINE 帳號完成舊版 POC，當時成功看到「LINE 身分驗證成功」頁面。R04 已改為驗證成功後建立網站 Session 並導回首頁；新 Session 流程仍待 Cloudflare Production 實測。
 
 已驗證：
 1. 導向 LINE 授權頁。
@@ -81,7 +81,7 @@ Cloudflare Worker：
 
 安全實作包括 Authorization Code + PKCE S256、HMAC 簽章 state Cookie、Secure / HttpOnly / SameSite=Lax、短效 Cookie；Token 不回傳瀏覽器，也不記錄在 Log。
 
-**重要界線：** 目前只驗證 LINE 身分，沒有建立正式網站 Session、沒有 Firestore 使用者資料，也沒有志工／管理員角色。不得宣稱正式登入已完成。
+**重要界線：** LINE Login 只證明 LINE 身分；R04 已在 ID Token 驗證成功後建立網站 Session，並由 Worker 查詢 Firestore 判斷角色。R04 程式尚待 Cloudflare Production 實測；不得將尚未實測的程式視為已完成線上驗收。
 
 ### Cloudflare 環境變數問題已解決
 Worker 目前讀取以下四個名稱（必須完全一致）：
@@ -89,6 +89,7 @@ Worker 目前讀取以下四個名稱（必須完全一致）：
 - `LINE_LOGIN_CHANNEL_SECRET`（Secret）
 - `LINE_LOGIN_CALLBACK_URL`（Text / Variable）
 - `LINE_OAUTH_STATE_SECRET`（Secret，至少 32 字元，且為獨立隨機值）
+- `SESSION_HASH_SECRET`（Secret，至少 32 字元，且為獨立隨機值；用於 Session ID 雜湊與 CSRF token 衍生）
 
 Callback：
 `https://volunteer-flow-sync.q-7e3.workers.dev/api/auth/line/callback`
@@ -108,7 +109,7 @@ Callback：
 
 ## 五、下一步工作
 
-Firestore POC 已完成。下一步由 Claude 以 R04 指派。
+正式 Session（R04）已實作，待實測。Firestore POC 已完成。
 
 後續工作請依 Claude 最新指示執行；不要自行推測 Phase 1 的資料結構或業務規則。Firestore 實測結果與測試方式見 `docs/FIRESTORE_POC.md`。測試端點平時保持關閉，任何重新測試完成後都必須立即關閉。
 ## 六、交接時必須遵守

@@ -1,5 +1,9 @@
 import type { Env } from "./env";
 import { handleDevRequest } from "./dev-poc";
+import { handleLogout, handleMe } from "./auth-api";
+import { getFirestoreContext } from "./gcp";
+import { batchGet, commit, toFields } from "./firestore";
+import { createSessionWrites, isSessionConfigured, sessionCookie } from "./session";
 
 interface OAuthState {
   state: string;
@@ -18,6 +22,8 @@ interface LineIdTokenClaims {
   aud?: string;
   exp?: number;
   nonce?: string;
+  name?: string;
+  picture?: string;
 }
 
 const STATE_COOKIE = "__Host-vfs_line_oauth";
@@ -305,12 +311,62 @@ async function completeLineLogin(request: Request, env: Env): Promise<Response> 
       return htmlPage("LINE 身分驗證失敗", "ID Token 欄位檢查未通過。", 401);
     }
 
-    // Phase 0 only: never create a production session before the user/role
-    // lookup and server-side session store are implemented and tested.
-    return htmlPage(
-      "LINE 身分驗證成功",
-      "已成功驗證 LINE 帳號。這是 Phase 0 技術驗證；目前尚未建立網站登入 Session，也不代表已取得志工或管理員權限。",
-    );
+    if (!isSessionConfigured(env)) {
+      return htmlPage("登入服務尚未設定完成", "網站 Session 設定尚未完成，請聯絡管理員。", 503);
+    }
+
+    try {
+      const ctx = await getFirestoreContext(env);
+      const userSub = claims.sub!;
+      const displayName = typeof claims.name === "string"
+        ? Array.from(claims.name.trim()).slice(0, 100).join("")
+        : "";
+      const pictureUrl = typeof claims.picture === "string" &&
+        claims.picture.startsWith("https://")
+        ? claims.picture
+        : "";
+      const userPath = "users/" + userSub;
+      const userDocs = await batchGet(ctx, [userPath]);
+      const existingUser = userDocs.get(userPath);
+      const now = new Date();
+
+      const userWrite: Record<string, unknown> = existingUser?.exists
+        ? {
+            update: {
+              name: "projects/" + ctx.projectId +
+                "/databases/(default)/documents/" + userPath,
+              fields: toFields({ displayName, pictureUrl, lastLoginAt: now }),
+            },
+            updateMask: { fieldPaths: ["displayName", "pictureUrl", "lastLoginAt"] },
+          }
+        : {
+            update: {
+              name: "projects/" + ctx.projectId +
+                "/databases/(default)/documents/" + userPath,
+              fields: toFields({
+                lineSub: userSub,
+                displayName,
+                pictureUrl,
+                createdAt: now,
+                lastLoginAt: now,
+              }),
+            },
+            currentDocument: { exists: false },
+          };
+
+      const session = await createSessionWrites(env, ctx, userSub);
+      await commit(ctx, [userWrite, session.write]);
+
+      const headers = new Headers({
+        Location: "/",
+        "Cache-Control": "no-store",
+      });
+      headers.append("Set-Cookie", sessionCookie(session.sessionId));
+      headers.append("Set-Cookie", clearStateCookie());
+      return new Response(null, { status: 302, headers });
+    } catch {
+      return htmlPage("登入服務暫時無法使用", "連線處理發生錯誤，請稍後重新嘗試。", 502);
+    }
   } catch {
     return htmlPage("登入服務暫時無法使用", "連線處理發生錯誤，請稍後重新嘗試。", 502);
   }
@@ -345,6 +401,14 @@ export default {
 
     if (url.pathname === "/api/auth/line/callback" && request.method === "GET") {
       return completeLineLogin(request, env);
+    }
+
+    if (url.pathname === "/api/me" && request.method === "GET") {
+      return handleMe(request, env);
+    }
+
+    if (url.pathname === "/api/auth/logout" && request.method === "POST") {
+      return handleLogout(request, env, url);
     }
 
     if (url.pathname.startsWith("/api/dev/")) {
