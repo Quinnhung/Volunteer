@@ -164,3 +164,25 @@ Volunteer Flow Sync 是一套純網頁志工管理平台，約 20–30 位初期
 - Firestore：Standard edition、Native mode、`(default)` 資料庫、位置 `asia-east1`；Security Rules 全部拒絕 Client 存取。
 - 已建立服務帳號 `vfs-worker@volunteer-flow-sync.iam.gserviceaccount.com`，僅授予 `roles/datastore.user`；尚未建立金鑰。
 - R02 開始實作 Worker 服務帳號 JWT、Firestore REST API 讀寫與交易併發 POC；金鑰只會透過 Cloudflare Secret 設定，不進入 GitHub 或對話。
+
+## 11. 2026-12-03 Firestore POC 實測與 R03 修正
+
+### 實際 Cloudflare / Firestore 測試
+
+- 專案擁有者已建立服務帳號金鑰，並將 `GCP_SERVICE_ACCOUNT_JSON`、`DEV_API_TOKEN` 設為 Cloudflare Secret，`DEV_ENDPOINTS_ENABLED` 設為 Text。
+- Firestore health：`ok=true`，`wroteAt` 與 `readBackAt` 相同（2026-12-03T02:23:41.727Z），證明 JWT 換取 access token 及 Firestore 讀寫成功。
+- Race transaction（capacity=2、attempts=5）：`pass=true`；v1、v3 registered（tries 1），v2、v4 full（tries 2），第二筆 v1 duplicate（tries 2）；v2、v4 與重複 v1 各遇到一次真實 Firestore transaction conflict，重試後結果正確。最終 registeredCount=2、registrationDocs=2，四項 checks 全部 true。
+- Race 資料清除：首次刪除回傳 `deleted=3`；重複執行回傳 `deleted=1`，發現 shift 不存在仍被計入的計數問題，於 R03 修正。Firebase Console 確認 `_poc_shifts` 無殘留，只剩 `_poc_ping/ping`。
+- 測試後已將 `DEV_ENDPOINTS_ENABLED` 設為 `false`，health 端點回傳一般 404（`NOT_FOUND`），確認測試端點關閉。
+
+### Claude 本機模擬驗證
+
+- 以測試金鑰驗證 JWT 簽章與 claims。
+- 以模擬 Firestore 執行 60 輪 race，包含 30% 與 60% 隨機交易衝突；不超收、不重複、計數與文件數一致性全部成立。
+- 單次 race 最多 36 個子請求。
+
+### R03 程式修正
+
+- T1：`signup()` catch 僅在 transaction 存在且錯誤不是 transaction conflict 時 rollback；ABORTED / 409 衝突不再額外消耗 rollback 子請求。重試次數、等待時間與結果格式不變。
+- T2：刪除 race 前查詢 shift 文件；僅在 shift 存在時加入 delete，writes 為空時不呼叫 commit，回傳實際刪除文件數。
+- T3：JWT claims 的 scope 改用既有常數 `TOKEN_SCOPE`，行為不變。
