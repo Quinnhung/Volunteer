@@ -257,3 +257,29 @@ Claude 以模擬 LINE／Firestore 執行 31 項 Session 測試，全部通過，
 - 階段 3 T4：加入 super_admin 手機照片／影片上傳介面、日期選擇、前端格式與大小檢查、進度、續傳、暫停及取消。
 - 階段 4 T5：更新 DECISIONS、DATA_MODEL、SECURITY、PHASE0_RUNBOOK、ROADMAP、HANDOFF_PROMPT。
 - 尚未執行 typecheck、build 與實際照片／影片上傳實測；需由 Claude 審查與專案擁有者完成實測。
+
+
+## 16. 2026-12-03 Phase 0 完成與 R08 志工申請
+
+### Phase 0 照片／影片上傳實測
+
+- 專案擁有者以手機完成照片與短影片上傳；檔案出現在 Google Drive「Volunteer Flow Sync 照片/2026-12-03」日期資料夾，且保留原檔畫質。
+- 上傳中開啟飛航模式後恢復網路，可接續上傳。
+- 關閉分頁後重新選擇同一檔案，可接續上傳。
+- JPEG、MP4／MOV、Drive 日期資料夾及兩種中斷續傳情境已依專案擁有者回報記錄；HEIC、PNG 未個別實測，其餘指定項目依 Claude 模擬測試結果記錄於 Runbook。
+
+### 志工申請流程決策
+
+- 志工名冊（約 21 位）保存在專案擁有者自己的 Excel，不匯入網站。
+- 網站只記錄真實姓名與 LINE 帳號的對應；申請時只填真實姓名，LINE 顯示名稱自動帶入，不收手機或其他個資。
+- 申請必須勾選個人資料蒐集告知同意，版本為 `2026-12-03-v1`。
+- super_admin 與 admin 均可審核；管理員對照自己的 Excel 名冊後人工核准或拒絕。
+- 被拒者可隨時重新申請，保留被拒次數與最近拒絕時間；審核結果只在網站顯示，不發 LINE 通知。
+
+### R08 程式與文件變更
+
+- T1：新增 `worker/applications.ts`，實作申請查詢、送出／重新申請、管理員列表、核准／拒絕 API、Session／Origin／CSRF／角色驗證、Firestore updateTime 前置條件及 auditLogs。
+- T2：`worker/index.ts` 新增申請 API handler import 與路由分派。
+- T3：`src/App.tsx` 與 `src/styles.css` 新增志工申請及管理員審核介面；保留既有 identityLabel 與 Drive 功能。
+- T4：更新 Phase 0 實測紀錄、D-019／D-020、資料模型、PRD、安全規範、Roadmap、交接文件及 README；建立 Draft PR。
+- typecheck、build 與 R08 實際申請／審核測試尚未執行，待 Claude 審查及專案擁有者實測。

@@ -51,6 +51,13 @@
 - 原規劃的一次性受保護初始化端點已於 R05 移除。
 - 不允許未受保護的公開 API 建立第一位管理員。
 
+## 3.1 志工申請
+
+- 所有申請查詢、送出及審核 API 均先驗證有效網站 Session。
+- 申請送出、核准及拒絕等 POST 操作另檢查 Origin 與 CSRF Token；管理員審核端點只允許有效的 `super_admin` 或 `admin`。
+- 審核更新以 Firestore `updateTime` 作為前置條件，避免同一筆待審申請被重複審核或覆寫。
+- LINE sub 與真實姓名只提供給有權限的管理員介面；不寫入應用程式 Log 或錯誤訊息。Audit Log 僅依功能規格記錄必要的 actorSub 與 targetSub，不記錄真實姓名。
+
 ## 4. Session / Cookie
 
 - Session ID 使用密碼學安全亂數產生。

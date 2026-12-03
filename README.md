@@ -2,8 +2,8 @@
 
 純網頁志工管理平台：以 LINE Login 作為所有使用者的登入方式，集中管理志工申請、任務排班、報名、出勤、公告及活動照片。
 
-> **目前狀態：Phase 0 專案骨架已部署，LINE Login、正式網站 Session 與角色判斷已完成實測；第一位 super_admin 已完成初始化。**  
-> 志工申請審核及 Google Drive 尚未實作。
+> **目前狀態：Phase 0 已完成；LINE Login、正式網站 Session、Google Drive 原始照片／短影片上傳及中斷續傳均已完成實測；第一位 super_admin 已完成初始化。**  
+> 志工申請與管理員審核由 R08 實作中，待 Claude 審查及實測。
 
 ## V1 已確認決策
 
@@ -84,9 +84,9 @@ npm run deploy
 - [x] 實際 LINE Channel 設定與端到端身分驗證測試
 - [x] 正式 Session 與角色驗證（2026-12-03 實測通過）
 - [x] Firestore 連線與交易 POC（正式資料結構待 Phase 1）
-- [ ] 志工申請及管理員審核
+- [ ] 志工申請及管理員審核（R08 實作中）
 - [ ] 任務、排班及出勤
-- [ ] Google Drive 原始照片上傳
+- [x] Google Drive 原始照片／短影片上傳及中斷續傳（2026-12-03 實測通過）
 
 ## 開發原則
 

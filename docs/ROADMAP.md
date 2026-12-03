@@ -25,9 +25,9 @@
 | LINE Login 端到端驗證 | 完成 | 真實 LINE 帳號登入；Callback、Token 交換及 ID Token Verify 成功 |
 | 正式網站 Session | 完成並實測 | R04：LINE callback 建立 Session；/api/me 查詢登入者與角色；登出撤銷 Session（2026-12-03） |
 | Firestore | POC 完成 | Worker 以服務帳號經 REST API 讀寫；transaction 併發與重複報名已實測通過 |
-| 志工申請／審核 | 未開始 | Phase 1 |
+| 志工申請／審核 | R08 實作中 | Phase 1 |
 | 任務、班次、報名、出勤 | 未開始 | Phase 2–3 |
-| Google Drive 照片上傳 | OAuth 已實測；R07 上傳實作中 | Phase 0 / Phase 4 |
+| Google Drive 照片上傳 | Phase 0 POC 完成（2026-12-03） | 原始照片／短影片及中斷續傳已實測 |
 
 ## Phase 0 — 環境與關鍵技術驗證
 
@@ -79,8 +79,8 @@
 - [ ] 由專案擁有者的 tamee.org Google Workspace 帳號完成 OAuth 授權。
 - [ ] 取得並安全保存 Offline Refresh Token。
 - [x] 建立專案專用 My Drive 資料夾（2026-12-03）。
-- [ ] 驗證 Drive Resumable Upload（R07 實作，待實測）。
-- [ ] 驗證手機瀏覽器分段上傳、進度、失敗重試及續傳。
+- [x] 驗證 Drive Resumable Upload（2026-12-03 實測通過）。
+- [x] 驗證手機瀏覽器分段上傳、進度及中斷續傳（2026-12-03 實測通過）。
 - [ ] 確認 Refresh Token 在 OAuth Testing / In production 狀態下的有效性及必要驗證要求。
 
 ### Phase 0 驗收
@@ -90,8 +90,8 @@
 - [x] 管理員／志工身分只能由 Firestore 後端資料決定（2026-12-03 實測通過）。
 - [x] 第一位 super_admin 已由專案擁有者於 2026-12-03 在 Firebase 主控台手動初始化。
 - [x] Firestore transaction 能阻止最後一個名額被多人同時取得。
-- [ ] 手機上傳的原始照片可保存至管理者個人 My Drive。
-- [ ] 上傳中斷後可查詢狀態並續傳，或明確重新啟動失敗工作階段。
+- [x] 手機上傳的原始照片可保存至管理者個人 My Drive（2026-12-03 實測通過）。
+- [x] 上傳中斷後可查詢狀態並續傳（2026-12-03 實測通過）。
 - [ ] Secret 不會暴露在前端、GitHub 或 Log，並完成安全檢查。
 
 ## Phase 1 — 正式登入、申請與審核
@@ -99,8 +99,8 @@
 - [x] 實作正式 Session、登出及 Session 撤銷（2026-12-03 實測通過）。
 - [ ] 建立 users、volunteerApplications、volunteers、admins。
 - [x] 完成第一位 super_admin 初始化（Firebase 主控台手動程序，2026-12-03）。
-- [ ] 志工自行提交申請，預設 pending。
-- [ ] 管理員審核、核准及拒絕。
+- [ ] 志工自行提交申請，預設 pending（R08 實作，待實測）。
+- [ ] 管理員審核、核准及拒絕（R08 實作，待實測）。
 - [ ] 建立不同角色的首頁及 API 權限。
 - [ ] 完成待審帳號越權測試。
 - [ ] 完成 CSRF / Origin 檢查、登入速率限制及 Session 安全測試。

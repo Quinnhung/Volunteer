@@ -55,23 +55,28 @@
 | 欄位 | 型別 | 說明 |
 |---|---|---|
 | lineSub | string | 申請者 LINE 身分鍵 |
-| displayName | string | 申請顯示名稱 |
-| applicantData | map | 申請表欄位；必填欄位待確認 |
+| displayName | string | LINE 顯示名稱 |
+| realName | string | 申請者真實姓名 |
 | status | string | pending / approved / rejected |
 | appliedAt | timestamp | 申請時間 |
-| reviewedAt | timestamp | 審核時間 |
-| reviewedBy | string | 審核管理員 LINE sub |
+| consentVersion | string | 個資告知同意版本 |
+| consentedAt | timestamp | 勾選同意時間 |
+| rejectedCount | number | 累計被拒絕次數 |
+| lastRejectedAt | timestamp / null | 最近一次拒絕時間 |
+| reviewedAt | timestamp | 最近審核時間（審核後） |
+| reviewedBy | string | 審核管理員 LINE sub（僅管理用途） |
 | reviewNote | string | 審核備註（注意個資） |
 
-每個 LINE 身分只允許一筆有效申請。是否允許拒絕後重新申請，需另訂規則。
+每個 LINE 身分保留一份申請文件；被拒後可重新申請，覆寫為新的 pending 申請並保留 rejectedCount。
 
 ### 3.3 volunteers/{lineSub}
 
 | 欄位 | 型別 | 說明 |
 |---|---|---|
 | lineSub | string | LINE 身分鍵 |
-| volunteerCode | string | 內部志工編號（如有） |
-| profile | map | 核准後志工基本資料 |
+| realName | string | 志工真實姓名 |
+| displayName | string | LINE 顯示名稱 |
+| volunteerCode | string | 未使用（名冊保存在外部 Excel） |
 | status | string | active / suspended |
 | approvedAt | timestamp | 核准時間 |
 | approvedBy | string | 核准管理員 |
