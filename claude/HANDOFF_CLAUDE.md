@@ -1,4 +1,4 @@
-# Claude 交接：Volunteer Flow Sync 技術審查（2026-12-03 更新：Phase 0 全部完成）
+# Claude 交接：Volunteer Flow Sync 技術審查（2026-12-03 更新：Phase 0 完成；R08 複查中）
 
 給下一個 Claude 對話：開始時先讀本文件，再到 GitHub 確認最新狀態（不要假設本文件之後狀態未變）。
 
@@ -20,7 +20,7 @@
 1. `git clone https://github.com/Quinnhung/volunteer` 到 `/home/claude/quinnhung/volunteer`（公開；已存在就 fetch），checkout PR 分支，確認 HEAD 與回報的 SHA 相同。
 2. 用 Cloudflare 建置環境同版 npm：`npx -y npm@10.9.2 ci` → `npm run build`（含 typecheck）→ `npx wrangler deploy --dry-run`。
 3. 讀 worker/ 與 src/ 的 diff，對照 docs/SECURITY.md；文件變更逐條對照該輪 prompt（`claude/prompts/`）。
-4. 跑模擬測試：本專案文件 `claude/tests/poc.test.ts`（23 項：Firestore REST、JWT 簽章、race 交易含隨機衝突、子請求數、bootstrap 應回 404）、`claude/tests/photos.test.ts`（55 項，R07 起：分段上傳全模擬，含權限、格式／大小／日期驗證、同日期併發建資料夾、offset、檔頭、Drive 只收部分、最後回應遺失、過期、取消、空間滿、不外洩 Session URI）、`claude/tests/drive.test.ts`（49 項，R06 起：Google OAuth／Drive 全模擬，含 state Cookie 竄改／過期／跨 Session、帳號不符、scope 缺、PKCE、加密保存、資料夾沿用、refresh、invalid_grant、不外洩 token）與 `claude/tests/session.test.ts`（37 項：LINE callback、Session、CSRF、登出與重新登入、閒置／絕對期限、bootstrap 應回 404、主控台手動初始化後的角色、Session 文件讀取後被刪除時不建立殘缺文件）。放在 `/home/claude/tests/`，用 repo 的 `node_modules/.bin/esbuild x.test.ts --bundle --platform=node --format=esm --outfile=x.test.mjs && node x.test.mjs`。
+4. 跑模擬測試：本專案文件 `claude/tests/poc.test.ts`（23 項：Firestore REST、JWT 簽章、race 交易含隨機衝突、子請求數、bootstrap 應回 404）、`claude/tests/applications.test.ts`（43 項，R08 起：申請同意／姓名驗證、重複送出、被拒重送保留次數與 lastRejectedAt 為 timestamp、非管理員與停用管理員 403、admin 可審核、兩人同時核准只成功一次、核准後 /api/me 為 volunteer、不洩漏 LINE sub）、`claude/tests/photos.test.ts`（55 項，R07 起：分段上傳全模擬，含權限、格式／大小／日期驗證、同日期併發建資料夾、offset、檔頭、Drive 只收部分、最後回應遺失、過期、取消、空間滿、不外洩 Session URI）、`claude/tests/drive.test.ts`（49 項，R06 起：Google OAuth／Drive 全模擬，含 state Cookie 竄改／過期／跨 Session、帳號不符、scope 缺、PKCE、加密保存、資料夾沿用、refresh、invalid_grant、不外洩 token）與 `claude/tests/session.test.ts`（37 項：LINE callback、Session、CSRF、登出與重新登入、閒置／絕對期限、bootstrap 應回 404、主控台手動初始化後的角色、Session 文件讀取後被刪除時不建立殘缺文件）。放在 `/home/claude/tests/`，用 repo 的 `node_modules/.bin/esbuild x.test.ts --bundle --platform=node --format=esm --outfile=x.test.mjs && node x.test.mjs`。
    - 要確認新檢查真的有效：`git checkout origin/main -- worker/` 後再跑一次（應失敗），跑完 `git checkout <PR 分支> -- worker/` 還原。
 5. GitHub API：`gh api` 對這個 repo 沒有權限（公開 repo 只開放 git 讀取，不需要為此要求 push 權限）。PR 描述與留言用 WebFetch 讀 PR 頁；同站連續抓會被限流，一次抓一頁。部署結果以使用者看 Cloudflare「部署」頁為準。
 
@@ -46,7 +46,9 @@
    - 申請只填真實姓名（不收手機），必勾個資告知同意（版本 2026-12-03-v1，告知文字由 Claude 草擬，使用者可再改）。
    - 管理員對照 Excel 人工核准；super_admin 與 admin 都能審核；被拒可隨時重新申請，保留 rejectedCount；結果只在網站顯示。
    - 設計：worker/applications.ts；GET /api/applications/me、POST /api/applications、GET /api/admin/applications?status=、POST /api/admin/applications/{id}/approve|reject；審核以 getDocument 的 updateTime 作 currentDocument 前置條件；核准建立 volunteers/{sub}（exists:false）；所有動作寫 auditLogs。R08 也請小G補記 Phase 0 實測結果。
-   - 複查要寫 applications.test.ts：未勾同意、姓名驗證、重複送出、被拒重送保留次數、非管理員 403、admin 可審核、並發審核只成功一次、核准後 /api/me 顯示 volunteer active、不回傳 reviewedBy／LINE sub 給一般使用者。
+   - **PR #8（@ cbf9761）複查：建置失敗**（App.tsx 兩個 useEffect 相依陣列寫 account?.roles…，TS2339）。另有：lastRejectedAt 存成字串而非 timestamp；審核備註以列表 index 記錄。已發 R08-1（`claude/prompts/R08-1.md`），修正已在副本驗證：build 過，applications 43／photos 55／drive 49／session 37／poc 23 全過。後端其餘邏輯正確（updateTime 前置條件、並發核准只成功一次）。
+   - R08-1 回來後：確認只改 App.tsx、applications.ts，重跑 build 與五組測試，合併後帶使用者做 Runbook 第 15 節實測（需第二個 LINE 帳號當申請者）。
+   - （已完成）複查要寫 applications.test.ts：未勾同意、姓名驗證、重複送出、被拒重送保留次數、非管理員 403、admin 可審核、並發審核只成功一次、核准後 /api/me 顯示 volunteer active、不回傳 reviewedBy／LINE sub 給一般使用者。
    - Phase 1 後續：public/_headers 安全標頭、登入速率限制、super_admin 新增／停用 admin 的介面。
 2. 歷史紀錄：R05～R07 細節見 `claude/prompts/`；PR #5（c75d2c7）、#6（db3d551）、#7（2449c35）皆已合併。殘留小問題：上傳清單取消後重選同檔會有重複 React key（Phase 4 處理）。
 3. 可考慮把模擬測試放進 repo（tests/），讓審查更可重現。
