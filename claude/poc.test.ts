@@ -147,4 +147,7 @@ const d = await call("DELETE", "/api/dev/firestore/race/" + r.body.shiftId);
 check("delete removes shift + registrations", d.body?.deleted === 3 && ![...store.keys()].some(k => k.includes(r.body.shiftId)), d.body);
 check("second delete reports 0", (await call("DELETE", "/api/dev/firestore/race/" + r.body.shiftId)).body?.deleted === 0);
 check("delete rejects bad id", (await call("DELETE", "/api/dev/firestore/race/..%2Fx")).status === 400);
+
+// 7. R05: bootstrap route gone even with a valid dev token
+check("R05 bootstrap route -> 404 with valid token", (await call("POST", "/api/dev/bootstrap-super-admin")).status === 404);
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nALL CHECKS PASSED");
