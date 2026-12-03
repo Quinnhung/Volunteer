@@ -187,7 +187,7 @@ export default function App() {
     }
     try {
       if (id) {
-        const st = await status(id).catch(() => null);
+        const st = await status(id);
         if (!st || ["expired", "cancelled", "failed"].includes(st.status)) { localStorage.removeItem(task.key); id = undefined; sent = 0; }
         else if (st.status === "completed") { localStorage.removeItem(task.key); patchPhoto(task.key, { state: "完成", sent: task.file.size, id }); return; }
         else sent = st.uploadedBytes ?? 0;
