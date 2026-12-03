@@ -12,7 +12,7 @@ type LineLoginConfig = {
 type ConnectionState = "checking" | "online" | "offline";
 type MeState = "checking" | "ready" | "error";
 type DriveStatus = { configured: boolean; connected: boolean; status: string; connectedEmail: string | null; folderName: string | null; folderId: string | null; connectedAt: string | null };
-type PhotoTask = { file: File; key: string; id?: string; sent: number; state: string; error?: string };
+type PhotoTask = { file: File; key: string; date: string; id?: string; sent: number; state: string; error?: string };
 
 type MeResponse =
   | { authenticated: false }
@@ -167,7 +167,7 @@ export default function App() {
       if (![".jpg", ".jpeg", ".png", ".heic", ".heif", ".mp4", ".mov"].includes(ext)) { errors.push(file.name + "：不支援的格式"); continue; }
       if ([".jpg", ".jpeg", ".png", ".heic", ".heif"].includes(ext) && file.size > 31457280) { errors.push(file.name + "：照片超過 30 MiB"); continue; }
       const key = "vfs_upload:" + photoDate + "|" + file.name + "|" + file.size + "|" + file.lastModified;
-      next.push({ file, key, id: localStorage.getItem(key) ?? undefined, sent: 0, state: "待上傳" });
+      next.push({ file, key, date: photoDate, id: localStorage.getItem(key) ?? undefined, sent: 0, state: "待上傳" });
     }
     setPhotoErrors(errors); setPhotoTasks(old => [...old, ...next]); event.target.value = "";
   }
@@ -193,7 +193,7 @@ export default function App() {
         else sent = st.uploadedBytes ?? 0;
       }
       if (!id) {
-        const res = await fetch("/api/photos/uploads", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-CSRF-Token": account.csrfToken }, body: JSON.stringify({ fileName: task.file.name, size: task.file.size, date: photoDate }) });
+        const res = await fetch("/api/photos/uploads", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-CSRF-Token": account.csrfToken }, body: JSON.stringify({ fileName: task.file.name, size: task.file.size, date: task.date }) });
         const data = await res.json() as { uploadId?: string; error?: string };
         if (!res.ok || !data.uploadId) throw new Error(data.error ?? "UPLOAD_CREATE_FAILED");
         id = data.uploadId; localStorage.setItem(task.key, id);
@@ -229,6 +229,13 @@ export default function App() {
       localStorage.removeItem(task.key); patchPhoto(task.key, { state: "完成", sent: task.file.size, id });
     } catch (err) { patchPhoto(task.key, { state: "失敗", error: err instanceof Error ? err.message : "UPLOAD_FAILED", id, sent }); }
   }
+  async function runPhotoSingle(task: PhotoTask) {
+    if (photoBusy) return;
+    setPhotoBusy(true);
+    try { await runPhoto(task); }
+    finally { setPhotoBusy(false); }
+  }
+
   async function runPhotoQueue() {
     if (photoBusy) return;
     setPhotoBusy(true);
@@ -393,7 +400,7 @@ export default function App() {
                       <p className="drive-detail">{(task.sent / 1048576).toFixed(2)} / {(task.file.size / 1048576).toFixed(2)} MiB（{Math.floor(task.sent / Math.max(task.file.size, 1) * 100)}%）</p>
                       <progress className="photo-progress" max={task.file.size} value={task.sent} />
                       {task.error ? <p className="logout-error">{task.error}</p> : null}
-                      {["已暫停", "失敗"].includes(task.state) ? <button className="drive-button" type="button" disabled={photoBusy} onClick={() => void runPhoto(task)}>繼續</button> : null}
+                      {["已暫停", "失敗"].includes(task.state) ? <button className="drive-button" type="button" disabled={photoBusy} onClick={() => void runPhotoSingle(task)}>繼續</button> : null}
                       {!["完成", "已取消"].includes(task.state) ? <button className="drive-button" type="button" disabled={photoBusy} onClick={() => void cancelPhoto(task)}>取消</button> : null}
                     </div>)}
                     {photoTasks.some(task => ["待上傳", "已暫停", "失敗"].includes(task.state)) ? <button className="drive-button" type="button" disabled={photoBusy} onClick={() => void runPhotoQueue()}>{photoBusy ? "依序上傳中…" : "開始／繼續上傳"}</button> : null}
