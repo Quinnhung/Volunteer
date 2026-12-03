@@ -1,48 +1,77 @@
 # 開發路線圖（ROADMAP）
 
-- 版本：V1.1 Phase 0 scaffold
-- 更新日期：2026-12-02
-- 目前狀態：專案骨架已建立；外部服務端到端驗證待完成
+- 版本：V1.2 Phase 0 LINE Login POC verified
+- 更新日期：2026-12-03
+- 目前狀態：Cloudflare Worker 已部署；LINE Login 已完成真實帳號端到端身分驗證。正式 Session、Firestore 與志工流程尚未實作。
 
 ## 開發原則
 
 - 先做技術風險驗證，再大量開發 UI。
 - 每個階段完成時，更新文件、測試結果及 Git commit。
 - main 保持可部署狀態；功能開發使用獨立 branch / Pull Request。
-- 不提交任何真實 OAuth Token、Channel Secret 或 Service Account 金鑰。
+- 不提交任何真實 OAuth Token、Channel Secret、Service Account 金鑰或其他 Secret。
 - V1 以純網頁為唯一使用介面；不開發 LINE Bot / LIFF。
+- Firestore 是唯一正式資料來源；Google Sheets 僅可作為後續報表輸出。
+- 每次交接先閱讀 README、DECISIONS、ROADMAP、DEVELOPMENT_LOG 及本文件的交接 Prompt。
+
+## 目前里程碑
+
+| 項目 | 狀態 | 說明 |
+|---|---|---|
+| React + Vite + TypeScript 專案骨架 | 完成 | 位於 `phase-0/scaffold` |
+| Cloudflare Worker + Static Assets | 完成 | 同一 Worker 提供 SPA 與 `/api/*` |
+| Cloudflare 建置與部署 | 完成 | Cloudflare Build 中 Bun install、typecheck、build、deploy 成功 |
+| LINE Login 設定 | 完成 | LINE Login Channel、Web App、Callback URL 及 Worker Variables / Secrets 已設定 |
+| LINE Login 端到端驗證 | 完成 | 真實 LINE 帳號登入；Callback、Token 交換及 ID Token Verify 成功 |
+| 正式網站 Session | 未開始 | POC 成功頁明確不代表正式登入 |
+| Firestore | 未開始 | 尚未建立或連線 |
+| 志工申請／審核 | 未開始 | Phase 1 |
+| 任務、班次、報名、出勤 | 未開始 | Phase 2–3 |
+| Google Drive 照片上傳 | 未開始 | Phase 4 |
 
 ## Phase 0 — 環境與關鍵技術驗證
 
 ### A. LINE Login
-- [ ] 確認既有 Messaging API Channel 所屬 Provider。
-- [ ] 在適當 Provider 建立 LINE Login Channel（若尚未存在）。
+
+- [x] 確認既有 Messaging API Channel 所屬 Provider。
+- [x] 在同一 Provider 底下建立 LINE Login Channel。
 - [x] 建立 LINE Login Authorization Code / PKCE / state / nonce 程式骨架。
 - [x] 建立後端 LINE Verify ID Token API 呼叫及 claims 基本檢查。
-- [ ] 設定 Web App、Callback URL 及必要 scope。
-- [ ] 完成實際 LINE 帳號端到端登入測試。
-- [ ] 確認 Developing / Published 狀態及測試帳號可用性。
+- [x] 設定 Web App、Callback URL 及必要 scope（openid、profile）。
+- [x] 完成實際 LINE 帳號端到端登入測試。
+- [x] 確認測試帳號可使用目前 Channel 狀態完成登入。
+- [x] Cloudflare Worker 正確讀取四項 LINE 設定；診斷結果全部為 true。
 
 ### B. Cloudflare 與網站
+
 - [x] 建立 React + Vite + TypeScript 專案骨架。
 - [x] 建立 Cloudflare Vite Plugin 與 Worker API。
-- [x] 建立 /api/health 與 LINE Login 設定檢查 API。
-- [ ] 安裝依賴並通過 typecheck / build。
-- [ ] 確認 Cloudflare 帳號及可使用的網域。
-- [ ] 連接 GitHub 到 Cloudflare Builds。
-- [ ] 建立 Worker 測試部署。
-- [ ] 驗證正式 HTTPS Cookie、Callback 及 API 路由。
+- [x] 建立 /api/health、LINE Login config 與安全診斷 API。
+- [x] Cloudflare Build 完成依賴安裝、typecheck、build。
+- [x] 連接 GitHub 到 Cloudflare Builds。
+- [x] 建立 Worker 測試部署。
+- [x] 驗證 workers.dev HTTPS、Cookie、Callback 及 API 路由。
+- [x] 在 wrangler.jsonc 設定 `keep_vars: true`，避免部署時覆蓋 Dashboard 設定的明文 Variables。
+- [ ] 決定及設定正式自訂網域（目前使用 workers.dev 網址）。
+- [ ] 正式上線前檢查是否移除或限制 `/api/auth/line/diagnostics`。
 
-### C. Firebase / Firestore
-- [ ] 建立或確認 Firebase Project。
-- [ ] 啟用 Firestore 並選定資料庫區域。
-- [ ] 建立後端 Service Account / IAM 權限。
-- [ ] 驗證 Cloudflare Workers 可安全存取 Firestore。
-- [ ] 設定拒絕未授權 Client 存取的 Security Rules。
+### C. Firebase / Firestore（下一個工作重點）
+
+- [ ] 確認是否已有可供本專案使用的 Firebase / Google Cloud Project。
+- [ ] 若無，建立或選定 Firebase Project。
+- [ ] 評估並決定 Firestore 資料庫區域（建立後不易變更，需先確認）。
+- [ ] 啟用 Firestore Native mode。
+- [ ] 設計 Cloudflare Worker 到 Firestore 的安全伺服器端認證方式；先比較 Firestore REST API + OAuth 服務帳號 JWT 與可行的 Worker 相容方案，不可直接假設 Firebase Admin SDK 可在 Worker Runtime 使用。
+- [ ] 建立最小權限 IAM / Service Account（如採用此方案）。
+- [ ] 將必要憑證以 Cloudflare Secret 安全保存，不提交 GitHub、不放前端。
+- [ ] 驗證 Worker 可讀寫測試文件。
+- [ ] 設定拒絕未授權 Client 直接存取的 Security Rules；確認後端存取權限另由 IAM 控制。
 - [ ] 驗證 transaction 及併發搶名額 POC。
+- [ ] 文件化備份、資料刪除及資料保存政策。
 
-### D. Google Drive 個人帳號
-- [ ] 建立或選定 Google Cloud Project。
+### D. Google Drive 個人帳號（後續）
+
+- [ ] 建立或選定 Google Cloud Project（可評估與 Firebase 共用）。
 - [ ] 啟用 Google Drive API。
 - [ ] 設定 OAuth consent screen 及 Web OAuth Client。
 - [ ] 由專案管理者個人 Google One 帳號完成 OAuth 授權。
@@ -53,13 +82,14 @@
 - [ ] 確認 Refresh Token 在 OAuth Testing / In production 狀態下的有效性及必要驗證要求。
 
 ### Phase 0 驗收
-- [ ] LINE 登入可以完成並由後端驗證。
-- [ ] Worker 可建立及撤銷網站 Session。
+
+- [x] LINE 登入可以完成並由後端驗證。
+- [ ] Worker 可建立及撤銷正式網站 Session。
 - [ ] 管理員／志工身分只能由 Firestore 後端資料決定。
 - [ ] Firestore transaction 能阻止最後一個名額被多人同時取得。
 - [ ] 手機上傳的原始照片可保存至管理者個人 My Drive。
 - [ ] 上傳中斷後可查詢狀態並續傳，或明確重新啟動失敗工作階段。
-- [ ] Secret 不會暴露在前端、GitHub 或 Log。
+- [ ] Secret 不會暴露在前端、GitHub 或 Log，並完成安全檢查。
 
 ## Phase 1 — 正式登入、申請與審核
 
@@ -70,6 +100,7 @@
 - [ ] 管理員審核、核准及拒絕。
 - [ ] 建立不同角色的首頁及 API 權限。
 - [ ] 完成待審帳號越權測試。
+- [ ] 完成 CSRF / Origin 檢查、登入速率限制及 Session 安全測試。
 
 ## Phase 2 — 任務、班次與先搶先贏排班
 
