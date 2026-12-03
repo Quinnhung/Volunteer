@@ -44,7 +44,7 @@ Cloudflare Worker：
 
 ## 三、目前 GitHub 狀態（交接時）
 
-- 最新已知 commit：`8d8103055a45fdb837686729e5ef197f7f1bce61`
+- Phase 0 程式基準 commit（加入 `keep_vars` 後）：`8d8103055a45fdb837686729e5ef197f7f1bce61`；其後已追加文件同步 commits。交接時請以 GitHub branch HEAD 為準。
 - Draft PR #1：`https://github.com/Quinnhung/Volunteer/pull/1`
 - PR 標題：Phase 0：建立純網頁骨架與 LINE Login 驗證 POC
 - PR 尚未合併；不要在未完成程式碼檢查及驗收前自行合併。
