@@ -1,0 +1,147 @@
+# 開發歷程紀錄（DEVELOPMENT LOG）
+
+- 專案：Volunteer Flow Sync
+- 更新日期：2026-12-03
+- 用途：保存重要需求決策、技術建置、除錯過程及驗收結果，供跨對話／跨開發階段交接。
+
+## 1. 專案目標與已確認需求
+
+Volunteer Flow Sync 是一套純網頁志工管理平台，約 20–30 位初期使用者。志工與管理員共用響應式網站，所有使用者使用 LINE Login。
+
+已確認：
+- 志工自行 LINE 登入並提交加入申請，狀態預設 pending，由管理員審核。
+- 不採一次性邀請碼註冊。
+- 管理員權限由既有管理員授予，不允許使用者自行提升權限。
+- 出勤由管理員人工登記，V1 不做 QR Code 簽到。
+- 班次報名採先搶先贏，必須防止超額及重複報名。
+- Firestore 是唯一正式資料來源。
+- Google Sheets 不是主資料庫；GAS 可作為後續報表同步工具。
+- 活動照片使用專案管理者個人 Google One / My Drive，透過 Google OAuth 由後端操作；不使用 Service Account 作為個人 My Drive 檔案擁有者。
+- V1 不開發 LINE Bot、Flex Message 或 LIFF；原有 Messaging API Channel 保留作為未來可能的推播整合。
+
+## 2. 技術架構決策
+
+- 前端：React + Vite + TypeScript。
+- Hosting / API：Cloudflare Workers + Static Assets，同一 Worker 提供 SPA 與 `/api/*`。
+- LINE Login：LINE Login v2.1 / OpenID Connect。
+- Database：Firebase Cloud Firestore。
+- Photo storage：Google Drive API v3 / 個人 My Drive。
+- Source control：GitHub `Quinnhung/Volunteer`。
+- GAS / Google Sheets：後續可選報表同步。
+
+採單一 Worker 的原因：前後端同源，簡化 OAuth Callback、HttpOnly Cookie、CSRF 及 CORS；目前規模不需要拆成 Pages 與獨立 API Worker。
+
+## 3. 重要 GitHub / Cloudflare 狀態
+
+- Repository：`https://github.com/Quinnhung/Volunteer`
+- Default branch：`main`
+- 開發分支：`phase-0/scaffold`
+- 最新已知分支 Commit：`8d8103055a45fdb837686729e5ef197f7f1bce61`
+- Draft PR #1：`https://github.com/Quinnhung/Volunteer/pull/1`
+- PR 標題：Phase 0：建立純網頁骨架與 LINE Login 驗證 POC
+- PR #1 仍為 Open / Draft，尚未合併。應先完成後續程式碼檢查與測試，再決定是否合併。
+- Cloudflare Worker：`volunteer-flow-sync`
+- 測試網址：`https://volunteer-flow-sync.q-7e3.workers.dev`
+- Cloudflare Git build branch 設為 `phase-0/scaffold`；Build command `npm run build`，Deploy command `npx wrangler deploy`，Root directory `/`。
+- `wrangler.jsonc` 已加入 `keep_vars: true`，保留 Dashboard 明文 Variables。
+
+注意：上述是 2026-12-03 交接時的已知狀態。繼續工作前應重新檢查 GitHub PR、分支 HEAD 與 Cloudflare 最新 Deployment，不可假設狀態未變。
+
+## 4. Phase 0 已完成工作
+
+### 程式骨架
+- React + Vite + TypeScript。
+- Cloudflare Vite Plugin。
+- Worker health API。
+- LINE Login config API。
+- LINE OAuth start / callback。
+- Phase 0 Runbook、PRD、Architecture、Data Model、Security、Roadmap、Decisions 等文件。
+
+### LINE Login 技術流程
+- Authorization Code Flow。
+- PKCE S256。
+- 每次登入產生 state、nonce、code_verifier。
+- HMAC 簽章的 state Cookie。
+- Secure、HttpOnly、SameSite=Lax、Path=/、五分鐘有效期限。
+- Worker 後端使用 Channel Secret 交換 authorization code。
+- 後端呼叫 LINE Verify ID Token API。
+- 檢查 issuer、audience、nonce、subject、expiration。
+- 不回傳或記錄 Access Token / ID Token。
+- POC 成功後只顯示身分驗證成功頁，刻意不建立正式網站 Session。
+
+### 真實環境驗證
+2026-12-02 Cloudflare Build log 顯示依賴安裝、typecheck、Vite build 及 Worker deploy 成功。
+2026-12-03 使用者實際以 LINE 帳號完成登入，看到：
+「LINE 身分驗證成功。已成功驗證 LINE 帳號。這是 Phase 0 技術驗證；目前尚未建立網站登入 Session，也不代表已取得志工或管理員權限。」
+
+因此 LINE Login POC 已完成端到端驗證。
+
+## 5. LINE 設定問題與解決方式
+
+### 問題
+一開始在 Cloudflare 設定的變數名稱為：
+- `LINE_CHANNEL_ID`
+- `LINE_CHANNEL_SECRET`
+
+但 Worker 程式實際讀取：
+- `LINE_LOGIN_CHANNEL_ID`
+- `LINE_LOGIN_CHANNEL_SECRET`
+- `LINE_LOGIN_CALLBACK_URL`
+- `LINE_OAUTH_STATE_SECRET`
+
+改名後仍曾出現前三項變數讀不到的情況。
+
+### 診斷
+新增 `GET /api/auth/line/diagnostics`，只回傳設定是否存在與 State Secret 長度檢查結果，不回傳任何 Secret 值。
+
+### 修正
+在 `wrangler.jsonc` 加入：
+```json
+"keep_vars": true
+```
+
+重新部署後診斷結果：
+```json
+{
+  "channelIdPresent": true,
+  "channelSecretPresent": true,
+  "callbackUrlPresent": true,
+  "stateSecretPresent": true,
+  "stateSecretLengthValid": true,
+  "configured": true
+}
+```
+
+這個診斷結果已由使用者實際回報。正式上線前需檢查是否移除或限制 diagnostics endpoint。
+
+## 6. 目前尚未完成
+
+- 正式網站 Session、Cookie、登出及撤銷。
+- Firestore Project、資料庫區域、Worker 認證及讀寫。
+- users / volunteerApplications / volunteers / admins 實際資料操作。
+- super_admin 初始化程序。
+- 志工申請、管理員審核及角色權限。
+- 任務、班次、交易式報名、取消及個人班表。
+- 人工出勤、公告、Audit Log。
+- Google Drive OAuth、原始照片分段上傳及續傳。
+- 手機瀏覽器端到端測試。
+- 正式自訂網域及 LINE Login 發布檢查。
+
+## 7. 建議接續順序
+
+1. 確認是否已有可用 Firebase / Google Cloud Project。
+2. 若無，建立 Project；在建立 Firestore 前先決定資料庫區域。
+3. 設計 Cloudflare Worker 安全存取 Firestore 的 POC。比較 REST API + OAuth 服務帳號 JWT 與 Worker Runtime 可用方案，不要先假定 Firebase Admin SDK 相容。
+4. 以測試 Collection 驗證 Worker 讀寫及 IAM 最小權限。
+5. 完成 Firestore Security Rules / 後端存取邊界。
+6. 再實作正式網站 Session 與使用者資料查詢。
+7. 再做志工申請及管理員審核。
+
+## 8. 安全提醒
+
+- 不要要求使用者把 Channel Secret、OAuth Token、Service Account JSON 或私鑰貼在對話中。
+- 不要將任何憑證寫入 GitHub、前端程式碼或一般 Log。
+- 只記錄 Secret 名稱及設定狀態，不記錄值。
+- LINE Login 成功不等於網站登入，也不代表角色授權。
+- Firestore 角色判斷必須在 Worker 後端執行，不能信任前端傳入的 role。
+- 每次更改部署設定後，重新確認實際 Worker 診斷與最新 Deployment。
