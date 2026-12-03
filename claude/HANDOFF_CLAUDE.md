@@ -1,4 +1,4 @@
-# Claude 交接：Volunteer Flow Sync 技術審查（2026-12-03 更新：R05 複查後）
+# Claude 交接：Volunteer Flow Sync 技術審查（2026-12-03 更新：PR #6 R06 已複查通過）
 
 給下一個 Claude 對話：開始時先讀本文件，再到 GitHub 確認最新狀態（不要假設本文件之後狀態未變）。
 
@@ -20,19 +20,15 @@
 1. `git clone https://github.com/Quinnhung/volunteer` 到 `/home/claude/quinnhung/volunteer`（公開；已存在就 fetch），checkout PR 分支，確認 HEAD 與回報的 SHA 相同。
 2. 用 Cloudflare 建置環境同版 npm：`npx -y npm@10.9.2 ci` → `npm run build`（含 typecheck）→ `npx wrangler deploy --dry-run`。
 3. 讀 worker/ 與 src/ 的 diff，對照 docs/SECURITY.md；文件變更逐條對照該輪 prompt（`claude/prompts/`）。
-4. 跑模擬測試：本專案文件 `claude/tests/poc.test.ts`（23 項：Firestore REST、JWT 簽章、race 交易含隨機衝突、子請求數、bootstrap 應回 404）與 `claude/tests/session.test.ts`（37 項：LINE callback、Session、CSRF、登出與重新登入、閒置／絕對期限、bootstrap 應回 404、主控台手動初始化後的角色、Session 文件讀取後被刪除時不建立殘缺文件）。放在 `/home/claude/tests/`，用 repo 的 `node_modules/.bin/esbuild x.test.ts --bundle --platform=node --format=esm --outfile=x.test.mjs && node x.test.mjs`。
+4. 跑模擬測試：本專案文件 `claude/tests/poc.test.ts`（23 項：Firestore REST、JWT 簽章、race 交易含隨機衝突、子請求數、bootstrap 應回 404）、`claude/tests/drive.test.ts`（48 項，R06 起：Google OAuth／Drive 全模擬，含 state Cookie 竄改／過期／跨 Session、帳號不符、scope 缺、PKCE、加密保存、資料夾沿用、refresh、invalid_grant、不外洩 token）與 `claude/tests/session.test.ts`（37 項：LINE callback、Session、CSRF、登出與重新登入、閒置／絕對期限、bootstrap 應回 404、主控台手動初始化後的角色、Session 文件讀取後被刪除時不建立殘缺文件）。放在 `/home/claude/tests/`，用 repo 的 `node_modules/.bin/esbuild x.test.ts --bundle --platform=node --format=esm --outfile=x.test.mjs && node x.test.mjs`。
    - 要確認新檢查真的有效：`git checkout origin/main -- worker/` 後再跑一次（應失敗），跑完 `git checkout <PR 分支> -- worker/` 還原。
 5. GitHub API：`gh api` 對這個 repo 沒有權限（公開 repo 只開放 git 讀取，不需要為此要求 push 權限）。PR 描述與留言用 WebFetch 讀 PR 頁；同站連續抓會被限流，一次抓一頁。部署結果以使用者看 Cloudflare「部署」頁為準。
 
 ## 3. 目前系統狀態
 
-- Repo：Quinnhung/Volunteer；main 最新 4e45b1a（使用者上傳 claude/ 下的交接與測試檔，那是舊版，以本專案文件為準）；最近一次程式合併為 PR #4（a6c3aaa）。
-- **PR #5（R05，Draft，phase-0/session-followup @ 16f4d96）已複查：**
-  - 程式正確：bootstrap 端點、randomAuditId 與不再使用的 import 已移除（worker/、src/ 搜尋 bootstrap 為 0）；isAuthorized、health、race、DELETE race 未變；session.ts 的 lastSeenAt 更新與 revokeSession 都加了 `currentDocument: { exists: true }`。
-  - 本機 npm ci／typecheck／build／wrangler deploy 與 versions upload 的 dry-run 全過；兩組模擬測試全過，新檢查在 main 上會失敗（確認有效）。
-  - 已知行為：Session 文件若在讀取後、撤銷前被刪除，登出回 502 且不清 Cookie。目前沒有任何程式會刪 Session 文件，可接受。
-  - 文件需補正 → 已發 **R05-1**（`claude/prompts/R05-1.md`）：登出與重新登入改記「通過」（使用者 2026-12-03 確認）、Runbook 第 10 節「待測試」、HANDOFF_PROMPT「尚待實測」、恢復 PR #3 merge commit `e7398ae…`、DATA_MODEL 3.15 搬回第 3 節並更新說明、session.ts 一行縮排、DEVELOPMENT_LOG 記錄 Claude 複查。
-  - Cloudflare：PR 頁的機器人留言顯示 16f4d96 預覽建置 Failed（Not deployed）。本機同版建置通過，PR #4 當時也有「1 check failed」，合併後正式部署正常，推測不是程式問題。已請使用者看建置記錄；R05-1 的新 commit 會再觸發一次預覽建置。
+- Repo：Quinnhung/Volunteer；main 最新 c75d2c7（PR #5 merge commit，含 R05 + R05-1；分支已刪除）。repo 的 claude/ 有使用者上傳的交接、測試、R05-1 副本，以本專案文件為準。
+- PR #5 合併後 Cloudflare 正式部署成功（使用者確認）；線上 /api/health 200、/api/me 未登入回 authenticated:false、POST /api/dev/bootstrap-super-admin 回 404。合併後的正式環境登出／重新登入複測：通過（使用者手機確認）。
+- Cloudflare 預覽建置（非 main 分支）曾顯示 Failed，原因未查；不影響正式部署，之後 PR 若再出現可請使用者貼建置記錄。
 - Cloudflare Worker `volunteer-flow-sync`，網址 https://volunteer-flow-sync.q-7e3.workers.dev ，`keep_vars: true`。
 - Cloudflare 設定：LINE_LOGIN_CHANNEL_ID / LINE_LOGIN_CALLBACK_URL（Text）、LINE_LOGIN_CHANNEL_SECRET / LINE_OAUTH_STATE_SECRET（Secret）、GCP_SERVICE_ACCOUNT_JSON（Secret）、DEV_API_TOKEN（Secret，已更換）、DEV_ENDPOINTS_ENABLED（Text，平時 false）、SESSION_HASH_SECRET（Secret）。
 - Firebase / GCP：專案 `volunteer-flow-sync`（tamee.org 組織下；組織 2024 年前建立，服務帳號金鑰未被禁止）；Firestore Standard、Native、(default)、asia-east1；Rules 全部拒絕；服務帳號 vfs-worker（僅 roles/datastore.user），金鑰只在 Cloudflare Secret。
@@ -42,11 +38,9 @@
 
 ## 4. 下一步
 
-1. 小G回報 R05-1 後複查：
-   - 只改了 R05-1 允許的 5 個檔案；session.ts 與 16f4d96 相比只差一行行首空白。
-   - docs/ 與 README.md 搜尋「登出結果」「待測試」「尚待 Cloudflare Production 實測」皆 0 筆；DATA_MODEL「3.15」只出現 1 次且在「## 4.」之前；HANDOFF_PROMPT 有 `e7398ae02284e37ac1ce6879cf5de5faa6e235d6`；DEVELOPMENT_LOG 結尾有「### Claude 複查（R05）」。
-   - 重跑 build 與兩組測試；確認新 commit 的 Cloudflare 預覽建置結果，或看使用者貼的錯誤記錄。
-2. 通過後帶使用者合併 PR #5（Ready for review → Create a merge commit → Delete branch），確認 main 部署「就緒」。合併後建議再測一次登出（確認新版撤銷寫入在正式環境正常）。
-3. R06：Google Drive 照片上傳 POC。注意 OAuth 測試模式 refresh token 7 天失效；GCP 專案在 tamee.org 組織下，若上傳目的地是 tamee.org 帳號的 My Drive，可評估同意畫面設為 Internal（待查證），否則需 External 並發佈為 In production；drive.file 屬非敏感範圍。R06 新增 Google OAuth 變數時，一併同步 docs/SECURITY.md 第 7 節環境變數清單（目前列 FIREBASE_*，缺 LINE_OAUTH_STATE_SECRET、GCP_SERVICE_ACCOUNT_JSON、DEV_*）。
-4. Phase 1（志工申請／審核、管理員頁面）需先向使用者確認業務規則：申請表欄位、拒絕後可否重新申請等（見 docs/ROADMAP.md、docs/PRD.md）。
-5. 可考慮把模擬測試放進 repo（tests/），讓審查更可重現。
+1. **PR #6（R06，phase-0/drive-oauth @ eb46429）已複查通過**：小G第一次未動工，改用 `claude/prompts/R06-continue.md` 分三階段完成。build 通過；poc 23、session 37、drive 48 項中 47 過。唯一失敗是邊界情況：Google 若回傳 expires_in ≤ 300 秒，getDriveAccessToken 的 refreshPromise 不會清除，之後一直回傳舊 token（Google 實際給 3599 秒，不影響）。與 main 試合併無衝突（main 多了使用者上傳的 claude/R06*.md）。
+   - 留給 R07 一併修：(a) getDriveAccessToken 的 finally 一律 `refreshPromise = null`；(b) callback 檢查舊資料夾時只有 404 或 trashed 才建新資料夾，其他錯誤回 drive_failed，避免暫時錯誤產生重複資料夾；(c) 前端 status 讀取失敗時顯示錯誤而非一直「載入中」。
+   - 接著：使用者合併 PR #6 → 完成 Google Cloud／Cloudflare 設定（見上一份回覆：啟用 Drive API、Audience Internal、Web 用戶端與 Callback、5 個變數）→ 正式環境實測（設定顯示已完成、連線、上傳測試檔、Drive 看到檔案、重新連線不產生第二個資料夾）。實測結果記錄到 Runbook 第 13 節（R07 一併請小G更新）。
+2. R07：手機分段上傳照片（256 KiB 倍數區塊經 Worker 轉送，Session URI 不給瀏覽器）、續傳查詢、照片中繼資料寫入 Firestore；附上面三個小修正。R07 前需問使用者：單張大小上限、允許格式（JPEG／HEIC／PNG？）、照片是否先不分活動（POC 只上傳到同一資料夾）。
+3. Phase 1（志工申請／審核、管理員頁面）需先向使用者確認業務規則：申請表欄位、拒絕後可否重新申請等（見 docs/ROADMAP.md、docs/PRD.md）。
+4. 可考慮把模擬測試放進 repo（tests/），讓審查更可重現。
