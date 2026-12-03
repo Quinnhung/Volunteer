@@ -129,7 +129,7 @@ async function submitApplication(
     ? oldValues.rejectedCount
     : 0;
   const lastRejectedAt = application.exists
-    ? (typeof oldValues.reviewedAt === "string" ? oldValues.reviewedAt : null)
+    ? (typeof oldValues.reviewedAt === "string" ? new Date(oldValues.reviewedAt) : null)
     : null;
   const writes: Array<Record<string, unknown>> = [
     {

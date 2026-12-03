@@ -83,7 +83,7 @@ export default function App() {
   const [adminApplications, setAdminApplications] = useState<AdminApplication[]>([]);
   const [adminApplicationsLoading, setAdminApplicationsLoading] = useState(false);
   const [adminApplicationsError, setAdminApplicationsError] = useState("");
-  const [reviewNotes, setReviewNotes] = useState<Record<number, string>>({});
+  const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
   const [reviewBusy, setReviewBusy] = useState(false);
   const [reviewError, setReviewError] = useState("");
 
@@ -153,7 +153,7 @@ export default function App() {
       return;
     }
     void refreshApplication();
-  }, [account?.authenticated, account?.roles.volunteer, refreshApplication]);
+  }, [account?.authenticated, account?.authenticated ? account.roles.volunteer : null, refreshApplication]);
 
   useEffect(() => {
     if (!account?.authenticated || !account.roles.admin) {
@@ -161,7 +161,7 @@ export default function App() {
       return;
     }
     void loadAdminApplications();
-  }, [account?.authenticated, account?.roles.admin, loadAdminApplications]);
+  }, [account?.authenticated, account?.authenticated ? account.roles.admin : null, loadAdminApplications]);
 
   async function submitApplication() {
     if (!account?.authenticated || !applicationConsent || !applicationName.trim()) return;
@@ -558,11 +558,11 @@ export default function App() {
                       ) : (
                         <>
                           <label className="drive-detail application-field">審核備註（選填）
-                            <input className="application-input" type="text" maxLength={200} value={reviewNotes[index] ?? ""} onChange={event => setReviewNotes(old => ({ ...old, [index]: event.target.value }))} />
+                            <input className="application-input" type="text" maxLength={200} value={reviewNotes[item.id] ?? ""} onChange={event => setReviewNotes(old => ({ ...old, [item.id]: event.target.value }))} />
                           </label>
                           <div className="application-review-actions">
-                            <button className="drive-button" type="button" disabled={reviewBusy} onClick={() => void reviewApplication(item.id, "approve", reviewNotes[index] ?? "")}>核准</button>
-                            <button className="drive-button application-reject-button" type="button" disabled={reviewBusy} onClick={() => void reviewApplication(item.id, "reject", reviewNotes[index] ?? "")}>拒絕</button>
+                            <button className="drive-button" type="button" disabled={reviewBusy} onClick={() => void reviewApplication(item.id, "approve", reviewNotes[item.id] ?? "")}>核准</button>
+                            <button className="drive-button application-reject-button" type="button" disabled={reviewBusy} onClick={() => void reviewApplication(item.id, "reject", reviewNotes[item.id] ?? "")}>拒絕</button>
                           </div>
                         </>
                       )}
