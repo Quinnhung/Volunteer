@@ -248,7 +248,7 @@ Cloudflare 2026-12-02 Build 已完成 Bun install、typecheck、Vite build 及 W
 | 登出與重新登入 | 待確認 | 原始回報僅標示「【登出結果】」，尚無可判讀的具體結果 |
 | bootstrap 初始化端點 | 404 | 測試端點開關／Token 設定未生效；後續改採 Firebase 主控台手動初始化 |
 | Firebase 主控台手動初始化 | 通過 | 建立 admins 與 system/bootstrap 後，首頁顯示「超級管理員」 |
-| 測試後關閉開發端點 | 通過 | `DEV_ENDPOINTS_ENABLED=false)，`DEV_API_TOKEN` 已更換 |
+| 測試後關閉開發端點 | 通過 | `DEV_ENDPOINTS_ENABLED=false`，`DEV_API_TOKEN` 已更換 |
 
 ### Claude 模擬測試
 
