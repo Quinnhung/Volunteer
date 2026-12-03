@@ -33,11 +33,11 @@
 
 - Repository：`https://github.com/Quinnhung/Volunteer`
 - Default branch：`main`
-- 開發分支：`phase-0/firestore-poc`
+- 開發分支：`phase-0/firestore-poc-followup`
 - 前端：React + Vite + TypeScript
 - Hosting / API：Cloudflare Workers + Static Assets，單一 Worker 同時提供 SPA 與 `/api/*`
 - 身分：LINE Login v2.1 / OpenID Connect
-- 資料庫：Firestore 已建立，POC 實作中
+- 資料庫：Firestore POC 已完成並實測通過；測試端點平時關閉
 - 照片：Google Drive API v3 / 個人 My Drive（尚未串接）
 
 Cloudflare Worker：
@@ -106,16 +106,11 @@ Callback：
 ```
 不需要重新建立 LINE Channel，也不要要求使用者提供 Secret 值。
 
-## 五、下一步工作：Firebase / Firestore POC
+## 五、下一步工作
 
-Firebase 專案、區域、服務帳號已完成，見 `docs/FIRESTORE_POC.md`。R02 已建立 Worker JWT 認證、Firestore REST 用戶端及受保護的交易測試端點；尚待建立服務帳號金鑰、設定 Cloudflare Secrets，並實際執行測試。
+Firestore POC 已完成。下一步由 Claude 以 R04 指派。
 
-1. 專案擁有者在 Google Cloud Console 為既有服務帳號建立 JSON 金鑰；不要將金鑰內容貼到對話或提交 GitHub。
-2. 在 Cloudflare Worker Production 設定 `GCP_SERVICE_ACCOUNT_JSON`（Secret）、`DEV_API_TOKEN`（Secret，隨機至少 32 字元）、`DEV_ENDPOINTS_ENABLED`（Text，測試時暫設 `true`）。
-3. 使用受保護端點執行 Firestore health 與 race transaction 測試；測試完成立即將 `DEV_ENDPOINTS_ENABLED` 改回 `false`。
-4. 清除 `_poc_` 測試資料，將實際測試結果更新至 `docs/FIRESTORE_POC.md`。
-5. 完成 Claude 複查及 POC 驗收後，再規劃正式 Session、使用者查詢與 Phase 1 志工申請／審核。
-
+後續工作請依 Claude 最新指示執行；不要自行推測 Phase 1 的資料結構或業務規則。Firestore 實測結果與測試方式見 `docs/FIRESTORE_POC.md`。測試端點平時保持關閉，任何重新測試完成後都必須立即關閉。
 ## 六、交接時必須遵守
 
 - 開始先檢查 GitHub 最新 branch / PR / commit，不要假設舊狀態仍然有效。
