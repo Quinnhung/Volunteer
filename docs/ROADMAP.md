@@ -2,7 +2,7 @@
 
 - 版本：V1.2 Phase 0 LINE Login POC verified
 - 更新日期：2026-12-03
-- 目前狀態：Cloudflare Worker 已部署；LINE Login 已完成真實帳號端到端身分驗證。正式 Session、Firestore 與志工流程尚未實作。
+- 目前狀態：Cloudflare Worker 已部署；LINE Login 已完成真實帳號端到端身分驗證；Firestore 連線與交易 POC 已實測通過。正式 Session、Firestore 正式資料結構與志工流程尚未實作。
 
 ## 開發原則
 
@@ -57,7 +57,7 @@
 - [ ] 決定及設定正式自訂網域（目前使用 workers.dev 網址）。
 - [ ] 正式上線前檢查是否移除或限制 `/api/auth/line/diagnostics`。
 
-### C. Firebase / Firestore（下一個工作重點）
+### C. Firebase / Firestore（POC 已完成）
 
 - [x] 確認／建立 Firebase Project。
 - [x] 決定資料庫區域（asia-east1）。
