@@ -56,7 +56,7 @@
 - Session ID 使用密碼學安全亂數產生。
 - Firestore 儲存 Session ID 雜湊值，不儲存原始值。
 - Cookie 設定 `HttpOnly`、`Secure`、`SameSite=Lax`；依實際網域架構調整 Path / Domain。
-- 設定絕對期限及閒置期限（實際時間待定）。
+- 絕對期限 30 天、閒置期限 14 天（D-016）。
 - 登出、停用帳號、重要角色變更時撤銷相關 Session。
 - 寫入型 API 驗證 Origin 及 CSRF Token。
 - 同一網站與 API 優先採同源部署，避免寬鬆 CORS。
@@ -91,7 +91,7 @@
 - `LINE_LOGIN_CHANNEL_SECRET`
 - `LINE_LOGIN_CALLBACK_URL`
 - `SESSION_HASH_SECRET`
-- `CSRF_SECRET`
+- 不另設 CSRF Secret；CSRF token 由 `SESSION_HASH_SECRET` 以不同標籤衍生（D-016）。
 - `FIREBASE_PROJECT_ID`
 - `FIREBASE_SERVICE_ACCOUNT`（若使用此方式，內容以 Secret 注入）
 - `GOOGLE_OAUTH_CLIENT_ID`
