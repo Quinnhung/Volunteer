@@ -147,13 +147,11 @@ R04 已實作以下功能，尚待 Cloudflare Production 環境實際驗證：
 
 此 POC 只證明 LINE 身分驗證可通過，不會建立正式網站 Session，也不會授予志工或管理員角色。
 
-後續必須實作：
-- Firestore 使用者查詢及首次申請紀錄。
+後續待實作：
 - 志工申請及管理員審核。
-- 後端 Session 儲存、Cookie 發送、登出及撤銷。
-- 管理員權限初始化與角色授權。
-- API 層級的權限中介層。
-- CSRF / Origin 檢查與登入速率限制。
+- 管理員日常授權、角色變更及停權流程（R04 僅完成第一位 super_admin 初始化）。
+- 其他業務 API 的完整權限中介層。
+- 所有寫入型業務 API 的 CSRF / Origin 檢查及登入速率限制。
 - 正式網域 Callback URL 及正式環境 Secrets 管理。
 
 不要將 POC 驗證成功畫面當作正式登入成功。
@@ -237,4 +235,4 @@ Cloudflare 2026-12-02 Build 已完成 Bun install、typecheck、Vite build 及 W
 
 ## 12. 下一步
 
-依 `docs/ROADMAP.md`，下一階段先確認 Firebase Project 與 Firestore 區域，再設計 Worker 安全存取 Firestore 的 POC。尚未決定資料庫區域或認證實作前，不要建立正式資料結構或提交憑證。
+先依本手冊第 11 節完成正式 Session 與第一位 super_admin 初始化的 Cloudflare Production 實測，再由 Claude 指派後續工作。Firestore 連線與交易 POC 已完成；正式業務資料結構及志工流程仍依 `docs/ROADMAP.md` 規劃。
