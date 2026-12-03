@@ -37,6 +37,7 @@ let tokenCalls = { code: 0, refresh: 0 };
 const folders = new Map<string, { trashed: boolean }>(); let folderSeq = 0;
 let lastUpload: { auth: string; body: string; ctype: string } | null = null;
 let accessSeq = 0;
+let folderGet500 = false;
 const leaks: string[] = [];        // every response body/headers returned to the browser
 
 (globalThis as any).fetch = async (input: any, init: any = {}) => {
@@ -70,7 +71,7 @@ const leaks: string[] = [];        // every response body/headers returned to th
   if (url.startsWith("https://www.googleapis.com/drive/v3/files")) {
     if (!(headers.get("Authorization") ?? "").startsWith("Bearer ya29.")) return res(401, {});
     const m = url.match(/files\/([^?]+)\?/);
-    if (m && (init.method ?? "GET") === "GET") { const fdr = folders.get(decodeURIComponent(m[1])); return fdr ? res(200, { id: m[1], name: "x", trashed: fdr.trashed }) : res(404, {}); }
+    if (m && (init.method ?? "GET") === "GET") { if (folderGet500) return res(500, {}); const fdr = folders.get(decodeURIComponent(m[1])); return fdr ? res(200, { id: m[1], name: "x", trashed: fdr.trashed }) : res(404, {}); }
     if (init.method === "POST") { const body = JSON.parse(init.body); if (body.mimeType !== "application/vnd.google-apps.folder") return res(400, {}); const id = "fold-" + (++folderSeq); folders.set(id, { trashed: false }); return res(200, { id, name: body.name }); }
   }
   if (url === "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name") {
@@ -195,6 +196,10 @@ check("status connected, no token fields", st.connected === true && st.connected
 const firstFolder = doc?.folderId?.stringValue;
 c = await connect(cookieA); await cb(cookieA, c.stateCookie, "code=good-code&state=" + c.state);
 check("reconnect reuses existing folder", integ()?.folderId?.stringValue === firstFolder && folders.size === 1);
+folderGet500 = true;
+c = await connect(cookieA); r = await cb(cookieA, c.stateCookie, "code=good-code&state=" + c.state);
+folderGet500 = false;
+check("[R07-1] Drive 500 when checking folder -> drive_failed, no new folder", reasonOf(r) === "/?drive=error&reason=drive_failed" && folders.size === 1 && integ()?.folderId?.stringValue === firstFolder);
 folders.get(firstFolder)!.trashed = true;
 c = await connect(cookieA); await cb(cookieA, c.stateCookie, "code=good-code&state=" + c.state);
 check("trashed folder -> new folder created", integ()?.folderId?.stringValue !== firstFolder && folders.size === 2);
