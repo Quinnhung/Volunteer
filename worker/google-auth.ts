@@ -51,7 +51,7 @@ async function exchangeAccessToken(sa: ServiceAccount): Promise<string> {
   const header = encodeJson({ alg: "RS256", typ: "JWT", kid: sa.privateKeyId });
   const claims = encodeJson({
     iss: sa.clientEmail,
-    scope: "https://www.googleapis.com/auth/datastore",
+    scope: TOKEN_SCOPE,
     aud: TOKEN_URL,
     iat: issuedAt,
     exp: issuedAt + 3600,
