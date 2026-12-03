@@ -27,7 +27,8 @@
 | `registrations` | 志工班次報名及取消紀錄 |
 | `attendance` | 實際出勤紀錄 |
 | `announcements` | 網站公告 |
-| `photoUploads` | Google Drive 照片與影片索引 |\n| `driveFolders` | Google Drive 日期子資料夾對照 |
+| `photoUploads` | Google Drive 照片與影片索引 |
+| `driveFolders` | Google Drive 日期子資料夾對照 |
 | `sessions` | 後端網站 Session |
 | `system` | 系統初始化及全域狀態文件 |
 | `driveUploadSessions` | 後端管理的 Drive Resumable Upload 工作階段 |

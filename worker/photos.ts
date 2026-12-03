@@ -12,7 +12,7 @@ export const UPLOAD_SESSION_DAYS = 6;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-type Meta = Record<string, string | number | boolean | null>;
+type Meta = Record<string, string | number | boolean | Date | null>;
 type UploadDoc = Meta & { ownerSub?: string; driveSessionUriEncrypted?: string; fileName?: string; mimeType?: string; kind?: string; totalBytes?: number; uploadedBytes?: number; date?: string; folderId?: string; status?: string; expiresAt?: string; driveFileId?: string };
 const TYPES: Record<string, { kind: "photo" | "video"; mimeType: string }> = {
   ".jpg": { kind: "photo", mimeType: "image/jpeg" }, ".jpeg": { kind: "photo", mimeType: "image/jpeg" },
@@ -61,15 +61,6 @@ async function token(env: Env, ctx: FirestoreContext): Promise<string | Response
     if (message === "DRIVE_NOT_CONNECTED" || message === "DRIVE_REAUTH_REQUIRED") return json({ error: message }, 409);
     return json({ error: "DRIVE_TOKEN_REFRESH_FAILED" }, 502);
   }
-}
-function driveError(response: Response): Response | null {
-  if (response.status === 403) {
-    return response.json().then((data: unknown) => {
-      const reason = (data as { error?: { errors?: Array<{ reason?: string }> } })?.error?.errors?.[0]?.reason;
-      return reason === "storageQuotaExceeded" ? json({ error: "DRIVE_STORAGE_FULL" }, 507) : null;
-    }) as unknown as Response | null;
-  }
-  return null;
 }
 async function driveFailure(response: Response): Promise<Response | null> {
   if (response.status !== 403) return null;
@@ -176,16 +167,6 @@ async function mark(ctx: FirestoreContext, uploadId: string, fields: Meta, mask:
 async function expired(ctx: FirestoreContext, uploadId: string, data: UploadDoc): Promise<Response> {
   await mark(ctx, uploadId, { status: "expired", updatedAt: new Date() }, ["status", "updatedAt"]);
   return json({ error: "UPLOAD_NOT_ACTIVE", status: "expired" }, 410);
-}
-function checkActive(uploadId: string, data: UploadDoc, ctx: FirestoreContext): Response | null {
-  if (data.status === "completed") return json({ error: "ALREADY_COMPLETED", fileId: data.driveFileId }, 409);
-  if (["cancelled", "expired", "failed"].includes(String(data.status))) return json({ error: "UPLOAD_NOT_ACTIVE", status: data.status }, 410);
-  if (data.status !== "active") return json({ error: "UPLOAD_NOT_ACTIVE", status: data.status }, 410);
-  if (typeof data.expiresAt !== "string" || Date.parse(data.expiresAt) <= Date.now()) {
-    // Expiration is marked by the endpoint before returning.
-    return json({ error: "EXPIRED_PENDING", status: "expired" }, 410);
-  }
-  return null;
 }
 async function getUri(env: Env, data: UploadDoc): Promise<string> {
   if (typeof data.driveSessionUriEncrypted !== "string") throw new Error("SESSION_URI_INVALID");

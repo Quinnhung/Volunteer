@@ -167,6 +167,7 @@ export default function App() {
       if (![".jpg", ".jpeg", ".png", ".heic", ".heif", ".mp4", ".mov"].includes(ext)) { errors.push(file.name + "：不支援的格式"); continue; }
       if ([".jpg", ".jpeg", ".png", ".heic", ".heif"].includes(ext) && file.size > 31457280) { errors.push(file.name + "：照片超過 30 MiB"); continue; }
       const key = "vfs_upload:" + photoDate + "|" + file.name + "|" + file.size + "|" + file.lastModified;
+      if (photoTasks.some(task => task.key === key && task.state !== "已取消") || next.some(task => task.key === key)) { errors.push(file.name + "：已在上傳清單中"); continue; }
       next.push({ file, key, date: photoDate, id: localStorage.getItem(key) ?? undefined, sent: 0, state: "待上傳" });
     }
     setPhotoErrors(errors); setPhotoTasks(old => [...old, ...next]); event.target.value = "";
@@ -371,6 +372,7 @@ export default function App() {
               </button>
               {logoutError ? <p className="logout-error" role="alert">{logoutError}</p> : null}
               {account.roles.admin === "super_admin" ? (
+                <>
                 <section className="drive-panel" aria-label="Google Drive 連線測試">
                   <h3>Google Drive 連線（測試）</h3>
                   <p className="drive-detail">設定：{driveStatusFailed ? "狀態讀取失敗" : driveStatus ? (driveStatus.configured ? "已完成" : "未完成") : "載入中"}</p>
@@ -406,6 +408,7 @@ export default function App() {
                     {photoTasks.some(task => ["待上傳", "已暫停", "失敗"].includes(task.state)) ? <button className="drive-button" type="button" disabled={photoBusy} onClick={() => void runPhotoQueue()}>{photoBusy ? "依序上傳中…" : "開始／繼續上傳"}</button> : null}
                   </section>
                 ) : null}
+                </>
               ) : null}
 
             </>
