@@ -129,3 +129,25 @@
 - `/api/dev/*` 必須同時符合 `DEV_ENDPOINTS_ENABLED=true` 與 `Authorization: Bearer DEV_API_TOKEN`，否則回傳一般 404，不透露端點存在。
 - 測試資料只能寫入 `_poc_` 開頭的 collection。
 - 測試端點平時保持關閉，測試完成立即關閉；正式上線前移除或保持關閉。
+
+## D-016：網站 Session
+
+- 狀態：Accepted（R04 實作，待實測）
+- Cookie：使用 `__Host-vfs_session`，設定 HttpOnly、Secure、SameSite=Lax、Path=/，不設定 Domain。
+- Session ID 使用 32 bytes 密碼學安全亂數；原始值只放在瀏覽器 HttpOnly Cookie。
+- Firestore 以 `sessions/{HMAC-SHA256(SESSION_HASH_SECRET, "session:"+id)}` 保存 Session，不儲存原始 Session ID。
+- 絕對期限 30 天；閒置 14 天未使用即失效。
+- `lastSeenAt` 每小時最多更新一次；更新失敗不影響當次有效 Session。
+- 登出以 `revokedAt` 撤銷 Session。
+- 寫入型 API 檢查 Origin 與 CSRF token；CSRF token 為 `HMAC(SESSION_HASH_SECRET, "csrf:"+sessionHash)`。使用用途標籤區隔，不另設 `CSRF_SECRET`。
+- 角色不儲存在 Session；每次 API 請求均由 Worker 重新查詢 Firestore 判斷。
+
+## D-017：第一位超級管理員初始化
+
+- 狀態：Accepted（R04 實作，待實測）
+- 初始化端點：`POST /api/dev/bootstrap-super-admin`。
+- 必須同時通過測試端點開關、Bearer `DEV_API_TOKEN`、Origin 與有效網站 Session。
+- 只有 `admins` collection 為空時可執行；系統已有任何管理員時不得再次初始化。
+- 以 `system/bootstrap` 文件的 `currentDocument: { exists: false }` 前置條件，確保初始化只能成功一次。
+- 一次寫入初始化紀錄、第一位 `super_admin` 管理員文件及 `auditLogs`。
+- 初始化完成後立即關閉 `DEV_ENDPOINTS_ENABLED`。
