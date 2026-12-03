@@ -8,18 +8,18 @@ const STATE_COOKIE = "__Host-vfs_drive_oauth";
 const STATE_TTL_SECONDS = 600;
 const GOOGLE_AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
-const DRIVE_FILES_URL = "https://www.googleapis.com/drive/v3/files";
-const DRIVE_UPLOAD_URL = "https://www.googleapis.com/upload/drive/v3/files";
+export const DRIVE_FILES_URL = "https://www.googleapis.com/drive/v3/files";
+export const DRIVE_UPLOAD_URL = "https://www.googleapis.com/upload/drive/v3/files";
 const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
 const SCOPES = "openid email " + DRIVE_SCOPE;
 const FOLDER_NAME = "Volunteer Flow Sync 照片";
-const INTEGRATION_PATH = "systemIntegrations/googleDrive";
+export const INTEGRATION_PATH = "systemIntegrations/googleDrive";
 const AAD = "vfs:drive-refresh-token:v1";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-type Access = { userSub: string; sessionHash: string };
-type Denied = { error: "LOGIN_REQUIRED" | "FORBIDDEN"; status: 401 | 403 };
+export type Access = { userSub: string; sessionHash: string };
+export type Denied = { error: "LOGIN_REQUIRED" | "FORBIDDEN"; status: 401 | 403 };
 type Integration = Record<string, string | number | boolean | null>;
 type TokenResponse = { access_token?: string; refresh_token?: string; id_token?: string; scope?: string; expires_in?: number };
 let accessCache: { token: string; expiresAtMs: number } | null = null;
@@ -77,15 +77,15 @@ export function isDriveConfigured(env: Env): boolean {
     env.GOOGLE_OAUTH_CALLBACK_URL?.trim() && env.DRIVE_OWNER_EMAIL?.trim() && isSessionConfigured(env) &&
     (() => { try { return keyBytes(env).length === 32; } catch { return false; } })());
 }
-async function encrypt(env: Env, token: string): Promise<string> {
+export async function encrypt(env: Env, token: string, aad = AAD): Promise<string> {
   const key = await crypto.subtle.importKey("raw", new Uint8Array(keyBytes(env)).buffer,
     { name: "AES-GCM" }, false, ["encrypt"]);
   const iv = randomBytes(12);
   const cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv: new Uint8Array(iv).buffer,
-    additionalData: encoder.encode(AAD) }, key, encoder.encode(token));
+    additionalData: encoder.encode(aad) }, key, encoder.encode(token));
   return "v1." + b64url(iv) + "." + b64url(new Uint8Array(cipher));
 }
-async function decrypt(env: Env, value: string): Promise<string> {
+export async function decrypt(env: Env, value: string, aad = AAD): Promise<string> {
   try {
     const parts = value.split(".");
     if (parts.length !== 3 || parts[0] !== "v1") throw new Error();
@@ -94,11 +94,11 @@ async function decrypt(env: Env, value: string): Promise<string> {
     const key = await crypto.subtle.importKey("raw", new Uint8Array(keyBytes(env)).buffer,
       { name: "AES-GCM" }, false, ["decrypt"]);
     const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: new Uint8Array(iv).buffer,
-      additionalData: encoder.encode(AAD) }, key, new Uint8Array(cipher).buffer);
+      additionalData: encoder.encode(aad) }, key, new Uint8Array(cipher).buffer);
     return decoder.decode(plain);
   } catch { throw new Error("DRIVE_TOKEN_DECRYPT_FAILED"); }
 }
-async function requireSuperAdmin(request: Request, env: Env, ctx: FirestoreContext): Promise<Access | Denied> {
+export async function requireSuperAdmin(request: Request, env: Env, ctx: FirestoreContext): Promise<Access | Denied> {
   const session = await readSession(request, env, ctx);
   if (!session) return { error: "LOGIN_REQUIRED", status: 401 };
   const admin = await getDocument(ctx, "admins/" + session.userSub);
@@ -179,7 +179,8 @@ async function callback(request: Request, env: Env): Promise<Response> {
     if (folderId) {
       const getFolder = await fetch(DRIVE_FILES_URL + "/" + encodeURIComponent(folderId) + "?fields=id,name,trashed",
         { headers: { Authorization: "Bearer " + tokens.access_token } });
-      if (!getFolder.ok) folderId = "";
+      if (getFolder.status === 404) folderId = "";
+      else if (getFolder.status !== 200) return callbackResult("drive_failed");
       else { const folder = await getFolder.json() as { trashed?: boolean }; if (folder.trashed === true) folderId = ""; }
     }
     if (!folderId) {
@@ -246,7 +247,7 @@ export async function getDriveAccessToken(env: Env, ctx: FirestoreContext): Prom
   })();
   try { return await refreshPromise; }
   catch (error) { refreshPromise = null; throw error; }
-  finally { if (accessCache && accessCache.expiresAtMs - Date.now() > 300000) refreshPromise = null; }
+  finally { refreshPromise = null; }
 }
 async function upload(request: Request, env: Env, url: URL): Promise<Response> {
   if (request.headers.get("Origin") !== url.origin) return json({ error: "ORIGIN_MISMATCH" }, 403);

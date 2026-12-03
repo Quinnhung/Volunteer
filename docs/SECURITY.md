@@ -84,6 +84,8 @@
 - 不把 Google Drive Resumable Session URI 傳給使用者瀏覽器。
 - 不記錄 Authorization Header、Token、完整 Session URI 或照片二進位內容。
 - 上傳前檢查檔案大小、MIME type、副檔名及所屬活動權限；不能只相信瀏覽器提供的 MIME type。
+- R07 上傳以檔頭檢查實際格式；上傳工作階段只有建立者本人可存取。
+- Drive Session URI 以 AES-256-GCM 加密保存，並與 Refresh Token 使用不同的 Additional Authenticated Data（AAD）。
 
 ## 7. 環境變數與機密
 

@@ -27,7 +27,8 @@
 | `registrations` | 志工班次報名及取消紀錄 |
 | `attendance` | 實際出勤紀錄 |
 | `announcements` | 網站公告 |
-| `photoUploads` | Google Drive 照片索引 |
+| `photoUploads` | Google Drive 照片與影片索引 |
+| `driveFolders` | Google Drive 日期子資料夾對照 |
 | `sessions` | 後端網站 Session |
 | `system` | 系統初始化及全域狀態文件 |
 | `driveUploadSessions` | 後端管理的 Drive Resumable Upload 工作階段 |
@@ -240,6 +241,14 @@ Drive Session URI 視為敏感資料，只能由 Worker 存取，禁止回傳前
 | completedBySub | string | 執行初始化者的 LINE sub |
 
 第一位 super_admin 初始化的完成紀錄，2026-12-03 由專案擁有者在 Firebase 主控台手動建立。原初始化端點已於 R05 移除，之後不得再提供重新初始化的途徑。
+
+### 3.16 driveFolders/{date}
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| folderId | string | Drive 日期子資料夾 ID |
+| parentFolderId | string | 主資料夾 ID |
+| createdAt | timestamp | 建立時間 |
 
 ## 4. 重要索引（待實作時確認）
 

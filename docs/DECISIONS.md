@@ -151,10 +151,22 @@
 
 ## D-018：Google Drive OAuth 連線
 
-- 狀態：Accepted（R06 實作，待實測）
+- 狀態：Accepted（2026-12-03 實測通過）
 - OAuth 同意畫面設定為 Internal；scope 為 `openid`、`email`、`https://www.googleapis.com/auth/drive.file`。
 - 只接受 `DRIVE_OWNER_EMAIL` 指定帳號完成連線。
 - Refresh Token 以 AES-256-GCM 加密保存在 `systemIntegrations/googleDrive`，金鑰為 `DRIVE_TOKEN_ENCRYPTION_KEY`。
 - Access Token 只在 Worker 記憶體快取。
 - 只有 super_admin 可連線與測試；Refresh Token 失效時狀態改為 `reauth_required`，需重新連線。
 - App 建立專用資料夾「Volunteer Flow Sync 照片」。
+
+
+## D-019：照片與影片上傳 POC
+
+- 狀態：Accepted（R07 實作，待實測）
+- 格式與大小上限：照片 JPEG／PNG／HEIC／HEIF，單檔 30 MiB；影片 MP4／MOV，不設 App 大小上限。
+- 上傳者選擇日期，檔案存至主資料夾下以 YYYY-MM-DD 命名的子資料夾。
+- 以 8 MiB 分段經 Worker 轉送至 Drive Resumable Upload；Session URI 加密保存且不提供瀏覽器。
+- 上傳時檢查檔頭驗證實際格式，不只依副檔名判斷。
+- 上傳工作階段 6 天後視為過期。
+- POC 僅 super_admin 可上傳；志工開放留到 Phase 4。
+- 保留原始檔，不在前端壓縮或轉檔。
