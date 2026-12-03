@@ -36,7 +36,7 @@ Volunteer Flow Sync 是一套純網頁志工管理平台，約 20–30 位初期
 - Repository：`https://github.com/Quinnhung/Volunteer`
 - Default branch：`main`
 - 開發分支：`phase-0/scaffold`
-- 最新已知分支 Commit：`8d8103055a45fdb837686729e5ef197f7f1bce61`
+- Phase 0 程式基準 Commit（加入 `keep_vars` 後）：`8d8103055a45fdb837686729e5ef197f7f1bce61`；本次交接文件更新後另有文件 commits，最新 HEAD 請以 GitHub branch 為準。
 - Draft PR #1：`https://github.com/Quinnhung/Volunteer/pull/1`
 - PR 標題：Phase 0：建立純網頁骨架與 LINE Login 驗證 POC
 - PR #1 仍為 Open / Draft，尚未合併。應先完成後續程式碼檢查與測試，再決定是否合併。
