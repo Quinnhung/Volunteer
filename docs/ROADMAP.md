@@ -24,7 +24,7 @@
 | LINE Login 設定 | 完成 | LINE Login Channel、Web App、Callback URL 及 Worker Variables / Secrets 已設定 |
 | LINE Login 端到端驗證 | 完成 | 真實 LINE 帳號登入；Callback、Token 交換及 ID Token Verify 成功 |
 | 正式網站 Session | 未開始 | POC 成功頁明確不代表正式登入 |
-| Firestore | 未開始 | 尚未建立或連線 |
+| Firestore | POC 進行中 | Project 與 Native mode 已建立；Worker REST / transaction POC 開發中 |
 | 志工申請／審核 | 未開始 | Phase 1 |
 | 任務、班次、報名、出勤 | 未開始 | Phase 2–3 |
 | Google Drive 照片上傳 | 未開始 | Phase 4 |

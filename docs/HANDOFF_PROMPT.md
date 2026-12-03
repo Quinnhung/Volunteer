@@ -51,15 +51,11 @@ Cloudflare Worker：
 
 ## 三、目前 GitHub 狀態（交接時）
 
-- PR #1 已於 2026-12-03 合併至 main，merge commit：`7d2d79ba3f109e3540a66d56a5c5912d49a585fa`。
-
-- PR #1 已通過 Claude 審查（R01）；合併後 production branch 改為 `main`，之後的開發分支從 `main` 建立。
-
-- Phase 0 程式基準 commit（加入 `keep_vars` 後）：`8d8103055a45fdb837686729e5ef197f7f1bce61`；其後已追加文件同步 commits。交接時請以 GitHub branch HEAD 為準。
-- Draft PR #1：`https://github.com/Quinnhung/Volunteer/pull/1`
-- PR 標題：Phase 0：建立純網頁骨架與 LINE Login 驗證 POC
-- PR 尚未合併；不要在未完成程式碼檢查及驗收前自行合併。
-- 交接後第一件事應重新檢查 PR、branch HEAD、Cloudflare 最新 Deployment。以上資訊可能已更新。
+- PR #1 已於 2026-12-03 以 merge commit `7d2d79ba3f109e3540a66d56a5c5912d49a585fa` 合併至 `main`。
+- Cloudflare Workers Builds production branch 已改為 `main`。
+- PR #1：`https://github.com/Quinnhung/Volunteer/pull/1`（已合併）。
+- 本階段工作分支：`phase-0/firestore-poc`，由上述 merge commit 所在的最新 `main` 建立；最新 HEAD 請以 GitHub 為準。
+- 新功能一律從 `main` 建立獨立分支，經 Draft PR 與 Claude 審查；不直接 commit 到 `main`。
 
 ## 四、已完成且不要重做的工作
 
@@ -112,20 +108,13 @@ Callback：
 
 ## 五、下一步工作：Firebase / Firestore POC
 
-Firebase 專案、區域、服務帳號已完成，見 `docs/FIRESTORE_POC.md`。
+Firebase 專案、區域、服務帳號已完成，見 `docs/FIRESTORE_POC.md`。R02 已建立 Worker JWT 認證、Firestore REST 用戶端及受保護的交易測試端點；尚待建立服務帳號金鑰、設定 Cloudflare Secrets，並實際執行測試。
 
-請依下列順序帶領使用者：
-
-1. 先確認使用者是否已經有可供本專案使用的 Firebase / Google Cloud Project。若已有，確認是否可以使用；若沒有，再逐步建立。
-2. 在建立 Firestore 前，先比較並確認資料庫區域。提醒使用者區域建立後不容易變更；考慮主要使用者位於台灣及 Cloudflare Worker 部署需求，但不要未經討論就替使用者選定。
-3. 啟用 Firestore Native mode。
-4. 設計 Worker 安全存取 Firestore 的方法。比較 Firestore REST API + OAuth 服務帳號 JWT / Web Crypto 與 Worker Runtime 中可行的 SDK 方案；先查證 Cloudflare Workers 相容性與 Firebase 官方文件，不要假設 Firebase Admin SDK 可以直接使用。
-5. 設計最小權限 IAM，所有金鑰只放 Cloudflare Secrets；絕不要求使用者將 Service Account JSON 或私鑰貼在聊天。
-6. 建立測試 Collection，驗證 Worker 後端讀取與寫入。
-7. 確認瀏覽器 Client 無法直接讀寫正式資料，並規劃 Firestore Security Rules 與後端 IAM 的安全邊界。
-8. 完成 Firestore POC 後，才進入正式 Session、使用者查詢與 Phase 1 志工申請／審核。
-
-目前資料模型草案在 `docs/DATA_MODEL.md`；架構草案在 `docs/ARCHITECTURE.md`；未完成工作在 `docs/ROADMAP.md`。
+1. 專案擁有者在 Google Cloud Console 為既有服務帳號建立 JSON 金鑰；不要將金鑰內容貼到對話或提交 GitHub。
+2. 在 Cloudflare Worker Production 設定 `GCP_SERVICE_ACCOUNT_JSON`（Secret）、`DEV_API_TOKEN`（Secret，隨機至少 32 字元）、`DEV_ENDPOINTS_ENABLED`（Text，測試時暫設 `true`）。
+3. 使用受保護端點執行 Firestore health 與 race transaction 測試；測試完成立即將 `DEV_ENDPOINTS_ENABLED` 改回 `false`。
+4. 清除 `_poc_` 測試資料，將實際測試結果更新至 `docs/FIRESTORE_POC.md`。
+5. 完成 Claude 複查及 POC 驗收後，再規劃正式 Session、使用者查詢與 Phase 1 志工申請／審核。
 
 ## 六、交接時必須遵守
 
