@@ -12,10 +12,20 @@ import { readSession, verifyCsrf } from "./session";
 // - volunteers may cancel an active registration until 24 hours before the shift starts
 // - when a shift is full, volunteers may join a waitlist; admins promote manually
 // - each shift may set its own signup open / close time (optional)
+// R11 changes confirmed 2026-12-04:
+// - shift start time only on the hour or half hour; signup open / close only on the hour
+// - shifts store a duration in whole hours (single value or a range) instead of an end time;
+//   endAt is still stored (start + longest duration) for listing and filtering
+// - admins can copy a whole task (with its shifts) to a new date as a new draft
 
 export const CANCEL_HOURS = 24;
 const MAX_CAPACITY = 500;
-const MAX_SHIFT_DAYS = 7;
+const MAX_DURATION_HOURS = 24;
+const MAX_COPY_SHIFTS = 100;
+const HOUR_MS = 3600_000;
+const DAY_MS = 86400_000;
+const TAIPEI_OFFSET_MS = 8 * HOUR_MS;
+const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const ISO_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
 const ID_PATTERN = /^[A-Za-z0-9]{20}$/;
 const SUB_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
@@ -144,6 +154,18 @@ function regValues(reg: Values, overrides: Record<string, string | number | bool
 
 // ---------------------------------------------------------------- views
 
+/** Duration in whole hours; shifts created before R11 derive it from endAt. */
+function durations(shift: Values): { durationHours: number; durationMaxHours: number | null } {
+  const stored = num(shift.durationHours);
+  if (Number.isInteger(stored) && stored >= 1) {
+    const max = num(shift.durationMaxHours);
+    return { durationHours: stored, durationMaxHours: Number.isInteger(max) && max > stored ? max : null };
+  }
+  const start = timeMs(shift.startAt) ?? 0;
+  const end = timeMs(shift.endAt) ?? start;
+  return { durationHours: Math.min(MAX_DURATION_HOURS, Math.max(1, Math.round((end - start) / HOUR_MS))), durationMaxHours: null };
+}
+
 function shiftView(id: string, shift: Values, task: Values, myStatus: string | null, nowMs: number) {
   const startMs = timeMs(shift.startAt) ?? 0;
   const opensMs = timeMs(shift.signupOpensAt);
@@ -165,6 +187,7 @@ function shiftView(id: string, shift: Values, task: Values, myStatus: string | n
     note: str(shift.note),
     startAt: shift.startAt ?? null,
     endAt: shift.endAt ?? null,
+    ...durations(shift),
     capacity,
     registeredCount,
     remaining: Math.max(0, capacity - registeredCount),
@@ -364,22 +387,45 @@ async function updateTask(ctx: FirestoreContext, who: Who, taskId: string, body:
 }
 
 type ShiftInput = {
-  startAt?: Date; endAt?: Date; capacity?: number; status?: string; location?: string; note?: string;
-  signupOpensAt?: Date | null; signupClosesAt?: Date | null;
+  startAt?: Date; durationHours?: number; durationMaxHours?: number | null; capacity?: number; status?: string;
+  location?: string; note?: string; signupOpensAt?: Date | null; signupClosesAt?: Date | null;
 };
+
+function onHalfHour(date: Date): boolean {
+  return date.getUTCSeconds() === 0 && date.getUTCMilliseconds() === 0 && date.getUTCMinutes() % 30 === 0;
+}
+function onHour(date: Date): boolean {
+  return date.getUTCSeconds() === 0 && date.getUTCMilliseconds() === 0 && date.getUTCMinutes() === 0;
+}
+function wholeHours(value: unknown): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= MAX_DURATION_HOURS ? value : null;
+}
 
 function shiftInput(body: Record<string, unknown>, partial: boolean): ShiftInput | Response {
   const out: ShiftInput = {};
-  for (const key of ["startAt", "endAt"] as const) {
-    if (partial && body[key] === undefined) continue;
-    const value = parseTime(body[key]);
-    if (!value) return fail("INVALID_" + key.toUpperCase(), 400);
-    out[key] = value;
+  if (!partial || body.startAt !== undefined) {
+    const value = parseTime(body.startAt);
+    if (!value || !onHalfHour(value)) return fail("INVALID_STARTAT", 400);
+    out.startAt = value;
+  }
+  if (!partial || body.durationHours !== undefined) {
+    const hours = wholeHours(body.durationHours);
+    if (hours === null) return fail("INVALID_DURATION", 400);
+    out.durationHours = hours;
+  }
+  if (body.durationMaxHours === undefined) {
+    if (!partial) out.durationMaxHours = null;
+  } else if (body.durationMaxHours === null) {
+    out.durationMaxHours = null;
+  } else {
+    const hours = wholeHours(body.durationMaxHours);
+    if (hours === null) return fail("INVALID_DURATION", 400);
+    out.durationMaxHours = hours;
   }
   for (const key of ["signupOpensAt", "signupClosesAt"] as const) {
     if (body[key] === undefined) { if (!partial) out[key] = null; continue; }
     const value = parseTime(body[key]);
-    if (value === undefined) return fail("INVALID_" + key.toUpperCase(), 400);
+    if (value === undefined || (value !== null && !onHour(value))) return fail("INVALID_" + key.toUpperCase(), 400);
     out[key] = value;
   }
   if (!partial || body.capacity !== undefined) {
@@ -400,10 +446,13 @@ function shiftInput(body: Record<string, unknown>, partial: boolean): ShiftInput
   return out;
 }
 
-function checkTimes(merged: { startAt: Date; endAt: Date; signupOpensAt: Date | null; signupClosesAt: Date | null }): Response | null {
+type ShiftTimes = {
+  startAt: Date; durationHours: number; durationMaxHours: number | null; signupOpensAt: Date | null; signupClosesAt: Date | null;
+};
+
+function checkTimes(merged: ShiftTimes): Response | null {
   const start = merged.startAt.getTime();
-  const end = merged.endAt.getTime();
-  if (end <= start || end - start > MAX_SHIFT_DAYS * 86400_000) return fail("INVALID_TIME_RANGE", 400);
+  if (merged.durationMaxHours !== null && merged.durationMaxHours <= merged.durationHours) return fail("INVALID_DURATION", 400);
   if (merged.signupOpensAt && merged.signupOpensAt.getTime() >= start) return fail("INVALID_SIGNUP_WINDOW", 400);
   if (merged.signupClosesAt && merged.signupClosesAt.getTime() > start) return fail("INVALID_SIGNUP_WINDOW", 400);
   if (merged.signupOpensAt && merged.signupClosesAt && merged.signupOpensAt.getTime() >= merged.signupClosesAt.getTime()) {
@@ -412,12 +461,18 @@ function checkTimes(merged: { startAt: Date; endAt: Date; signupOpensAt: Date | 
   return null;
 }
 
+function endOf(times: { startAt: Date; durationHours: number; durationMaxHours: number | null }): Date {
+  return new Date(times.startAt.getTime() + (times.durationMaxHours ?? times.durationHours) * HOUR_MS);
+}
+
 async function createShift(ctx: FirestoreContext, who: Who, taskId: string, body: Record<string, unknown>): Promise<Response> {
   const input = shiftInput(body, false);
   if (input instanceof Response) return input;
-  const timeError = checkTimes({
-    startAt: input.startAt!, endAt: input.endAt!, signupOpensAt: input.signupOpensAt ?? null, signupClosesAt: input.signupClosesAt ?? null,
-  });
+  const times: ShiftTimes = {
+    startAt: input.startAt!, durationHours: input.durationHours!, durationMaxHours: input.durationMaxHours ?? null,
+    signupOpensAt: input.signupOpensAt ?? null, signupClosesAt: input.signupClosesAt ?? null,
+  };
+  const timeError = checkTimes(times);
   if (timeError) return timeError;
   const task = await getDocument(ctx, "tasks/" + taskId);
   if (!task.exists) return fail("NOT_FOUND", 404);
@@ -428,7 +483,8 @@ async function createShift(ctx: FirestoreContext, who: Who, taskId: string, body
       update: {
         name: docName(ctx, "shifts/" + id),
         fields: toFields({
-          taskId, startAt: input.startAt!, endAt: input.endAt!, capacity: input.capacity!, registeredCount: 0, waitlistCount: 0,
+          taskId, startAt: times.startAt, endAt: endOf(times), durationHours: times.durationHours, durationMaxHours: times.durationMaxHours,
+          capacity: input.capacity!, registeredCount: 0, waitlistCount: 0,
           status: input.status ?? "open", location: input.location ?? "", note: input.note ?? "",
           signupOpensAt: input.signupOpensAt ?? null, signupClosesAt: input.signupClosesAt ?? null,
           createdBy: who.userSub, createdAt: now, updatedAt: now,
@@ -451,9 +507,11 @@ async function updateShift(ctx: FirestoreContext, who: Who, shiftId: string, bod
     if (!doc?.exists) return fail("NOT_FOUND", 404);
     const current = fromFields(doc.fields);
     const asDate = (value: unknown): Date | null => (timeMs(value) === null ? null : new Date(timeMs(value)!));
-    const merged = {
+    const existing = durations(current);
+    const merged: ShiftTimes = {
       startAt: input.startAt ?? asDate(current.startAt)!,
-      endAt: input.endAt ?? asDate(current.endAt)!,
+      durationHours: input.durationHours ?? existing.durationHours,
+      durationMaxHours: input.durationMaxHours !== undefined ? input.durationMaxHours : existing.durationMaxHours,
       signupOpensAt: input.signupOpensAt !== undefined ? input.signupOpensAt : asDate(current.signupOpensAt),
       signupClosesAt: input.signupClosesAt !== undefined ? input.signupClosesAt : asDate(current.signupClosesAt),
     };
@@ -464,6 +522,11 @@ async function updateShift(ctx: FirestoreContext, who: Who, shiftId: string, bod
     }
     const values: Record<string, string | number | Date | null> = { updatedAt: now };
     for (const [key, value] of Object.entries(input)) values[key] = value as string | number | Date | null;
+    if (input.startAt !== undefined || input.durationHours !== undefined || input.durationMaxHours !== undefined) {
+      values.durationHours = merged.durationHours;
+      values.durationMaxHours = merged.durationMaxHours;
+      values.endAt = endOf(merged);
+    }
     return {
       writes: [
         { update: { name: docName(ctx, path), fields: toFields(values) }, updateMask: { fieldPaths: Object.keys(values) }, currentDocument: { exists: true } },
@@ -472,6 +535,64 @@ async function updateShift(ctx: FirestoreContext, who: Who, shiftId: string, bod
       response: json({ id: shiftId }),
     };
   });
+}
+
+function taipeiDate(ms: number): string {
+  return new Date(ms + TAIPEI_OFFSET_MS).toISOString().slice(0, 10);
+}
+
+/** Copies a task and its non-cancelled shifts as a new draft, moving all shifts so the earliest falls on startDate. */
+async function copyTask(ctx: FirestoreContext, who: Who, taskId: string, body: Record<string, unknown>): Promise<Response> {
+  const source = await getDocument(ctx, "tasks/" + taskId);
+  if (!source.exists) return fail("NOT_FOUND", 404);
+  const task = fromFields(source.fields);
+  const title = body.title === undefined ? str(task.title) : cleanText(body.title, 60, true);
+  if (title === null || title === "") return fail("INVALID_TITLE", 400);
+  const shifts = (await runQuery(ctx, "shifts", { filters: [{ field: "taskId", op: "EQUAL", value: taskId }], limit: 500 }))
+    .map((doc) => fromFields(doc.fields))
+    .filter((shift) => shift.status !== "cancelled" && timeMs(shift.startAt) !== null);
+  if (shifts.length > MAX_COPY_SHIFTS) return fail("TOO_MANY_SHIFTS", 400, { max: MAX_COPY_SHIFTS });
+  const now = new Date();
+  let offset = 0;
+  if (shifts.length > 0) {
+    const startDate = body.startDate;
+    if (typeof startDate !== "string" || !DATE_PATTERN.test(startDate) || Number.isNaN(Date.parse(startDate + "T00:00:00Z")) ||
+      new Date(startDate + "T00:00:00Z").toISOString().slice(0, 10) !== startDate) return fail("INVALID_START_DATE", 400);
+    if (startDate < taipeiDate(now.getTime())) return fail("START_DATE_IN_PAST", 400);
+    const earliest = Math.min(...shifts.map((shift) => timeMs(shift.startAt)!));
+    offset = Date.parse(startDate + "T00:00:00Z") - Date.parse(taipeiDate(earliest) + "T00:00:00Z");
+  }
+  const newTaskId = randomId();
+  const move = (value: unknown): Date | null => (timeMs(value) === null ? null : new Date(timeMs(value)! + offset));
+  const writes: Array<Record<string, unknown>> = [{
+    update: {
+      name: docName(ctx, "tasks/" + newTaskId),
+      fields: toFields({
+        title, description: str(task.description), location: str(task.location), status: "draft", copiedFrom: taskId,
+        createdBy: who.userSub, createdAt: now, updatedAt: now, publishedAt: null,
+      }),
+    },
+    currentDocument: { exists: false },
+  }];
+  for (const shift of shifts) {
+    const startAt = move(shift.startAt)!;
+    const { durationHours, durationMaxHours } = durations(shift);
+    writes.push({
+      update: {
+        name: docName(ctx, "shifts/" + randomId()),
+        fields: toFields({
+          taskId: newTaskId, startAt, endAt: move(shift.endAt) ?? endOf({ startAt, durationHours, durationMaxHours }),
+          durationHours, durationMaxHours, capacity: num(shift.capacity), registeredCount: 0, waitlistCount: 0, status: "open",
+          location: str(shift.location), note: str(shift.note), signupOpensAt: move(shift.signupOpensAt), signupClosesAt: move(shift.signupClosesAt),
+          createdBy: who.userSub, createdAt: now, updatedAt: now,
+        }),
+      },
+      currentDocument: { exists: false },
+    });
+  }
+  writes.push(audit(ctx, who.userSub, "task_copy", "tasks/" + newTaskId, now));
+  await commit(ctx, writes);
+  return json({ id: newTaskId, shifts: shifts.length }, 201);
 }
 
 async function listTaskShifts(ctx: FirestoreContext, taskId: string): Promise<Response> {
@@ -616,6 +737,7 @@ export async function handleSchedulingRequest(request: Request, env: Env, url: U
   on(/^\/api\/admin\/tasks$/, "GET", "task_list");
   on(/^\/api\/admin\/tasks$/, "POST", "task_create");
   on(/^\/api\/admin\/tasks\/([^/]+)$/, "POST", "task_update");
+  on(/^\/api\/admin\/tasks\/([^/]+)\/copy$/, "POST", "task_copy");
   on(/^\/api\/admin\/tasks\/([^/]+)\/shifts$/, "GET", "shift_list");
   on(/^\/api\/admin\/tasks\/([^/]+)\/shifts$/, "POST", "shift_create");
   on(/^\/api\/admin\/shifts\/([^/]+)$/, "POST", "shift_update");
@@ -650,6 +772,7 @@ export async function handleSchedulingRequest(request: Request, env: Env, url: U
       case "task_list": return await listTasks(ctx);
       case "task_create": return await createTask(ctx, who, body);
       case "task_update": return await updateTask(ctx, who, params[0], body);
+      case "task_copy": return await copyTask(ctx, who, params[0], body);
       case "shift_list": return await listTaskShifts(ctx, params[0]);
       case "shift_create": return await createShift(ctx, who, params[0], body);
       case "shift_update": return await updateShift(ctx, who, params[0], body);
