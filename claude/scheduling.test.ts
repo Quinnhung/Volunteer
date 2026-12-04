@@ -110,7 +110,13 @@ const H = (s: string, origin = ORIGIN) => ({ Cookie: acct[s].ck, Origin: origin,
 const post = (s: string, path: string, body: unknown = {}, origin = ORIGIN) => call("POST", path, H(s, origin), JSON.stringify(body));
 const get = (s: string, path: string) => call("GET", path, { Cookie: acct[s].ck });
 const J = async (p: Response | Promise<Response>) => { const r = await p; return { status: r.status, body: await r.json() as any }; };
-const iso = (hoursFromNow: number) => new Date(Date.now() + hoursFromNow * 3600e3).toISOString();
+const HOUR = 3600e3;
+const iso = (hoursFromNow: number) => new Date(Date.now() + hoursFromNow * HOUR).toISOString();
+/** next half-hour boundary at least `hoursFromNow` ahead */
+const slot = (hoursFromNow: number) => new Date(Math.ceil((Date.now() + hoursFromNow * HOUR) / 1800e3) * 1800e3).toISOString();
+/** next whole hour at least `hoursFromNow` ahead */
+const hourAt = (hoursFromNow: number) => new Date(Math.ceil((Date.now() + hoursFromNow * HOUR) / HOUR) * HOUR).toISOString();
+const taipeiDate = (ms: number) => new Date(ms + 8 * HOUR).toISOString().slice(0, 10);
 const shiftDoc = (id: string) => store.get("shifts/" + id)?.fields;
 const regDoc = (shiftId: string, s: string) => store.get("registrations/" + shiftId + "__" + s)?.fields;
 const regs = (shiftId: string) => [...store.entries()].filter(([k]) => k.startsWith("registrations/" + shiftId + "__")).map(([, d]) => d.fields.status.stringValue);
@@ -136,15 +142,29 @@ check("create task -> 201 draft", r.status === 201 && store.get("tasks/" + T1)?.
 // ---------- shifts validation ----------
 const mk = (task: string, b: any) => post(ADMIN, `/api/admin/tasks/${task}/shifts`, b);
 const errOf = async (p: Promise<Response>) => ((await (await p).json()) as any).error;
-check("end before start -> INVALID_TIME_RANGE", await errOf(mk(T1, { startAt: iso(50), endAt: iso(49), capacity: 2 })) === "INVALID_TIME_RANGE");
-check("no timezone -> INVALID_STARTAT", await errOf(mk(T1, { startAt: "2026-12-20T09:00", endAt: iso(60), capacity: 2 })) === "INVALID_STARTAT");
-check("capacity 0 -> INVALID_CAPACITY", await errOf(mk(T1, { startAt: iso(50), endAt: iso(53), capacity: 0 })) === "INVALID_CAPACITY");
-check("capacity 1.5 -> INVALID_CAPACITY", await errOf(mk(T1, { startAt: iso(50), endAt: iso(53), capacity: 1.5 })) === "INVALID_CAPACITY");
-check("signup closes after start -> INVALID_SIGNUP_WINDOW", await errOf(mk(T1, { startAt: iso(50), endAt: iso(53), capacity: 2, signupClosesAt: iso(51) })) === "INVALID_SIGNUP_WINDOW");
-check("unknown task -> 404", (await mk("A".repeat(20), { startAt: iso(50), endAt: iso(53), capacity: 2 })).status === 404);
-r = await J(await mk(T1, { startAt: iso(50), endAt: iso(53), capacity: 2, location: "北海岸", note: "8:45 集合" }));
+check("no timezone -> INVALID_STARTAT", await errOf(mk(T1, { startAt: "2026-12-20T09:00", durationHours: 3, capacity: 2 })) === "INVALID_STARTAT");
+check("start 09:15 -> INVALID_STARTAT (only :00 / :30)", await errOf(mk(T1, { startAt: "2027-01-20T09:15:00+08:00", durationHours: 3, capacity: 2 })) === "INVALID_STARTAT");
+check("start with seconds -> INVALID_STARTAT", await errOf(mk(T1, { startAt: "2027-01-20T09:30:10+08:00", durationHours: 3, capacity: 2 })) === "INVALID_STARTAT");
+check("start 09:30 ok", (await mk(T1, { startAt: "2027-01-20T09:30:00+08:00", durationHours: 3, capacity: 2 })).status === 201);
+check("missing duration -> INVALID_DURATION", await errOf(mk(T1, { startAt: slot(50), capacity: 2 })) === "INVALID_DURATION");
+check("duration 1.5 / 0 / 25 -> INVALID_DURATION", await errOf(mk(T1, { startAt: slot(50), durationHours: 1.5, capacity: 2 })) === "INVALID_DURATION" &&
+  await errOf(mk(T1, { startAt: slot(50), durationHours: 0, capacity: 2 })) === "INVALID_DURATION" &&
+  await errOf(mk(T1, { startAt: slot(50), durationHours: 25, capacity: 2 })) === "INVALID_DURATION");
+check("duration range max <= min -> INVALID_DURATION", await errOf(mk(T1, { startAt: slot(50), durationHours: 3, durationMaxHours: 3, capacity: 2 })) === "INVALID_DURATION");
+check("old endAt field ignored, duration still required", await errOf(mk(T1, { startAt: slot(50), endAt: iso(53), capacity: 2 })) === "INVALID_DURATION");
+check("capacity 0 -> INVALID_CAPACITY", await errOf(mk(T1, { startAt: slot(50), durationHours: 3, capacity: 0 })) === "INVALID_CAPACITY");
+check("capacity 1.5 -> INVALID_CAPACITY", await errOf(mk(T1, { startAt: slot(50), durationHours: 3, capacity: 1.5 })) === "INVALID_CAPACITY");
+check("signup opens 20:30 -> INVALID_SIGNUPOPENSAT (whole hours only)", await errOf(mk(T1, { startAt: "2027-01-20T09:00:00+08:00", durationHours: 3, capacity: 2, signupOpensAt: "2027-01-10T20:30:00+08:00" })) === "INVALID_SIGNUPOPENSAT");
+check("signup closes 23:59 -> INVALID_SIGNUPCLOSESAT", await errOf(mk(T1, { startAt: "2027-01-20T09:00:00+08:00", durationHours: 3, capacity: 2, signupClosesAt: "2027-01-19T23:59:00+08:00" })) === "INVALID_SIGNUPCLOSESAT");
+check("signup closes after start -> INVALID_SIGNUP_WINDOW", await errOf(mk(T1, { startAt: slot(50), durationHours: 3, capacity: 2, signupClosesAt: hourAt(51) })) === "INVALID_SIGNUP_WINDOW");
+check("unknown task -> 404", (await mk("A".repeat(20), { startAt: slot(50), durationHours: 3, capacity: 2 })).status === 404);
+// clean up the 09:30 shift created above so later counts stay simple
+for (const [k, d] of [...store.entries()]) if (k.startsWith("shifts/") && d.fields.startAt.timestampValue === "2027-01-20T01:30:00.000Z") store.delete(k);
+r = await J(await mk(T1, { startAt: slot(50), durationHours: 2, durationMaxHours: 3, capacity: 2, location: "北海岸", note: "8:45 集合" }));
 const S1 = r.body.id;
 check("create shift -> 201 open, counts 0, timestamps typed", r.status === 201 && shiftDoc(S1)?.status.stringValue === "open" && shiftDoc(S1)?.registeredCount.integerValue === "0" && !!shiftDoc(S1)?.startAt.timestampValue);
+check("range 2~3h stored; endAt = start + 3h", shiftDoc(S1)?.durationHours.integerValue === "2" && shiftDoc(S1)?.durationMaxHours.integerValue === "3" &&
+  Date.parse(shiftDoc(S1)?.endAt.timestampValue) - Date.parse(shiftDoc(S1)?.startAt.timestampValue) === 3 * HOUR, shiftDoc(S1));
 
 // ---------- visibility ----------
 let list = await J(await get(VOLS[0], "/api/shifts"));
@@ -153,7 +173,7 @@ check("register on draft task -> TASK_NOT_PUBLISHED", await errOf(post(VOLS[0], 
 check("publish task", (await post(ADMIN, `/api/admin/tasks/${T1}`, { status: "published" })).status === 200 && !!store.get("tasks/" + T1)?.fields.publishedAt.timestampValue);
 list = await J(await get(VOLS[0], "/api/shifts"));
 const item = list.body.items[0];
-check("published shift visible with remaining/signupState/location/note", item?.id === S1 && item.remaining === 2 && item.signupState === "open" && item.myStatus === null && item.location === "北海岸" && item.note === "8:45 集合" && item.taskTitle === "12/20 淨灘", item);
+check("published shift visible with remaining/signupState/location/note/duration", item?.id === S1 && item.durationHours === 2 && item.durationMaxHours === 3 && item.remaining === 2 && item.signupState === "open" && item.myStatus === null && item.location === "北海岸" && item.note === "8:45 集合" && item.taskTitle === "12/20 淨灘", item);
 check("admin (non-volunteer) can view list", (await get(ADMIN, "/api/shifts")).status === 200);
 
 // ---------- first come first served under concurrency ----------
@@ -210,22 +230,22 @@ check("admin volunteer picker lists only active (9)", vl.body.items.length === 9
 check("invariant: registeredCount == active regs, waitlistCount == waitlisted regs", Number(shiftDoc(S1)?.registeredCount.integerValue) === count(regs(S1), "active") && Number(shiftDoc(S1)?.waitlistCount.integerValue) === count(regs(S1), "waitlisted"));
 
 // ---------- time windows ----------
-r = await J(await mk(T1, { startAt: iso(10), endAt: iso(12), capacity: 5 }));
+r = await J(await mk(T1, { startAt: slot(10), durationHours: 2, capacity: 5 }));
 const S2 = r.body.id;
 check("register for shift starting in 10h ok", (await J(await post(VOLS[0], `/api/shifts/${S2}/register`))).body.status === "active");
 check("cancel within 24h -> CANCEL_DEADLINE_PASSED", (await J(await post(VOLS[0], `/api/shifts/${S2}/cancel`))).body.error === "CANCEL_DEADLINE_PASSED");
 const l2 = (await J(await get(VOLS[0], "/api/shifts"))).body.items.find((i: any) => i.id === S2);
 check("list cancelDeadline = start - 24h", Date.parse(l2.cancelDeadline) === Date.parse(l2.startAt) - 24 * 3600e3);
 check("admin can still cancel within 24h", (await act(S2, VOLS[0], "cancel")).body.status === "cancelled");
-r = await J(await mk(T1, { startAt: iso(100), endAt: iso(102), capacity: 5, signupOpensAt: iso(48) }));
+r = await J(await mk(T1, { startAt: slot(100), durationHours: 2, capacity: 5, signupOpensAt: hourAt(48) }));
 check("signup not yet open -> SIGNUP_NOT_OPEN + state not_yet", (await J(await post(VOLS[0], `/api/shifts/${r.body.id}/register`))).body.error === "SIGNUP_NOT_OPEN" && (await J(await get(VOLS[0], "/api/shifts"))).body.items.find((i: any) => i.id === r.body.id).signupState === "not_yet");
-r = await J(await mk(T1, { startAt: iso(100), endAt: iso(102), capacity: 5, signupClosesAt: iso(1) }));
+r = await J(await mk(T1, { startAt: slot(100), durationHours: 2, capacity: 5, signupClosesAt: hourAt(1) }));
 const S4 = r.body.id;
-await post(ADMIN, `/api/admin/shifts/${S4}`, { signupClosesAt: new Date(Date.now() - 60e3).toISOString() });
+check("set signup close to the current whole hour", (await post(ADMIN, `/api/admin/shifts/${S4}`, { signupClosesAt: new Date(Math.floor(Date.now() / HOUR) * HOUR).toISOString() })).status === 200);
 check("signup closed -> SIGNUP_CLOSED", (await J(await post(VOLS[0], `/api/shifts/${S4}/register`))).body.error === "SIGNUP_CLOSED");
 check("clear signup window with null -> open again", (await post(ADMIN, `/api/admin/shifts/${S4}`, { signupClosesAt: null })).status === 200 && (await J(await post(VOLS[0], `/api/shifts/${S4}/register`))).body.status === "active");
 check("shift closed -> SHIFT_NOT_OPEN", (await post(ADMIN, `/api/admin/shifts/${S4}`, { status: "closed" })).status === 200 && (await J(await post(VOLS[1], `/api/shifts/${S4}/register`))).body.error === "SHIFT_NOT_OPEN");
-const past = await J(await mk(T1, { startAt: iso(-1), endAt: iso(2), capacity: 5 }));
+const past = await J(await mk(T1, { startAt: slot(-1.5), durationHours: 3, capacity: 5 }));
 check("shift already started -> SHIFT_STARTED", (await J(await post(VOLS[0], `/api/shifts/${past.body.id}/register`))).body.error === "SHIFT_STARTED");
 check("cancelled shift hidden from others but shown to registered", await (async () => {
   await post(ADMIN, `/api/admin/shifts/${S4}`, { status: "cancelled" });
@@ -243,8 +263,69 @@ check("task list with upcoming shift count", tl.body.items[0].id === T1 && tl.bo
 const sl = await J(await get(ADMIN, `/api/admin/tasks/${T1}/shifts`));
 check("task shift list sorted by start", sl.body.items.length === 5 && sl.body.items.every((x: any, i: number, a: any[]) => i === 0 || Date.parse(a[i - 1].startAt) <= Date.parse(x.startAt)));
 
+// ---------- duration updates ----------
+check("update to single duration (max null) -> endAt = start + 2h", (await post(ADMIN, `/api/admin/shifts/${S1}`, { durationMaxHours: null })).status === 200 &&
+  shiftDoc(S1)?.durationMaxHours.nullValue === null && Date.parse(shiftDoc(S1)?.endAt.timestampValue) - Date.parse(shiftDoc(S1)?.startAt.timestampValue) === 2 * HOUR);
+const newStart = slot(60);
+check("update start time -> endAt follows", (await post(ADMIN, `/api/admin/shifts/${S1}`, { startAt: newStart, durationHours: 4 })).status === 200 &&
+  Date.parse(shiftDoc(S1)?.endAt.timestampValue) === Date.parse(newStart) + 4 * HOUR);
+check("update range with max below min -> INVALID_DURATION", await errOf(post(ADMIN, `/api/admin/shifts/${S1}`, { durationMaxHours: 3 })) === "INVALID_DURATION");
+check("update start to 10:10 -> INVALID_STARTAT", await errOf(post(ADMIN, `/api/admin/shifts/${S1}`, { startAt: "2027-01-20T10:10:00+08:00" })) === "INVALID_STARTAT");
+check("update capacity only keeps stored duration", (await post(ADMIN, `/api/admin/shifts/${S1}`, { capacity: 6 })).status === 200 && shiftDoc(S1)?.durationHours.integerValue === "4");
+// legacy shift created before R11: no duration fields, odd minutes
+const LEG = "L".repeat(20);
+const legStart = new Date(Math.floor(Date.now() / HOUR) * HOUR + 70 * HOUR + 25 * 60e3);
+store.set("shifts/" + LEG, { v: 1, ut: "legacy", fields: {
+  taskId: { stringValue: T1 }, startAt: { timestampValue: legStart.toISOString() }, endAt: { timestampValue: new Date(legStart.getTime() + 3 * HOUR).toISOString() },
+  capacity: { integerValue: "5" }, registeredCount: { integerValue: "0" }, waitlistCount: { integerValue: "0" }, status: { stringValue: "open" },
+  location: { stringValue: "" }, note: { stringValue: "" }, signupOpensAt: { nullValue: null }, signupClosesAt: { nullValue: null } } });
+const legView = (await J(await get(VOLS[3], "/api/shifts"))).body.items.find((i: any) => i.id === LEG);
+check("legacy shift shows derived 3h duration", legView?.durationHours === 3 && legView?.durationMaxHours === null, legView);
+check("legacy shift capacity edit works", (await post(ADMIN, `/api/admin/shifts/${LEG}`, { capacity: 7 })).status === 200 && shiftDoc(LEG)?.capacity.integerValue === "7");
+check("legacy shift duration edit writes duration + endAt", (await post(ADMIN, `/api/admin/shifts/${LEG}`, { durationHours: 2 })).status === 200 &&
+  shiftDoc(LEG)?.durationHours.integerValue === "2" && Date.parse(shiftDoc(LEG)?.endAt.timestampValue) === legStart.getTime() + 2 * HOUR);
+check("volunteer registers on legacy shift", (await J(await post(VOLS[3], `/api/shifts/${LEG}/register`))).body.status === "active");
+
+// ---------- copy task ----------
+r = await J(await post(ADMIN, "/api/admin/tasks", { title: "1月淨灘", description: "帶手套", location: "白沙灣", status: "published" }));
+const TC = r.body.id;
+const c1 = "2027-03-06T09:00:00+08:00", c2 = "2027-03-07T13:30:00+08:00", c3 = "2027-03-08T09:00:00+08:00";
+const sc1 = (await J(await mk(TC, { startAt: c1, durationHours: 3, capacity: 10, signupOpensAt: "2027-02-20T20:00:00+08:00", signupClosesAt: "2027-03-05T22:00:00+08:00", note: "8:45 集合" }))).body.id;
+await mk(TC, { startAt: c2, durationHours: 2, durationMaxHours: 4, capacity: 5 });
+const sc3 = (await J(await mk(TC, { startAt: c3, durationHours: 1, capacity: 5 }))).body.id;
+await post(ADMIN, `/api/admin/shifts/${sc3}`, { status: "cancelled" });
+await post(ADMIN, `/api/admin/shifts/${sc1}/assign`, { volunteerId: VOLS[4] });
+check("volunteer cannot copy -> 403", (await post(VOLS[0], `/api/admin/tasks/${TC}/copy`, { startDate: "2027-04-03" })).status === 403);
+check("copy without date -> INVALID_START_DATE", await errOf(post(ADMIN, `/api/admin/tasks/${TC}/copy`, {})) === "INVALID_START_DATE");
+check("copy to 2027-02-30 -> INVALID_START_DATE", await errOf(post(ADMIN, `/api/admin/tasks/${TC}/copy`, { startDate: "2027-02-30" })) === "INVALID_START_DATE");
+check("copy to yesterday -> START_DATE_IN_PAST", await errOf(post(ADMIN, `/api/admin/tasks/${TC}/copy`, { startDate: taipeiDate(Date.now() - 24 * HOUR) })) === "START_DATE_IN_PAST");
+check("copy with empty title -> INVALID_TITLE", await errOf(post(ADMIN, `/api/admin/tasks/${TC}/copy`, { startDate: "2027-04-03", title: " " })) === "INVALID_TITLE");
+r = await J(await post(ADMIN, `/api/admin/tasks/${TC}/copy`, { startDate: "2027-04-03", title: "4月淨灘" }));
+const TN = r.body.id;
+const newTask = store.get("tasks/" + TN)?.fields;
+check("copy -> 201 new draft task with title/description/copiedFrom", r.status === 201 && r.body.shifts === 2 && newTask?.status.stringValue === "draft" &&
+  newTask?.title.stringValue === "4月淨灘" && newTask?.description.stringValue === "帶手套" && newTask?.copiedFrom.stringValue === TC, { body: r.body, newTask });
+const copied = [...store.entries()].filter(([k, d]) => k.startsWith("shifts/") && d.fields.taskId.stringValue === TN).map(([, d]) => d.fields)
+  .sort((a, b) => Date.parse(a.startAt.timestampValue) - Date.parse(b.startAt.timestampValue));
+check("copied shifts: cancelled skipped, moved 28 days, same time of day", copied.length === 2 &&
+  copied[0].startAt.timestampValue === new Date("2027-04-03T09:00:00+08:00").toISOString() &&
+  copied[1].startAt.timestampValue === new Date("2027-04-04T13:30:00+08:00").toISOString(), copied.map(c => c.startAt));
+check("copied shifts: counts reset, open, durations & note kept", copied.every(c => c.registeredCount.integerValue === "0" && c.waitlistCount.integerValue === "0" && c.status.stringValue === "open") &&
+  copied[0].note.stringValue === "8:45 集合" && copied[1].durationHours.integerValue === "2" && copied[1].durationMaxHours.integerValue === "4" &&
+  Date.parse(copied[1].endAt.timestampValue) - Date.parse(copied[1].startAt.timestampValue) === 4 * HOUR);
+check("copied signup window moved by same offset", copied[0].signupOpensAt.timestampValue === new Date("2027-03-20T20:00:00+08:00").toISOString() &&
+  copied[0].signupClosesAt.timestampValue === new Date("2027-04-02T22:00:00+08:00").toISOString());
+check("copy has no registrations; source untouched", ![...store.keys()].some(k => k.startsWith("registrations/") && copied.length && k.includes(TN)) &&
+  store.get("tasks/" + TC)?.fields.title.stringValue === "1月淨灘" && shiftDoc(sc1)?.registeredCount.integerValue === "1");
+check("copied draft hidden from volunteers", !(await J(await get(VOLS[0], "/api/shifts"))).body.items.some((i: any) => i.taskId === TN));
+check("audit task_copy written", [...store.entries()].some(([k, d]) => k.startsWith("auditLogs/") && d.fields.action.stringValue === "task_copy" && d.fields.target.stringValue === "tasks/" + TN));
+r = await J(await post(ADMIN, "/api/admin/tasks", { title: "空任務" }));
+check("copy task with no shifts needs no date", (await J(await post(ADMIN, `/api/admin/tasks/${r.body.id}/copy`, {}))).status === 201);
+check("task edit title/description", (await post(ADMIN, `/api/admin/tasks/${TN}`, { title: "4月淨灘（改）", description: "" })).status === 200 &&
+  store.get("tasks/" + TN)?.fields.title.stringValue === "4月淨灘（改）");
+
 // ---------- heavier contention with injected aborts ----------
-r = await J(await mk(T1, { startAt: iso(80), endAt: iso(82), capacity: 3 }));
+r = await J(await mk(T1, { startAt: slot(80), durationHours: 2, capacity: 3 }));
 const S5 = r.body.id; abortRate = 0.3;
 out = await regAll(S5, VOLS.slice(0, 9), true);
 abortRate = 0;

@@ -1,4 +1,4 @@
-# Claude 交接：Volunteer Flow Sync 技術審查（2026-12-04 更新：PR #10 R10 複查通過，待合併與實測）
+# Claude 交接：Volunteer Flow Sync 技術審查（2026-12-04 更新：R10 已合併並實測；R11 介面改版已發出）
 
 給下一個 Claude 對話：開始時先讀本文件，再到 GitHub 確認最新狀態（不要假設本文件之後狀態未變）。
 
@@ -21,7 +21,7 @@
 1. `git clone https://github.com/Quinnhung/volunteer` 到 `/home/claude/quinnhung/volunteer`（公開；已存在就 fetch），checkout PR 分支，確認 HEAD 與回報的 SHA 相同。
 2. 用 Cloudflare 建置環境同版 npm：`npx -y npm@10.9.2 ci` → `npm run build`（含 typecheck）→ `npx wrangler deploy --dry-run`。
 3. 讀 worker/ 與 src/ 的 diff，對照 docs/SECURITY.md；文件變更逐條對照該輪 prompt（`claude/prompts/`）。
-4. 跑模擬測試：本專案文件 `claude/tests/poc.test.ts`（23 項：Firestore REST、JWT 簽章、race 交易含隨機衝突、子請求數、bootstrap 應回 404）、`claude/tests/admins.test.ts`（32 項，R09 起：帳號列表權限與內容、指定／停用、不能改自己與 super_admin、停用後立即失權、重新指定、並發只成功一次、audit）、`claude/tests/applications.test.ts`（43 項，R08 起：申請同意／姓名驗證、重複送出、被拒重送保留次數與 lastRejectedAt 為 timestamp、非管理員與停用管理員 403、admin 可審核、兩人同時核准只成功一次、核准後 /api/me 為 volunteer、不洩漏 LINE sub）、`claude/tests/photos.test.ts`（55 項，R07 起：分段上傳全模擬，含權限、格式／大小／日期驗證、同日期併發建資料夾、offset、檔頭、Drive 只收部分、最後回應遺失、過期、取消、空間滿、不外洩 Session URI）、`claude/tests/drive.test.ts`（49 項，R06 起：Google OAuth／Drive 全模擬，含 state Cookie 竄改／過期／跨 Session、帳號不符、scope 缺、PKCE、加密保存、資料夾沿用、refresh、invalid_grant、不外洩 token）、`claude/tests/scheduling.test.ts`（66 項，R10 起：權限、任務／班次驗證、草稿隱藏、5 人搶 2 名額、9 人併發＋30% 注入衝突、候補、24h 取消期限、遞補、代排、改名額、報名時間窗、取消班次可見性、timestamp 型別不被寫成字串、子請求數）與 `claude/tests/session.test.ts`（37 項：LINE callback、Session、CSRF、登出與重新登入、閒置／絕對期限、bootstrap 應回 404、主控台手動初始化後的角色、Session 文件讀取後被刪除時不建立殘缺文件）。放在 `/home/claude/tests/`，用 repo 的 `node_modules/.bin/esbuild x.test.ts --bundle --platform=node --format=esm --outfile=x.test.mjs && node x.test.mjs`。
+4. 跑模擬測試：本專案文件 `claude/tests/poc.test.ts`（23 項：Firestore REST、JWT 簽章、race 交易含隨機衝突、子請求數、bootstrap 應回 404）、`claude/tests/admins.test.ts`（32 項，R09 起：帳號列表權限與內容、指定／停用、不能改自己與 super_admin、停用後立即失權、重新指定、並發只成功一次、audit）、`claude/tests/applications.test.ts`（43 項，R08 起：申請同意／姓名驗證、重複送出、被拒重送保留次數與 lastRejectedAt 為 timestamp、非管理員與停用管理員 403、admin 可審核、兩人同時核准只成功一次、核准後 /api/me 為 volunteer、不洩漏 LINE sub）、`claude/tests/photos.test.ts`（55 項，R07 起：分段上傳全模擬，含權限、格式／大小／日期驗證、同日期併發建資料夾、offset、檔頭、Drive 只收部分、最後回應遺失、過期、取消、空間滿、不外洩 Session URI）、`claude/tests/drive.test.ts`（49 項，R06 起：Google OAuth／Drive 全模擬，含 state Cookie 竄改／過期／跨 Session、帳號不符、scope 缺、PKCE、加密保存、資料夾沿用、refresh、invalid_grant、不外洩 token）、`claude/tests/scheduling.test.ts`（99 項，R10 起、R11 擴充：權限、任務／班次驗證、草稿隱藏、5 人搶 2 名額、9 人併發＋30% 注入衝突、候補、24h 取消期限、遞補、代排、改名額、報名時間窗、取消班次可見性、timestamp 型別不被寫成字串、子請求數；R11：開始時間整點／半點、時間長度與區間、登記時間整點、舊班次相容、複製任務）與 `claude/tests/session.test.ts`（37 項：LINE callback、Session、CSRF、登出與重新登入、閒置／絕對期限、bootstrap 應回 404、主控台手動初始化後的角色、Session 文件讀取後被刪除時不建立殘缺文件）。放在 `/home/claude/tests/`，用 repo 的 `node_modules/.bin/esbuild x.test.ts --bundle --platform=node --format=esm --outfile=x.test.mjs && node x.test.mjs`。
    - 要確認新檢查真的有效：`git checkout origin/main -- worker/` 後再跑一次（應失敗），跑完 `git checkout <PR 分支> -- worker/` 還原。
 5. GitHub API：`gh api` 對這個 repo 沒有權限（公開 repo 只開放 git 讀取，不需要為此要求 push 權限）。PR 描述與留言用 WebFetch 讀 PR 頁；同站連續抓會被限流，一次抓一頁。部署結果以使用者看 Cloudflare「部署」頁為準。
 
@@ -59,7 +59,13 @@
    - 驗證：build／dry-run、7 組 305 項測試全過、headless Chrome 以 mock API 檢查兩個新畫面（無主控台錯誤、POST 內容正確、datetime-local 轉 +08:00）。
    - 小G回報後：確認 7 個 SHA、其他程式未動、文件（Runbook §17、D-024～D-027、DATA_MODEL、PRD、ROADMAP、DEV LOG §18、README）正確；build＋7 組測試；合併後請使用者照 Runbook §17 a～j 實測（自己帳號可先申請志工再自己核准）。
    - **PR #10（@ a6645be，分支 phase-2/scheduling，main 基準 5883cd7）複查通過**：7 個 blob SHA 全部相符、claude/ 未動、其他程式未動；9 個文件逐條對照 R10.md 正確；npm 10.9.2 ci／build／dry-run 過；7 組 305 項測試全過；與 main 試合併無衝突。已請使用者合併並照 Runbook §17 實測。下一輪 R 要請小G記錄 §17 結果、D-024 改實測通過、ROADMAP Phase 2 打勾、README。
-   - 已知小限制：管理員畫面改名額／報名時間用瀏覽器 prompt 輸入（格式 2026-12-20T20:00）；名單內按鈕在手機上較寬。可在實測回饋後改善。
-4. 之後 Phase 3：出勤、公告與管理功能。開始前要問使用者出勤狀態與統計口徑（PRD 第 8 節）。
-5. 歷史紀錄：R05～R07 細節見 `claude/prompts/`；PR #5（c75d2c7）、#6（db3d551）、#7（2449c35）皆已合併。殘留小問題：上傳清單取消後重選同檔會有重複 React key（Phase 4 處理）。
-6. 可考慮把模擬測試放進 repo（tests/），讓審查更可重現。
+   - （R10 時的小限制：prompt 輸入、名單按鈕過寬，已在 R11 改掉。）
+4. **R10 已合併（PR #10，merge 70f0f7a）並實測通過**（使用者 2026-12-04「發布任務與測試目前都OK」；候補兩項需第二帳號，未實測）。
+5. **R11 已發出**（`claude/prompts/R11.md`，分支 phase-2/scheduling-ui，以 main c37f327 為基準）：使用者 8 項修改——登入後上方分頁、錯誤訊息在按鈕下方、開始時間整點／半點、「報名」改「登記」／「先登記優先」、開始登記立即或自訂、複製任務、以時間長度（整數小時或區間）取代結束時間、登記開始／截止只整點並可不設截止。使用者選擇：維持兩層（任務→班次）、複製整個任務（選新日期整批位移）、時間長度只用整小時、上方分頁。
+   - 11 個檔案：worker/scheduling.ts c3435a7…；src/App.tsx e2ea038…、AdminTasks.tsx 4dd88e2…、VolunteerShifts.tsx 089da82…、scheduleFormat.ts a6b341d…、AdminAccounts.tsx 6057564…、styles.css bf7e61c…；新增 ApplicationReview.tsx 8ef668a…、DrivePanel.tsx 16b6620…（照片上傳邏輯原封搬出 App.tsx）、Feedback.tsx 9fc5e90…、ShiftForm.tsx 54110c3…（完整值見 R11.md）。
+   - 後端：shift 輸入改 startAt（UTC 分鐘 0/30、秒 0）＋durationHours（1～24 整數）＋durationMaxHours（null 或 > 下限）；endAt＝start＋最長；signupOpens/ClosesAt 必須整點；舊班次 durations() 由 endAt 換算；POST /api/admin/tasks/{id}/copy {title?, startDate}（不早於台灣今天，最多 100 班次，一次 commit，audit task_copy，copiedFrom）。不需複合索引。
+   - 驗證：build／dry-run、7 組 338 項測試全過；headless Chrome 以 mock API 在 1280 與 390 寬度檢查所有分頁、錯誤訊息位於 .actions 之後、POST 內容正確。
+   - 小G回報後：確認 11 個 SHA、其他程式未動、文件（Runbook §17 結果與 §18、D-024/026/027 狀態、D-028～D-030、DATA_MODEL、PRD、SECURITY、ROADMAP、DEV LOG §19、HANDOFF_PROMPT、README）；build＋7 組測試；合併後請使用者照 Runbook §18 a～k 實測。
+6. 之後 Phase 3：出勤、公告與管理功能。開始前要問使用者出勤狀態與統計口徑（PRD 第 8 節）。
+7. 歷史紀錄：R05～R07 細節見 `claude/prompts/`；PR #5（c75d2c7）、#6（db3d551）、#7（2449c35）皆已合併。殘留小問題：上傳清單取消後重選同檔會有重複 React key（Phase 4 處理）。
+8. 可考慮把模擬測試放進 repo（tests/），讓審查更可重現。
