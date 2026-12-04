@@ -34,7 +34,7 @@
 
 - Repository：`https://github.com/Quinnhung/Volunteer`
 - Default branch：`main`
-- 開發分支：`phase-2/scheduling`
+- 開發分支：`phase-2/scheduling-ui`
 - 前端：React + Vite + TypeScript
 - Hosting / API：Cloudflare Workers + Static Assets，單一 Worker 同時提供 SPA 與 `/api/*`
 - 身分：LINE Login v2.1 / OpenID Connect
@@ -111,7 +111,7 @@ Callback：
 
 ## 五、下一步工作
 
-R10 任務、班次與排班待實測；之後進入 Phase 3（出勤、公告與管理功能），出勤規則需先由專案擁有者決定。
+R11 排班介面改版與時間規則待實測；之後進入 Phase 3（出勤、公告與管理功能），出勤規則需先由專案擁有者決定。
 
 後續工作請依 Claude 最新指示執行；不要自行推測 Phase 1 的資料結構或業務規則。Firestore 實測結果與測試方式見 `docs/FIRESTORE_POC.md`。測試端點平時保持關閉，任何重新測試完成後都必須立即關閉。
 ## 六、交接時必須遵守
