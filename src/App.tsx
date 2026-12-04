@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import AdminAccounts from "./AdminAccounts";
 
 type ApiHealth = {
   status: string;
@@ -572,6 +573,7 @@ export default function App() {
               ) : null}
               {account.roles.admin === "super_admin" ? (
                 <>
+                <AdminAccounts csrfToken={account.csrfToken} />
                 <section className="drive-panel" aria-label="Google Drive 連線測試">
                   <h3>Google Drive 連線（測試）</h3>
                   <p className="drive-detail">設定：{driveStatusFailed ? "狀態讀取失敗" : driveStatus ? (driveStatus.configured ? "已完成" : "未完成") : "載入中"}</p>

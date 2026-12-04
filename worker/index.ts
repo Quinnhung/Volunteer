@@ -3,6 +3,7 @@ import { handleDevRequest } from "./dev-poc";
 import { handleDriveRequest } from "./drive";
 import { handlePhotoRequest } from "./photos";
 import { handleApplicationRequest } from "./applications";
+import { handleAdminAccountsRequest } from "./admins";
 import { handleLogout, handleMe } from "./auth-api";
 import { getFirestoreContext } from "./gcp";
 import { batchGet, commit, toFields } from "./firestore";
@@ -412,6 +413,11 @@ export default {
 
     if (url.pathname === "/api/auth/logout" && request.method === "POST") {
       return handleLogout(request, env, url);
+    }
+
+    if (url.pathname.startsWith("/api/admin/accounts")) {
+      const accountsResponse = await handleAdminAccountsRequest(request, env, url);
+      if (accountsResponse) return accountsResponse;
     }
 
     if (url.pathname.startsWith("/api/applications") || url.pathname.startsWith("/api/admin/applications")) {

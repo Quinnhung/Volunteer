@@ -283,3 +283,18 @@ Claude 以模擬 LINE／Firestore 執行 31 項 Session 測試，全部通過，
 - T3：`src/App.tsx` 與 `src/styles.css` 新增志工申請及管理員審核介面；保留既有 identityLabel 與 Drive 功能。
 - T4：更新 Phase 0 實測紀錄、D-019／D-020、資料模型、PRD、安全規範、Roadmap、交接文件及 README；建立 Draft PR。
 - typecheck、build 與 R08 實際申請／審核測試尚未執行，待 Claude 審查及專案擁有者實測。
+
+
+## 17. 2026-12-03 R08 實測與 R09 管理員設定、安全標頭
+
+### R08 實測結果
+
+- 2026-12-03 以第二個 LINE 帳號實測志工申請流程：申請、未勾同意無法送出、等待審核、重複送出被擋、管理員看到申請、拒絕、重新申請、曾被拒 1 次、核准後顯示「志工」、已核准篩選，全部通過。
+- 測試帳號初始無法登入，原因是 LINE Login Channel 尚為 `Developing`，只有 Channel 管理者與測試者可登入；改為 `Published` 後解決。
+
+### R09 分工與內容
+
+- 自 R09 起，程式由 Claude 撰寫並完成建置與測試；專案擁有者將檔案上傳至 `claude/`，小G以 blob SHA 原封不動搬入功能分支，禁止改寫程式檔。
+- R09：新增 super_admin 指定／停用一般管理員功能，以及 `public/_headers` 靜態頁面安全標頭；登入速率限制暫不實作，理由見 D-023。
+- Claude 驗證：npm 10.9.2 typecheck／build 與 `wrangler deploy --dry-run` 通過；模擬測試 6 組 239 項全部通過（管理員設定 32、志工申請 43、照片上傳 55、Drive 49、Session 37、Firestore 23）；本機 Chrome 確認安全標頭生效，頁面與字型正常、沒有 CSP 違規。
+- R09 管理員設定與安全標頭尚待專案擁有者實際驗收，項目記錄於 Runbook 第 16 節。

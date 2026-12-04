@@ -174,7 +174,7 @@
 
 ## D-020：志工申請與審核
 
-- 狀態：Accepted（R08 實作，待實測）
+- 狀態：Accepted（2026-12-03 實測通過）
 - 志工名冊保存在專案擁有者自己的 Excel，不匯入網站。
 - 網站只記錄真實姓名與 LINE 帳號的對應；申請時只填真實姓名，LINE 顯示名稱由登入資料帶入。
 - 申請者必須勾選個人資料蒐集告知同意，版本為 `2026-12-03-v1`。
@@ -182,3 +182,25 @@
 - 被拒絕者可隨時重新申請，並保留先前被拒次數及最近拒絕時間供管理員參考。
 - 審核結果只在網站顯示，不發送 LINE 通知。
 - 申請送出、核准及拒絕均寫入 `auditLogs`。
+
+
+## D-021：管理員設定
+
+- 狀態：Accepted（R09 實作，待實測）
+- 只有 `super_admin` 可以指定或停用一般管理員（`admin`）。候選人為所有登入過網站的帳號，不限志工。
+- 操作者不能變更自己，也不能在網站變更任何 `super_admin`；`super_admin` 只能在 Firebase 主控台調整。
+- 停用時將 `admins` 文件 `status` 改為 `disabled`，並記錄 `revokedAt`／`revokedBy`，不刪除文件；停用後立即失去權限。
+- 以 Firestore `updateTime` 前置條件避免同時操作；指定與停用均寫入 `auditLogs`（`admin_grant`／`admin_revoke`）。
+
+## D-022：靜態頁面安全標頭
+
+- 狀態：Accepted（R09 實作，待實測）
+- 以 `public/_headers` 對所有靜態頁面加上 `Content-Security-Policy`（只允許本站程式、本站與 Google Fonts 樣式字型，禁止被嵌入框架）、`X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: strict-origin-when-cross-origin`、`Permissions-Policy`、`Strict-Transport-Security`。
+- `_headers` 只作用於靜態資源，Worker 產生的 API 回應不受影響（API 已自行設定 `no-store` 與 `nosniff`）。
+- 之後若改為自架字型，可把 Google Fonts 從 CSP 移除。
+
+## D-023：登入速率限制暫不實作
+
+- 狀態：Accepted
+- 登入完全透過 LINE OAuth，網站沒有密碼可被暴力猜測；callback 必須同時通過簽章 state Cookie、PKCE 與 LINE 的 ID Token 驗證，才會寫入資料庫；Cloudflare 本身提供 DDoS 防護。
+- 若日後出現大量異常登入或改為自訂網域，再評估 Cloudflare Rate Limiting 規則。
