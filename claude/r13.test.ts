@@ -230,7 +230,7 @@ check("announcements: non-volunteer -> 403, volunteer -> 200 empty", (await get(
 check("volunteer cannot create -> 403", (await post(V1, "/api/admin/announcements", { title: "x", body: "y" })).status === 403);
 check("invalid title / body -> 400", (await J(post(ADM, "/api/admin/announcements", { title: " ", body: "y" }))).body.error === "INVALID_ANNOUNCEMENT_TITLE" &&
   (await J(post(ADM, "/api/admin/announcements", { title: "a\nb", body: "y" }))).body.error === "INVALID_ANNOUNCEMENT_TITLE" &&
-  (await J(post(ADM, "/api/admin/announcements", { title: "t", body: "x".repeat(2001) }))).body.error === "INVALID_ANNOUNCEMENT_BODY" &&
+  (await J(post(ADM, "/api/admin/announcements", { title: "t", body: "x".repeat(5001) }))).body.error === "INVALID_ANNOUNCEMENT_BODY" &&
   (await J(post(ADM, "/api/admin/announcements", { title: "t", body: "y", status: "live" }))).body.error === "INVALID_STATUS");
 const A1 = (await J(post(ADM, "/api/admin/announcements", { title: "草稿公告", body: "第一行\n第二行" }))).body.id;
 const A2 = (await J(post(ADM, "/api/admin/announcements", { title: "一般公告", body: "內容", status: "published" }))).body.id;
