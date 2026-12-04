@@ -77,6 +77,7 @@
 - 不接受前端指定的 `role`、`isAdmin`、`approved`、`registeredCount` 等敏感值。
 - 限制查詢筆數、分頁大小及 API Rate Limit。
 - 避免錯誤訊息洩露帳號是否存在、資料庫路徑、Token 或內部設定。
+- 排班 API（`/api/shifts`、`/api/admin/tasks`、`/api/admin/shifts`、`/api/admin/volunteers`）：志工端只限 active 志工報名或取消本人的報名；管理端限 admin 或 super_admin；所有 POST 需 Session、Origin 與 CSRF；ID 以格式白名單檢查；名額相關寫入一律在 transaction 中完成。
 
 ## 6. Google Drive OAuth
 
@@ -126,6 +127,7 @@
 - 公告發布及下架。
 - 照片刪除或權限變更。
 - Google Drive 授權、重新授權及撤銷。
+- 任務、班次建立與修改，以及遞補、代排、管理員取消報名，寫入 `auditLogs`（`task_create`、`task_update`、`shift_create`、`shift_update`、`registration_promote`、`registration_assign`、`registration_admin_cancel`）。
 
 ## 9. 隱私與資料生命週期
 

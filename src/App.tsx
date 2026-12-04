@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import AdminAccounts from "./AdminAccounts";
+import AdminTasks from "./AdminTasks";
+import VolunteerShifts from "./VolunteerShifts";
 
 type ApiHealth = {
   status: string;
@@ -527,6 +529,8 @@ export default function App() {
                   ) : null}
                 </section>
               ) : null}
+              {account.roles.volunteer === "active" ? <VolunteerShifts csrfToken={account.csrfToken} /> : null}
+              {account.roles.admin === "super_admin" || account.roles.admin === "admin" ? <AdminTasks csrfToken={account.csrfToken} /> : null}
               {account.roles.admin === "super_admin" || account.roles.admin === "admin" ? (
                 <section className="drive-panel application-review-panel" aria-label="志工申請審核">
                   <h3>志工申請審核</h3>
