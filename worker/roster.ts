@@ -6,8 +6,11 @@ import { auditWrite, checkWrite, cleanText, docName, fail, getCaller, json, read
 
 // R13 (2026-12-04): volunteer roster for admins — list all approved volunteers with service totals,
 // suspend / restore, and correct the real name. Any admin (admin or super_admin) may use it.
+// R14: admins may set a volunteer number (volunteerCode, e.g. from their own Excel roster); it is added to the
+// names of photos the volunteer uploads. Without one, the last 4 characters of the LINE ID are used.
 
 const SUB_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+const CODE_PATTERN = /^[A-Z0-9-]{1,12}$/;
 
 function str(value: unknown): string { return typeof value === "string" ? value : ""; }
 
@@ -49,6 +52,8 @@ async function listRoster(ctx: FirestoreContext, selfSub: string): Promise<Respo
       status: v.status === "suspended" ? "suspended" : "active",
       approvedAt: v.approvedAt ?? null,
       lastLoginAt: user.lastLoginAt ?? null,
+      volunteerCode: str(v.volunteerCode),
+      autoCode: doc.id.slice(-4).toUpperCase(),
       presentCount: total.count,
       serviceHours: total.hours,
       isSelf: doc.id === selfSub,
@@ -59,9 +64,9 @@ async function listRoster(ctx: FirestoreContext, selfSub: string): Promise<Respo
 }
 
 async function changeVolunteer(
-  ctx: FirestoreContext, actorSub: string, sub: string, action: "suspend" | "restore" | "rename", body: Record<string, unknown>,
+  ctx: FirestoreContext, actorSub: string, sub: string, action: "suspend" | "restore" | "rename" | "code", body: Record<string, unknown>,
 ): Promise<Response> {
-  if (action !== "rename" && sub === actorSub) return fail("CANNOT_CHANGE_SELF", 409);
+  if ((action === "suspend" || action === "restore") && sub === actorSub) return fail("CANNOT_CHANGE_SELF", 409);
   const path = "volunteers/" + sub;
   const doc = await getDocument(ctx, path);
   if (!doc.exists || !doc.updateTime) return fail("NOT_FOUND", 404);
@@ -74,6 +79,16 @@ async function changeVolunteer(
     if (realName === null) return fail("INVALID_REAL_NAME", 400);
     fields = { realName, updatedAt: now };
     auditAction = "volunteer_rename";
+  } else if (action === "code") {
+    if (typeof body.volunteerCode !== "string") return fail("INVALID_VOLUNTEER_CODE", 400);
+    const volunteerCode = body.volunteerCode.trim().toUpperCase();
+    if (volunteerCode !== "" && !CODE_PATTERN.test(volunteerCode)) return fail("INVALID_VOLUNTEER_CODE", 400);
+    if (volunteerCode !== "") {
+      const same = await runQuery(ctx, "volunteers", { filters: [{ field: "volunteerCode", op: "EQUAL", value: volunteerCode }], limit: 5 });
+      if (same.some((other) => other.id !== sub)) return fail("VOLUNTEER_CODE_TAKEN", 409);
+    }
+    fields = { volunteerCode, updatedAt: now };
+    auditAction = "volunteer_code";
   } else if (action === "suspend") {
     if (current.status !== "active") return fail("NOT_ACTIVE", 409);
     fields = { status: "suspended", suspendedAt: now, suspendedBy: actorSub, updatedAt: now };
@@ -96,14 +111,14 @@ async function changeVolunteer(
     if (error instanceof FirestoreError && (error.grpcStatus === "FAILED_PRECONDITION" || error.status === 409)) return fail("VOLUNTEER_CHANGED", 409);
     throw error;
   }
-  return json({ ok: true, status: action === "rename" ? current.status : action === "suspend" ? "suspended" : "active" });
+  return json({ ok: true, status: action === "suspend" ? "suspended" : action === "restore" ? "active" : current.status, volunteerCode: fields.volunteerCode ?? undefined });
 }
 
 export async function handleRosterRequest(request: Request, env: Env, url: URL): Promise<Response | null> {
   const path = url.pathname;
   if (path !== "/api/admin/volunteer-roster" && !path.startsWith("/api/admin/volunteer-roster/")) return null;
   const isList = path === "/api/admin/volunteer-roster";
-  const match = path.match(/^\/api\/admin\/volunteer-roster\/([^/]+)\/(suspend|restore|rename)$/);
+  const match = path.match(/^\/api\/admin\/volunteer-roster\/([^/]+)\/(suspend|restore|rename|code)$/);
   if (!isList && !match) return fail("NOT_FOUND", 404);
   if (match && !SUB_PATTERN.test(match[1])) return fail("NOT_FOUND", 404);
   if (request.method !== (isList ? "GET" : "POST")) return fail("METHOD_NOT_ALLOWED", 405);
@@ -117,7 +132,7 @@ export async function handleRosterRequest(request: Request, env: Env, url: URL):
     if (blocked) return blocked;
     const body = await readJson(request);
     if (!body) return fail("INVALID_JSON", 400);
-    return await changeVolunteer(ctx, caller.userSub, match![1], match![2] as "suspend" | "restore" | "rename", body);
+    return await changeVolunteer(ctx, caller.userSub, match![1], match![2] as "suspend" | "restore" | "rename" | "code", body);
   } catch {
     return fail("ROSTER_INTERNAL_ERROR", 500);
   }

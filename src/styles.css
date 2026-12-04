@@ -695,3 +695,7 @@ textarea.input { min-height: 84px; resize: vertical; }
 @media (max-width: 640px) {
   .roster-search { flex: 1 1 100%; }
 }
+
+/* ---------------------------------------------------------------- R14: photo upload tab, volunteer number */
+.input-code { width: 110px; min-height: 34px; text-transform: uppercase; }
+.data-table a { color: #2f704b; font-weight: 600; }

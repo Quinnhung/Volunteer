@@ -6,7 +6,7 @@ import { DRIVE_FILES_URL, INTEGRATION_PATH, getDriveAccessToken } from "./drive"
 import { auditWrite, checkWrite, docName, fail, getCaller, json } from "./access";
 
 // R13 (2026-12-04): export data to one Google Sheets spreadsheet in the connected Drive folder.
-// Each sync overwrites five tabs (說明, 志工名冊, 登記紀錄, 服務時數, 任務班次); any other tab the owner adds
+// Each sync overwrites six tabs (說明, 志工名冊, 登記紀錄, 服務時數, 任務班次, R14: 照片上傳); any other tab the owner adds
 // for their own reports (formulas, pivot tables) is left untouched. Uses the existing drive.file connection,
 // so the app can only touch the spreadsheet it created. Requires the Google Sheets API to be enabled.
 
@@ -72,11 +72,12 @@ async function sheetsCall(token: string, url: string, init: RequestInit = {}): P
 
 /** Builds the five tabs from Firestore data. */
 async function buildTabs(ctx: FirestoreContext, now: Date): Promise<{ tabs: Tab[]; counts: Record<string, number> }> {
-  const [tasks, shifts, regs, volunteers] = await Promise.all([
+  const [tasks, shifts, regs, volunteers, photos] = await Promise.all([
     runQuery(ctx, "tasks", { limit: 5000 }),
     runQuery(ctx, "shifts", { limit: 20000 }),
     runQuery(ctx, "registrations", { limit: 50000 }),
     runQuery(ctx, "volunteers", { limit: 5000 }),
+    runQuery(ctx, "photoUploads", { limit: 50000 }),
   ]);
   const taskById = new Map(tasks.map((doc) => [doc.id, fromFields(doc.fields)]));
   const shiftById = new Map(shifts.map((doc) => [doc.id, fromFields(doc.fields)]));
@@ -128,7 +129,7 @@ async function buildTabs(ctx: FirestoreContext, now: Date): Promise<{ tabs: Tab[
     .map((doc) => ({ id: doc.id, v: fromFields(doc.fields) }))
     .sort((a, b) => str(a.v.realName).localeCompare(str(b.v.realName), "zh-Hant"))
     .map(({ id, v }) => [
-      safeText(v.realName), lineName(id), v.status === "suspended" ? "已停權" : "啟用中", taipei(v.approvedAt).date,
+      safeText(v.realName), safeText(str(v.volunteerCode) || id.slice(-4).toUpperCase()), lineName(id), v.status === "suspended" ? "已停權" : "啟用中", taipei(v.approvedAt).date,
       taipei(users.get(id)?.lastLoginAt).dateTime, totals.get(id)?.count ?? 0, totals.get(id)?.hours ?? 0,
     ]);
 
@@ -149,17 +150,26 @@ async function buildTabs(ctx: FirestoreContext, now: Date): Promise<{ tabs: Tab[
       ];
     });
 
+  const photoRows: Cell[][] = photos
+    .map((doc) => fromFields(doc.fields))
+    .filter((p) => p.status === "completed")
+    .sort((a, b) => (ms(a.uploadedAt) ?? 0) - (ms(b.uploadedAt) ?? 0))
+    .map((p) => [
+      str(p.date), safeText(p.fileName), safeText(p.originalFileName || p.fileName), p.kind === "video" ? "影片" : "照片",
+      Math.round(num(p.sizeBytes) / 104857.6) / 10, safeText(p.uploaderName), safeText(p.uploaderCode), taipei(p.uploadedAt).dateTime,
+    ]);
+
   const synced = taipei(now.toISOString()).dateTime;
   const tabs: Tab[] = [
     { title: "說明", sheetId: 101, frozen: false, rows: [
       ["Volunteer Flow Sync 資料匯出"],
       ["最後同步時間（台灣時間）", synced],
       [""],
-      ["「志工名冊」「登記紀錄」「服務時數」「任務班次」和本分頁，每次同步都會整個覆寫，請不要在這些分頁手動修改。"],
+      ["「志工名冊」「登記紀錄」「服務時數」「任務班次」「照片上傳」和本分頁，每次同步都會整個覆寫，請不要在這些分頁手動修改。"],
       ["要做報表，請另外新增分頁，用公式或樞紐分析表引用上面的分頁；你自己新增的分頁不會被覆寫。"],
       ["服務時數只計算管理員標記「出席」的登記；日期與時間都是台灣時間。"],
     ] },
-    { title: "志工名冊", sheetId: 102, frozen: true, rows: [["姓名", "LINE 名稱", "狀態", "核准日期", "最近登入", "累計出席次數", "累計服務時數"], ...volunteerRows] },
+    { title: "志工名冊", sheetId: 102, frozen: true, rows: [["姓名", "識別碼", "LINE 名稱", "狀態", "核准日期", "最近登入", "累計出席次數", "累計服務時數"], ...volunteerRows] },
     { title: "登記紀錄", sheetId: 103, frozen: true, rows: [[
       "班次日期", "開始時間", "月份", "任務", "任務狀態", "時間長度（小時）", "時間長度上限（小時）", "地點",
       "志工姓名", "LINE 名稱", "登記狀態", "來源", "登記時間", "出勤", "服務時數",
@@ -168,8 +178,9 @@ async function buildTabs(ctx: FirestoreContext, now: Date): Promise<{ tabs: Tab[
     { title: "任務班次", sheetId: 105, frozen: true, rows: [[
       "班次日期", "開始時間", "任務", "任務狀態", "時間長度（小時）", "時間長度上限（小時）", "地點", "名額", "已登記", "候補", "班次狀態",
     ], ...shiftRows] },
+    { title: "照片上傳", sheetId: 106, frozen: true, rows: [["上傳日期", "雲端檔名", "原始檔名", "種類", "大小（MB）", "上傳者", "識別碼", "上傳時間"], ...photoRows] },
   ];
-  return { tabs, counts: { volunteers: volunteerRows.length, registrations: regRows.length, shifts: shiftRows.length } };
+  return { tabs, counts: { volunteers: volunteerRows.length, registrations: regRows.length, shifts: shiftRows.length, photos: photoRows.length } };
 }
 
 /** Finds the export spreadsheet (creating it in the Drive folder when missing or trashed). */

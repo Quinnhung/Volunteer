@@ -16,7 +16,16 @@ export type Caller = {
   sessionHash: string;
   adminRole: "super_admin" | "admin" | null;
   volunteerStatus: "active" | "suspended" | null;
+  /** R14: name and short code used to mark who uploaded a photo */
+  realName: string;
+  displayName: string;
+  volunteerCode: string;
 };
+
+/** Short code put at the end of uploaded file names: the volunteer number if set, otherwise the last 4 characters of the LINE ID. */
+export function uploaderCode(caller: Pick<Caller, "userSub" | "volunteerCode">): string {
+  return caller.volunteerCode || caller.userSub.slice(-4).toUpperCase();
+}
 
 export function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
@@ -73,14 +82,20 @@ export async function getCaller(request: Request, env: Env, ctx: FirestoreContex
   if (!session) return null;
   const adminPath = "admins/" + session.userSub;
   const volunteerPath = "volunteers/" + session.userSub;
-  const docs = await batchGet(ctx, [adminPath, volunteerPath]);
+  const userPath = "users/" + session.userSub;
+  const docs = await batchGet(ctx, [adminPath, volunteerPath, userPath]);
   const admin = fromFields(docs.get(adminPath)?.fields);
   const volunteer = fromFields(docs.get(volunteerPath)?.fields);
+  const user = fromFields(docs.get(userPath)?.fields);
+  const text = (value: unknown) => (typeof value === "string" ? value : "");
   const adminRole = docs.get(adminPath)?.exists && admin.status === "active" && (admin.role === "super_admin" || admin.role === "admin")
     ? admin.role : null;
   const volunteerStatus = docs.get(volunteerPath)?.exists && (volunteer.status === "active" || volunteer.status === "suspended")
     ? volunteer.status : null;
-  return { userSub: session.userSub, sessionHash: session.sessionHash, adminRole, volunteerStatus };
+  return {
+    userSub: session.userSub, sessionHash: session.sessionHash, adminRole, volunteerStatus,
+    realName: text(volunteer.realName), displayName: text(user.displayName) || text(volunteer.displayName), volunteerCode: text(volunteer.volunteerCode),
+  };
 }
 
 /** Origin and CSRF checks for state-changing requests. Returns an error response, or null when allowed. */

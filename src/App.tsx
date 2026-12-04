@@ -4,6 +4,7 @@ import AdminTasks from "./AdminTasks";
 import Announcements from "./Announcements";
 import ApplicationReview from "./ApplicationReview";
 import DrivePanel from "./DrivePanel";
+import PhotoUpload from "./PhotoUpload";
 import { Feedback, useFeedback } from "./Feedback";
 import Reports from "./Reports";
 import VolunteerRoster from "./VolunteerRoster";
@@ -45,10 +46,11 @@ type MeResponse =
     };
 type SignedIn = Extract<MeResponse, { authenticated: true }>;
 
-type TabKey = "mine" | "open" | "news" | "apply" | "tasks" | "roster" | "review" | "reports" | "accounts" | "drive";
+type TabKey = "mine" | "open" | "photos" | "news" | "apply" | "tasks" | "roster" | "review" | "reports" | "accounts" | "drive";
 const TAB_LABEL: Record<TabKey, string> = {
   mine: "我的班表",
   open: "可登記班次",
+  photos: "上傳照片",
   news: "公告",
   apply: "志工申請",
   tasks: "任務管理",
@@ -75,7 +77,7 @@ function identityLabel(account: SignedIn): string {
 function tabsFor(account: SignedIn): TabKey[] {
   const tabs: TabKey[] = [];
   if (account.roles.volunteer === "active") tabs.push("mine", "open");
-  if (account.roles.volunteer === "active" || account.roles.admin) tabs.push("news");
+  if (account.roles.volunteer === "active" || account.roles.admin) tabs.push("photos", "news");
   if (account.roles.volunteer === null) tabs.push("apply");
   if (account.roles.admin) tabs.push("tasks", "roster", "review", "reports");
   if (account.roles.admin === "super_admin") tabs.push("accounts", "drive");
@@ -370,6 +372,7 @@ export default function App() {
                 <h2 className="tab-title">{TAB_LABEL[active]}</h2>
                 {active === "mine" ? <VolunteerShifts key="mine" csrfToken={account.csrfToken} view="mine" /> : null}
                 {active === "open" ? <VolunteerShifts key="open" csrfToken={account.csrfToken} view="open" /> : null}
+                {active === "photos" ? <PhotoUpload csrfToken={account.csrfToken} isAdmin={account.roles.admin !== null} /> : null}
                 {active === "news" ? <Announcements csrfToken={account.csrfToken} isAdmin={account.roles.admin !== null} /> : null}
                 {active === "apply" ? applicationTab(account) : null}
                 {active === "roster" ? <VolunteerRoster csrfToken={account.csrfToken} /> : null}

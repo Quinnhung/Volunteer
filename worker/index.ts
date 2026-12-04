@@ -454,7 +454,7 @@ export default {
       if (driveResponse) return driveResponse;
     }
 
-    if (url.pathname.startsWith("/api/photos/")) {
+    if (url.pathname.startsWith("/api/photos/") || url.pathname === "/api/admin/photos") {
       const photoResponse = await handlePhotoRequest(request, env, url);
       if (photoResponse) return photoResponse;
     }
