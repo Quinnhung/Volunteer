@@ -17,12 +17,29 @@ export function formatDateTime(iso: string | null): string {
   return formatDate(iso) + " " + formatTime(iso);
 }
 
+export function hoursText(hours: number, maxHours: number | null): string {
+  return maxHours ? `${hours}～${maxHours} 小時` : `${hours} 小時`;
+}
+
+/** R20: start times a volunteer can pick in a flexible slot, every 30 minutes from `fromIso` to `toIso` (inclusive). */
+export function startChoices(fromIso: string, toIso: string): string[] {
+  const out: string[] = [];
+  for (let ms = Date.parse(fromIso); ms <= Date.parse(toIso) && out.length < 48; ms += 1800_000) out.push(new Date(ms).toISOString());
+  return out;
+}
+
 export function durationText(hours: number, maxHours: number | null): string {
   return maxHours ? `約 ${hours}～${maxHours} 小時` : `${hours} 小時`;
 }
 
-/** "12/20（六）09:00–12:00（3 小時）" or "12/20（六）09:00 開始，約 2～3 小時" */
-export function shiftTimeText(shift: { startAt: string; durationHours: number; durationMaxHours: number | null }): string {
+/**
+ * "12/20（六）09:00–12:00（3 小時）" or "12/20（六）09:00 開始，約 2～3 小時";
+ * R20 flexible slot: "12/20（六）08:30～12:00，自選開始時間，值勤 1～3 小時"
+ */
+export function shiftTimeText(shift: { startAt: string; durationHours: number; durationMaxHours: number | null; kind?: string; endAt?: string | null }): string {
+  if (shift.kind === "flexible" && shift.endAt) {
+    return `${formatDate(shift.startAt)} ${formatTime(shift.startAt)}～${formatTime(shift.endAt)}，自選開始時間，值勤 ${hoursText(shift.durationHours, shift.durationMaxHours)}`;
+  }
   const start = formatDate(shift.startAt) + " " + formatTime(shift.startAt);
   if (shift.durationMaxHours) return `${start} 開始，${durationText(shift.durationHours, shift.durationMaxHours)}`;
   const end = new Date(Date.parse(shift.startAt) + shift.durationHours * 3600_000).toISOString();
@@ -51,7 +68,7 @@ export function toIso(date: string, time: string): string {
 const pad = (value: number) => String(value).padStart(2, "0");
 export const HALF_HOUR_OPTIONS = Array.from({ length: 48 }, (_, i) => `${pad(Math.floor(i / 2))}:${i % 2 ? "30" : "00"}`);
 export const HOUR_OPTIONS = Array.from({ length: 24 }, (_, i) => `${pad(i)}:00`);
-export const MAX_DURATION_HOURS = 24;
+export const MAX_DURATION_HOURS = 8; // R20: shift lengths and service hours are whole hours 1～8
 
 /** Round "HH:MM" down to the nearest option in the list (for shifts created before R11). */
 export function snapTime(time: string, step: 30 | 60): string {
@@ -77,7 +94,7 @@ export const ERROR_TEXT: Record<string, string> = {
   USE_PROMOTE: "這位志工在候補名單，請改用「遞補」",
   SHIFT_CANCELLED: "這個班次已取消",
   INVALID_STARTAT: "開始時間只能是整點或半點",
-  INVALID_DURATION: "時間長度須為 1～24 小時的整數；區間的上限要大於下限",
+  INVALID_DURATION: "時間長度須為 1～8 小時的整數；區間的上限要大於下限",
   INVALID_SIGNUPOPENSAT: "開始登記時間只能是整點",
   INVALID_SIGNUPCLOSESAT: "登記截止時間只能是整點",
   INVALID_SIGNUP_WINDOW: "開始登記與截止時間都要早於班次開始，且開始要早於截止",
@@ -88,7 +105,7 @@ export const ERROR_TEXT: Record<string, string> = {
   INVALID_CAPACITY: "名額必須是 1～500 的整數",
   INVALID_START_DATE: "請選擇新的日期",
   START_DATE_IN_PAST: "新的日期不能早於今天",
-  TOO_MANY_SHIFTS: "班次超過 100 個，無法一次複製",
+  TOO_MANY_SHIFTS: "班次數量超過上限（複製任務最多 100 個、一次建立最多 60 個、彈性時段任務最多 300 個時段）",
   INVALID_VOLUNTEER: "請先選擇志工",
   NOTHING_TO_UPDATE: "沒有需要儲存的變更",
   ALREADY_PENDING: "申請已送出，正在等待審核",
@@ -99,7 +116,22 @@ export const ERROR_TEXT: Record<string, string> = {
   NOT_PENDING: "這筆申請已經處理過了",
   ATTENDANCE_TOO_EARLY: "班次開始後才能標記出勤",
   INVALID_ATTENDANCE: "出勤狀態不正確，請重新整理",
-  INVALID_HOURS: "服務時數須為 0.5～24 小時（以半小時為單位）",
+  INVALID_HOURS: "時數須為 1～8 小時的整數",
+  // R20: flexible-time tasks
+  TASK_FULL: "任務的合計名額已滿",
+  INVALID_START_TIME: "請選擇開始時間（整點或半點）",
+  START_OUTSIDE_SLOT: "開始時間要在這個時段內，且要留足最少值勤時數",
+  CHANGE_DEADLINE_PASSED: "開始前 24 小時內無法自行修改，請聯絡管理員",
+  NOT_FLEXIBLE: "這個班次不是彈性時段",
+  INVALID_KIND: "請選擇任務類型",
+  KIND_LOCKED: "任務類型建立後不能變更",
+  INVALID_TOTAL_CAPACITY: "合計名額必須是 1～5000 的整數",
+  TOTAL_BELOW_REGISTERED: "合計名額不能少於目前已登記的人次",
+  SLOT_TOO_SHORT: "有時段比最少值勤時數還短，請先調整時段",
+  REGISTRATIONS_OUT_OF_RANGE: "有志工選的開始時間會落在時段外，請先調整他們的開始時間",
+  INVALID_ENDAT: "結束時間只能是整點或半點",
+  INVALID_SLOT: "時段長度要至少等於最少值勤時數，最多 12 小時",
+  INVALID_SLOTS: "請設定至少一個時段",
   HAS_REGISTRATIONS: "還有人登記或候補，不能刪除；請先取消他們的登記",
   UNPUBLISH_BEFORE_DELETE: "已發布的任務不能刪除，請先改回草稿或關閉",
   TOO_MANY_TO_DELETE: "資料太多，無法一次刪除",

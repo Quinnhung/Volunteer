@@ -6,18 +6,22 @@ export type ShiftLike = {
   startAt: string;
   durationHours: number;
   durationMaxHours: number | null;
-  capacity: number;
+  capacity: number | null; // R20: null = a flexible slot without its own limit
   location: string;
   note: string;
   signupOpensAt: string | null;
   signupClosesAt: string | null;
+  kind?: "fixed" | "flexible";
+  endAt?: string | null;
 };
 
+/** Fixed shift: start + length. R20 flexible slot: start (earliest arrival) + endAt, optional limit (capacity null). */
 export type ShiftPayload = {
   startAt: string;
-  durationHours: number;
-  durationMaxHours: number | null;
-  capacity: number;
+  durationHours?: number;
+  durationMaxHours?: number | null;
+  endAt?: string;
+  capacity: number | null;
   location: string;
   note: string;
   signupOpensAt: string | null;
@@ -25,15 +29,15 @@ export type ShiftPayload = {
 };
 
 type Draft = {
-  date: string; time: string; hours: number; range: boolean; maxHours: number; capacity: string; location: string; note: string;
+  date: string; time: string; endTime: string; hours: number; range: boolean; maxHours: number; capacity: string; location: string; note: string;
   opensMode: "now" | "custom"; opensDate: string; opensTime: string;
   closesMode: "none" | "custom"; closesDate: string; closesTime: string;
 };
 
-function draftFrom(shift: ShiftLike | null, defaultDate: string): Draft {
+function draftFrom(shift: ShiftLike | null, defaultDate: string, flexible: boolean): Draft {
   if (!shift) {
     return {
-      date: defaultDate, time: "09:00", hours: 3, range: false, maxHours: 4, capacity: "5", location: "", note: "",
+      date: defaultDate, time: flexible ? "08:30" : "09:00", endTime: "12:00", hours: 3, range: false, maxHours: 4, capacity: flexible ? "" : "5", location: "", note: "",
       opensMode: "now", opensDate: todayTaipei(), opensTime: "20:00",
       closesMode: "none", closesDate: addDays(defaultDate, -1), closesTime: "20:00",
     };
@@ -41,11 +45,12 @@ function draftFrom(shift: ShiftLike | null, defaultDate: string): Draft {
   const start = taipeiParts(shift.startAt);
   const opens = shift.signupOpensAt ? taipeiParts(shift.signupOpensAt) : null;
   const closes = shift.signupClosesAt ? taipeiParts(shift.signupClosesAt) : null;
+  const hours = Math.min(MAX_DURATION_HOURS, shift.durationHours);
   return {
-    date: start.date, time: snapTime(start.time, 30),
-    hours: shift.durationHours, range: shift.durationMaxHours !== null,
-    maxHours: shift.durationMaxHours ?? Math.min(MAX_DURATION_HOURS, shift.durationHours + 1),
-    capacity: String(shift.capacity), location: shift.location, note: shift.note,
+    date: start.date, time: snapTime(start.time, 30), endTime: shift.endAt ? snapTime(taipeiParts(shift.endAt).time, 30) : "12:00",
+    hours, range: shift.durationMaxHours !== null && hours < MAX_DURATION_HOURS,
+    maxHours: Math.min(MAX_DURATION_HOURS, shift.durationMaxHours ?? hours + 1),
+    capacity: shift.capacity === null ? "" : String(shift.capacity), location: shift.location, note: shift.note,
     opensMode: opens ? "custom" : "now", opensDate: opens?.date ?? todayTaipei(), opensTime: opens ? snapTime(opens.time, 60) : "20:00",
     closesMode: closes ? "custom" : "none", closesDate: closes?.date ?? addDays(start.date, -1), closesTime: closes ? snapTime(closes.time, 60) : "20:00",
   };
@@ -92,22 +97,32 @@ export default function ShiftForm(props: {
   onSubmit: (payload: ShiftPayload) => void;
   onCancel: () => void;
   feedback: ReactNode;
+  /** R20: a slot of a flexible task (earliest arrival ～ end, optional limit; hours come from the task) */
+  flexible?: { minHours: number; maxHours: number };
 }) {
-  const [d, setD] = useState<Draft>(() => draftFrom(props.initial, props.defaultDate));
+  const flexible = props.flexible ?? null;
+  const [d, setD] = useState<Draft>(() => draftFrom(props.initial, props.defaultDate, !!flexible));
   const formId = useId();
   const set = (patch: Partial<Draft>) => setD(old => ({ ...old, ...patch }));
+  const slotMinutes = (Date.parse(toIso(d.date, d.endTime)) - Date.parse(toIso(d.date, d.time))) / 60_000;
+  const slotProblem = flexible && slotMinutes < flexible.minHours * 60 ? `結束時間要比最早可到時間晚至少 ${flexible.minHours} 小時` : "";
+  const capacityProblem = flexible
+    ? d.capacity.trim() !== "" && !(Number.isInteger(Number(d.capacity)) && Number(d.capacity) >= 1) ? "時段人數上限請填 1 以上的整數，或留空表示不限" : ""
+    : "";
 
   function submit() {
-    props.onSubmit({
+    const common = {
       startAt: toIso(d.date, d.time),
-      durationHours: d.hours,
-      durationMaxHours: d.range ? d.maxHours : null,
-      capacity: Number(d.capacity),
       location: d.location,
       note: d.note,
       signupOpensAt: d.opensMode === "custom" ? toIso(d.opensDate, d.opensTime) : null,
       signupClosesAt: d.closesMode === "custom" ? toIso(d.closesDate, d.closesTime) : null,
-    });
+    };
+    if (flexible) {
+      props.onSubmit({ ...common, endAt: toIso(d.date, d.endTime), capacity: d.capacity.trim() === "" ? null : Number(d.capacity) });
+      return;
+    }
+    props.onSubmit({ ...common, durationHours: d.hours, durationMaxHours: d.range ? d.maxHours : null, capacity: Number(d.capacity) });
   }
 
   return (
@@ -116,18 +131,28 @@ export default function ShiftForm(props: {
         <label className="field">日期
           <input className="input" type="date" value={d.date} onChange={event => set({ date: event.target.value })} />
         </label>
-        <label className="field">開始時間（整點或半點）
+        <label className="field">{flexible ? "最早可到時間（整點或半點）" : "開始時間（整點或半點）"}
           <select className="input" value={d.time} onChange={event => set({ time: event.target.value })}>
             {HALF_HOUR_OPTIONS.map(option => <option key={option} value={option}>{option}</option>)}
           </select>
         </label>
+        {flexible ? (
+          <label className="field">結束時間
+            <select className="input" value={d.endTime} onChange={event => set({ endTime: event.target.value })}>
+              {HALF_HOUR_OPTIONS.map(option => <option key={option} value={option}>{option}</option>)}
+            </select>
+          </label>
+        ) : null}
       </div>
 
-      <DurationFields hours={d.hours} range={d.range} maxHours={d.maxHours} onChange={set} />
+      {flexible ? (
+        <p className="hint">志工在這個時段內自選開始時間，值勤 {flexible.minHours === flexible.maxHours ? flexible.minHours : `${flexible.minHours}～${flexible.maxHours}`} 小時（在任務設定）。</p>
+      ) : <DurationFields hours={d.hours} range={d.range} maxHours={d.maxHours} onChange={set} />}
+      {slotProblem ? <p className="feedback feedback-error">{slotProblem}</p> : null}
 
       <div className="form-grid">
-        <label className="field">名額
-          <input className="input" type="number" min={1} max={500} inputMode="numeric" value={d.capacity} onChange={event => set({ capacity: event.target.value })} />
+        <label className="field">{flexible ? "時段人數上限（選填，留空表示不限，只受任務合計名額限制）" : "名額"}
+          <input className="input" type="number" min={1} max={500} inputMode="numeric" value={d.capacity} placeholder={flexible ? "不限" : undefined} onChange={event => set({ capacity: event.target.value })} />
         </label>
         <label className="field">地點（選填，留空就用任務地點）
           <input className="input" maxLength={100} value={d.location} onChange={event => set({ location: event.target.value })} />
@@ -166,9 +191,10 @@ export default function ShiftForm(props: {
       </fieldset>
 
       <div className="actions">
-        <button className="btn btn-primary" type="button" disabled={props.busy || !d.date} onClick={submit}>{props.busy ? "儲存中…" : props.submitLabel}</button>
+        <button className="btn btn-primary" type="button" disabled={props.busy || !d.date || !!slotProblem || !!capacityProblem} onClick={submit}>{props.busy ? "儲存中…" : props.submitLabel}</button>
         <button className="btn" type="button" disabled={props.busy} onClick={props.onCancel}>取消</button>
       </div>
+      {capacityProblem ? <p className="feedback feedback-error">{capacityProblem}</p> : null}
       {props.feedback}
     </div>
   );

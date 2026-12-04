@@ -16,7 +16,29 @@ type Task = {
   upcomingShifts: number; nextShiftAt: string | null; registeredTotal: number; capacityTotal: number; waitlistTotal: number;
   // R19
   shiftCount: number; firstShiftAt: string | null; lastShiftEndAt: string | null; ended: boolean; pendingAttendance: number | null;
+  // R20: flexible-time tasks
+  kind?: "fixed" | "flexible"; totalCapacity?: number | null; minHours?: number | null; maxHours?: number | null; activeTotal?: number | null;
 };
+type KindFilter = "all" | "fixed" | "flexible";
+type TaskForm = { title: string; description: string; location: string; kind: "fixed" | "flexible"; totalCapacity: string; minHours: number; maxHours: number };
+const EMPTY_TASK: TaskForm = { title: "", description: "", location: "", kind: "fixed", totalCapacity: "10", minHours: 1, maxHours: 3 };
+const HOUR_LIST = Array.from({ length: 8 }, (_, i) => i + 1);
+const isFlexible = (task: Task) => task.kind === "flexible";
+/** request body for creating / editing a task (flexible tasks also send the total and the hour range) */
+function taskBody(form: TaskForm, creating: boolean): Record<string, unknown> {
+  const body: Record<string, unknown> = { title: form.title, description: form.description, location: form.location };
+  if (creating) body.kind = form.kind;
+  if (form.kind === "flexible") Object.assign(body, { totalCapacity: Number(form.totalCapacity), minHours: form.minHours, maxHours: form.maxHours });
+  return body;
+}
+function taskFormProblem(form: TaskForm): string {
+  if (!form.title.trim()) return "請填寫任務名稱";
+  if (form.kind !== "flexible") return "";
+  const total = Number(form.totalCapacity);
+  if (!Number.isInteger(total) || total < 1 || total > 5000) return "合計名額請填 1～5000 的整數";
+  if (form.maxHours < form.minHours) return "值勤時數的上限不能小於下限";
+  return "";
+}
 type StatusFilter = "open" | "running" | "ended" | "closed" | "all";
 type FormKind = "add" | "copy" | "edit" | "promo";
 type OpenForm = { taskId: string; kind: FormKind } | null;
@@ -31,6 +53,34 @@ const matchesStatus = (task: Task, filter: StatusFilter) =>
     : filter === "closed" ? task.status === "closed"
       : task.status === "closed" ? false
         : filter === "running" ? !task.ended : filter === "ended" ? task.ended : true;
+/** R20: hour range of a flexible task, for the slot forms */
+function flexibleOf(task: Task): { minHours: number; maxHours: number } | undefined {
+  return isFlexible(task) ? { minHours: task.minHours ?? 1, maxHours: task.maxHours ?? task.minHours ?? 1 } : undefined;
+}
+
+/** R20: total places and hour range of a flexible task */
+function FlexibleFields({ form, onChange }: { form: TaskForm; onChange: (patch: Partial<TaskForm>) => void }) {
+  return (
+    <div className="form-grid">
+      <label className="field">合計名額（整段期間的總人次；同一人來兩天算 2 人次）
+        <input className="input" type="number" min={1} max={5000} inputMode="numeric" value={form.totalCapacity} onChange={event => onChange({ totalCapacity: event.target.value })} />
+      </label>
+      <div className="field">值勤時數（志工每次值勤幾小時）
+        <span className="inline-fields">
+          <select className="input input-short" aria-label="值勤時數下限" value={form.minHours} onChange={event => { const min = Number(event.target.value); onChange({ minHours: min, maxHours: Math.max(min, form.maxHours) }); }}>
+            {HOUR_LIST.map(h => <option key={h} value={h}>{h}</option>)}
+          </select>
+          <span>～</span>
+          <select className="input input-short" aria-label="值勤時數上限" value={form.maxHours} onChange={event => onChange({ maxHours: Number(event.target.value) })}>
+            {HOUR_LIST.filter(h => h >= form.minHours).map(h => <option key={h} value={h}>{h}</option>)}
+          </select>
+          <span>小時</span>
+        </span>
+      </div>
+    </div>
+  );
+}
+
 /** "12/02～12/11" (Taiwan dates of the first shift start and the last shift end) */
 function periodText(task: Task): string {
   if (!task.firstShiftAt || !task.lastShiftEndAt) return "";
@@ -54,9 +104,10 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
   const [addMode, setAddMode] = useState<"single" | "batch">("single");
   const [multiPromo, setMultiPromo] = useState<PromoOption[] | null>(null);
   const [copyForm, setCopyForm] = useState({ title: "", date: "", firstDate: "" });
-  const [taskEdit, setTaskEdit] = useState({ title: "", description: "", location: "" });
+  const [taskEdit, setTaskEdit] = useState<TaskForm>(EMPTY_TASK);
   const [creatingTask, setCreatingTask] = useState(false);
-  const [newTask, setNewTask] = useState({ title: "", description: "", location: "" });
+  const [newTask, setNewTask] = useState<TaskForm>(EMPTY_TASK);
+  const [kindFilter, setKindFilter] = useState<KindFilter>("all");
   const [busy, setBusy] = useState(false);
   const fb = useFeedback();
 
@@ -182,7 +233,10 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
 
   function openEdit(task: Task) {
     if (toggleForm(task, "edit")) return;
-    setTaskEdit({ title: task.title, description: task.description, location: task.location });
+    setTaskEdit({
+      title: task.title, description: task.description, location: task.location, kind: isFlexible(task) ? "flexible" : "fixed",
+      totalCapacity: String(task.totalCapacity ?? 10), minHours: task.minHours ?? 1, maxHours: task.maxHours ?? 3,
+    });
     setOpenForm({ taskId: task.id, kind: "edit" });
   }
 
@@ -219,7 +273,7 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
 
   function saveTask(task: Task) {
     void run("edit-" + task.id, async () => {
-      await postJson(`/api/admin/tasks/${task.id}`, csrfToken, taskEdit);
+      await postJson(`/api/admin/tasks/${task.id}`, csrfToken, taskBody(taskEdit, false));
       await loadTasks();
       setOpenForm(null);
       return { at: "task-" + task.id, text: "已儲存任務資料" };
@@ -259,9 +313,11 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
       return parts.join("・");
     }
     if (task.firstShiftAt) parts.push(`期間 ${periodText(task)}`);
-    if (task.nextShiftAt) parts.push(`最近班次 ${formatDate(task.nextShiftAt)} ${formatTime(task.nextShiftAt)}`);
-    parts.push(task.upcomingShifts ? `之後共 ${task.upcomingShifts} 個班次` : "沒有即將到來的班次");
-    if (task.upcomingShifts) parts.push(`已登記 ${task.registeredTotal}／${task.capacityTotal}`);
+    const unit = isFlexible(task) ? "時段" : "班次";
+    if (task.nextShiftAt) parts.push(`最近${unit} ${formatDate(task.nextShiftAt)} ${formatTime(task.nextShiftAt)}`);
+    parts.push(task.upcomingShifts ? `之後共 ${task.upcomingShifts} 個${unit}` : `沒有即將到來的${unit}`);
+    if (isFlexible(task)) parts.push(`合計名額 已登記 ${task.activeTotal ?? 0}／${task.totalCapacity ?? 0} 人次・值勤 ${task.minHours === task.maxHours ? task.minHours : `${task.minHours}～${task.maxHours}`} 小時`);
+    else if (task.upcomingShifts) parts.push(`已登記 ${task.registeredTotal}／${task.capacityTotal}`);
     if (task.waitlistTotal) parts.push(`候補 ${task.waitlistTotal}`);
     return parts.join("・");
   }
@@ -272,15 +328,15 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
       return (
         <div className="stack-tight">
           <div className="segmented" role="group" aria-label="新增方式">
-            <button type="button" aria-pressed={addMode === "single"} className={addMode === "single" ? "segmented-on" : undefined} onClick={() => { fb.clear(); setAddMode("single"); }}>一個班次</button>
+            <button type="button" aria-pressed={addMode === "single"} className={addMode === "single" ? "segmented-on" : undefined} onClick={() => { fb.clear(); setAddMode("single"); }}>{isFlexible(task) ? "一個時段" : "一個班次"}</button>
             <button type="button" aria-pressed={addMode === "batch"} className={addMode === "batch" ? "segmented-on" : undefined} onClick={() => { fb.clear(); setAddMode("batch"); }}>多個日期／時段（批次）</button>
           </div>
           {addMode === "single" ? (
-            <ShiftForm key={"add-" + task.id} initial={null} defaultDate={lastShiftDate(task.id)} submitLabel="新增班次" busy={busy}
+            <ShiftForm key={"add-" + task.id} initial={null} defaultDate={lastShiftDate(task.id)} submitLabel={isFlexible(task) ? "新增時段" : "新增班次"} busy={busy} flexible={flexibleOf(task)}
               onSubmit={payload => addShift(task, payload)} onCancel={() => setOpenForm(null)}
               feedback={<Feedback state={fb.feedback} at={"add-" + task.id} />} />
           ) : (
-            <BatchShiftForm key={"batch-" + task.id} initial={null} defaultDate={lastShiftDate(task.id)} title="一次建立多個班次" busy={busy}
+            <BatchShiftForm key={"batch-" + task.id} initial={null} defaultDate={lastShiftDate(task.id)} title={isFlexible(task) ? "一次建立多個時段" : "一次建立多個班次"} busy={busy} flexible={flexibleOf(task)}
               onSubmit={payload => addShifts(task, payload)} onCancel={() => setOpenForm(null)}
               feedback={<Feedback state={fb.feedback} at={"add-" + task.id} />} />
           )}
@@ -303,8 +359,10 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
           <label className="field">地點（選填）
             <input className="input" maxLength={100} value={taskEdit.location} onChange={event => setTaskEdit({ ...taskEdit, location: event.target.value })} />
           </label>
+          {taskEdit.kind === "flexible" ? <FlexibleFields form={taskEdit} onChange={patch => setTaskEdit({ ...taskEdit, ...patch })} /> : null}
+          {taskFormProblem(taskEdit) && taskEdit.title.trim() ? <p className="feedback feedback-error">{taskFormProblem(taskEdit)}</p> : null}
           <div className="actions">
-            <button className="btn btn-primary" type="button" disabled={busy || !taskEdit.title.trim()} onClick={() => saveTask(task)}>儲存</button>
+            <button className="btn btn-primary" type="button" disabled={busy || !!taskFormProblem(taskEdit)} onClick={() => saveTask(task)}>儲存</button>
             <button className="btn" type="button" disabled={busy} onClick={() => setOpenForm(null)}>取消</button>
           </div>
           <Feedback state={fb.feedback} at={"edit-" + task.id} />
@@ -348,17 +406,18 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
     if (!task.firstShiftAt || !task.lastShiftEndAt) return false;
     return (toMs === null || Date.parse(task.firstShiftAt) < toMs) && (fromMs === null || Date.parse(task.lastShiftEndAt) > fromMs);
   };
-  const filtered = (status: StatusFilter) => tasks.filter(task => matchesStatus(task, status) && inRange(task) && (!keyword || task.title.toLowerCase().includes(keyword)));
+  const kindOk = (task: Task) => kindFilter === "all" || (kindFilter === "flexible") === isFlexible(task);
+  const filtered = (status: StatusFilter) => tasks.filter(task => matchesStatus(task, status) && kindOk(task) && inRange(task) && (!keyword || task.title.toLowerCase().includes(keyword)));
   const shown = filtered(statusFilter)
     .sort((a, b) => TASK_ORDER[a.status] - TASK_ORDER[b.status] || Number(a.ended) - Number(b.ended) || (Date.parse(b.createdAt ?? "") || 0) - (Date.parse(a.createdAt ?? "") || 0));
   const finished = tasks.filter(task => task.status !== "closed" && task.ended && task.pendingAttendance === 0);
-  const filtering = statusFilter !== "open" || !!dateFrom || !!dateTo || !!keyword;
+  const filtering = statusFilter !== "open" || kindFilter !== "all" || !!dateFrom || !!dateTo || !!keyword;
   const nowMs = Date.now();
 
   return (
     <div className="stack">
       <div className="toolbar">
-        <p className="section-intro">先建立任務，再新增班次（可一次建立多個日期）；按「發布」後志工才看得到。按「展開班次」可看名單、標出勤、代排、編輯與複製班次。</p>
+        <p className="section-intro">先建立任務（固定班次或彈性時段），再新增班次或時段（可一次建立多個日期）；按「發布」後志工才看得到。按「展開」可看名單、標出勤、代排、編輯與複製。</p>
         <div className="actions">
           <button className="btn" type="button" disabled={busy} onClick={openMultiPromo}>{multiPromo ? "收起 LINE 宣傳" : "LINE 宣傳（多個任務）"}</button>
           {finished.length > 0 ? <button className="btn" type="button" disabled={busy} onClick={() => archiveFinished(finished)}>一鍵封存已完成的任務（{finished.length}）</button> : null}
@@ -369,6 +428,13 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
       {creatingTask ? (
         <div className="form-card">
           <h3>新增任務</h3>
+          <fieldset className="field-group">
+            <legend>任務類型（建立後不能變更）</legend>
+            <label className="check"><input type="radio" name="new-task-kind" checked={newTask.kind === "fixed"} onChange={() => setNewTask({ ...newTask, kind: "fixed" })} />
+              <span><strong>固定班次</strong>：每個班次有固定的開始時間與名額，例如 14:00～17:00 4 位。</span></label>
+            <label className="check"><input type="radio" name="new-task-kind" checked={newTask.kind === "flexible"} onChange={() => setNewTask({ ...newTask, kind: "flexible" })} />
+              <span><strong>彈性時段</strong>：整個任務設合計名額，志工在時段內（例如 08:30～12:00）自選開始時間，值勤時數為一個區間。</span></label>
+          </fieldset>
           <label className="field">任務名稱
             <input className="input" maxLength={60} value={newTask.title} onChange={event => setNewTask({ ...newTask, title: event.target.value })} />
           </label>
@@ -378,16 +444,18 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
           <label className="field">地點（選填）
             <input className="input" maxLength={100} value={newTask.location} onChange={event => setNewTask({ ...newTask, location: event.target.value })} />
           </label>
+          {newTask.kind === "flexible" ? <FlexibleFields form={newTask} onChange={patch => setNewTask({ ...newTask, ...patch })} /> : null}
+          {taskFormProblem(newTask) && newTask.title.trim() ? <p className="feedback feedback-error">{taskFormProblem(newTask)}</p> : null}
           <div className="actions">
-            <button className="btn btn-primary" type="button" disabled={busy || !newTask.title.trim()} onClick={() => void run("task-new", async () => {
-              const result = await postJson("/api/admin/tasks", csrfToken, { ...newTask, status: "draft" });
+            <button className="btn btn-primary" type="button" disabled={busy || !!taskFormProblem(newTask)} onClick={() => void run("task-new", async () => {
+              const result = await postJson("/api/admin/tasks", csrfToken, { ...taskBody(newTask, true), status: "draft" });
               const id = String(result.id);
               await loadTasks();
-              setNewTask({ title: "", description: "", location: "" });
+              setNewTask(EMPTY_TASK);
               setCreatingTask(false);
               setShiftsByTask(old => ({ ...old, [id]: [] }));
               setOpenForm({ taskId: id, kind: "add" });
-              return { at: "task-" + id, text: "已建立任務（草稿）。請在下方新增班次，確認後按「發布」。" };
+              return { at: "task-" + id, text: `已建立任務（草稿）。請在下方新增${newTask.kind === "flexible" ? "時段" : "班次"}，確認後按「發布」。` };
             })}>建立任務</button>
             <button className="btn" type="button" disabled={busy} onClick={() => setCreatingTask(false)}>取消</button>
           </div>
@@ -409,10 +477,15 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
           ))}
         </div>
         <div className="filter-fields">
+          <label className="field field-inline">類型
+            <select className="input" value={kindFilter} onChange={event => setKindFilter(event.target.value as KindFilter)}>
+              <option value="all">全部類型</option><option value="fixed">固定班次</option><option value="flexible">彈性時段</option>
+            </select>
+          </label>
           <label className="field field-inline">從<input className="input" type="date" value={dateFrom} onChange={event => setDateFrom(event.target.value)} /></label>
           <label className="field field-inline">到<input className="input" type="date" min={dateFrom || undefined} value={dateTo} onChange={event => setDateTo(event.target.value)} /></label>
           <input className="input filter-search" type="search" placeholder="搜尋任務名稱" maxLength={60} value={query} onChange={event => setQuery(event.target.value)} aria-label="搜尋任務名稱" />
-          {filtering ? <button className="link-button link-small" type="button" onClick={() => { setStatusFilter("open"); setDateFrom(""); setDateTo(""); setQuery(""); }}>清除篩選</button> : null}
+          {filtering ? <button className="link-button link-small" type="button" onClick={() => { setStatusFilter("open"); setKindFilter("all"); setDateFrom(""); setDateTo(""); setQuery(""); }}>清除篩選</button> : null}
         </div>
       </div>
 
@@ -433,6 +506,7 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
               <span className="chips">
                 {task.ended && task.status !== "closed" ? <StatusChip tone="gray">已結束</StatusChip> : null}
                 {(task.pendingAttendance ?? 0) > 0 ? <StatusChip tone="amber">待確認出勤 {task.pendingAttendance} 人</StatusChip> : null}
+                {isFlexible(task) ? <StatusChip tone="blue">彈性時段</StatusChip> : null}
                 <StatusChip tone={TASK_TONE[task.status]}>{TASK_STATUS[task.status]}</StatusChip>
               </span>
             </div>
@@ -447,14 +521,14 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
               <button className="btn" type="button" disabled={busy} onClick={() => openEdit(task)}>編輯任務</button>
               {task.status !== "closed" ? <button className="btn btn-danger" type="button" disabled={busy} onClick={() => setTaskStatus(task, "closed")}>關閉封存</button> : null}
               <span className="actions-spacer" />
-              <button className="btn" type="button" disabled={busy} onClick={() => void toggleExpand(task)}>{isOpen ? "收起班次 ▲" : `展開班次（${task.upcomingShifts}）▼`}</button>
+              <button className="btn" type="button" disabled={busy} onClick={() => void toggleExpand(task)}>{isOpen ? `收起${isFlexible(task) ? "時段" : "班次"} ▲` : `展開${isFlexible(task) ? "時段" : "班次"}（${task.upcomingShifts}）▼`}</button>
             </div>
             <Feedback state={fb.feedback} at={"task-" + task.id} />
             {inlineForm(task)}
             {isOpen ? (
               <div className="task-shifts">
                 {!all ? <p className="hint">載入班次中…</p> : upcoming.length === 0 ? <p className="hint">沒有即將到來或最近 7 天內的班次</p> : upcoming.map(shift => (
-                  <AdminShiftCard key={shift.id} taskId={task.id} shift={shift} ctl={ctl} defaultDate={lastShiftDate(task.id)} afterChange={afterShiftChange(task.id)} />
+                  <AdminShiftCard key={shift.id} taskId={task.id} shift={shift} ctl={ctl} defaultDate={lastShiftDate(task.id)} afterChange={afterShiftChange(task.id)} flexible={flexibleOf(task)} />
                 ))}
                 {past.length > 0 ? (
                   <button className="link-button" type="button" onClick={() => setShowPast(old => ({ ...old, [task.id]: !pastOpen }))}>
@@ -462,7 +536,7 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
                   </button>
                 ) : null}
                 {pastOpen ? past.map(shift => (
-                  <AdminShiftCard key={shift.id} taskId={task.id} shift={shift} ctl={ctl} defaultDate={lastShiftDate(task.id)} afterChange={afterShiftChange(task.id)} />
+                  <AdminShiftCard key={shift.id} taskId={task.id} shift={shift} ctl={ctl} defaultDate={lastShiftDate(task.id)} afterChange={afterShiftChange(task.id)} flexible={flexibleOf(task)} />
                 )) : null}
               </div>
             ) : null}
