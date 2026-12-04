@@ -1,4 +1,4 @@
-# Claude 交接：Volunteer Flow Sync 技術審查（2026-12-04 更新：PR #15（R16）已合併；R17 公告改版與問題回報已發出；R15～R17 待實測 Runbook §22～§24）
+[# Claude 交接：Volunteer Flow Sync 技術審查（2026-12-04 更新：PR #15（R16）已合併；R17 公告改版與問題回報已發出；R15～R17 待實測 Runbook §22～§24）
 
 給下一個 Claude 對話：開始時先讀本文件，再到 GitHub 確認最新狀態（不要假設本文件之後狀態未變）。
 
@@ -110,3 +110,4 @@
 14. 試營運後：視回饋調整；未做的有相簿瀏覽、Audit Log 查閱介面、LINE 推播（非 V1）。出勤、公告與管理功能。開始前要問使用者出勤狀態與統計口徑（PRD 第 8 節）。
 15. 歷史紀錄：R05～R07 細節見 `claude/prompts/`；PR #5（c75d2c7）、#6（db3d551）、#7（2449c35）皆已合併。殘留小問題：上傳清單取消後重選同檔會有重複 React key（Phase 4 處理）。
 16. 可考慮把模擬測試放進 repo（tests/），讓審查更可重現。
+](https://volunteer-flow-sync.q-7e3.workers.dev/#news)
