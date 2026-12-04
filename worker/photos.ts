@@ -312,35 +312,96 @@ function uploadItem(id: string, v: Meta, admin: boolean) {
 function byNewest(a: Record<string, unknown>, b: Record<string, unknown>): number {
   return (Date.parse(String(b.uploadedAt ?? "")) || 0) - (Date.parse(String(a.uploadedAt ?? "")) || 0);
 }
-/** The caller's own completed uploads, plus their file-name code and whether Drive is ready. */
+
+// R15 (2026-12-04): filters and search for upload lists. The list is filtered here (not in the browser) so a search
+// covers every upload, not only the first page. Only single-field queries are used, so no composite index is needed.
+export const LIST_PAGE = 30;
+const LIST_MAX = 500;
+const MINE_SCAN = 2000;
+const ALL_SCAN = 5000;
+const LIST_FIELDS = ["fileName", "originalFileName", "kind", "sizeBytes", "date", "uploadedAt"];
+export type ListQuery = { date: string; kind: "" | "photo" | "video"; q: string; uploader: string; limit: number };
+
+/** date = YYYY-MM-DD (one day) or YYYY-MM (whole month); kind = photo|video; q = search text; uploader = file-name code. */
+export function parseListQuery(raw: string): ListQuery {
+  const params = new URL(raw).searchParams;
+  const date = params.get("date") ?? "";
+  const kind = params.get("kind") ?? "";
+  const uploader = (params.get("uploader") ?? "").toUpperCase();
+  const limit = Number(params.get("limit") ?? "");
+  return {
+    date: /^\d{4}-\d{2}(-\d{2})?$/.test(date) ? date : "",
+    kind: kind === "photo" || kind === "video" ? kind : "",
+    q: Array.from((params.get("q") ?? "").trim().toLowerCase()).slice(0, 50).join(""),
+    uploader: /^[A-Z0-9-]{1,12}$/.test(uploader) ? uploader : "",
+    limit: Number.isInteger(limit) && limit > 0 ? Math.min(limit, LIST_MAX) : LIST_PAGE,
+  };
+}
+
+/** Filter, count and page a list of uploads; date and uploader choices are counted over the whole list. */
+export function filterUploads(rows: Array<Record<string, unknown>>, query: ListQuery, admin: boolean) {
+  const text = (row: Record<string, unknown>) => [row.fileName, row.originalFileName, ...(admin ? [row.uploaderName, row.uploaderCode] : [])]
+    .map((value) => String(value ?? "").toLowerCase()).join("\n");
+  const matched = rows.filter((row) => {
+    const date = String(row.date ?? "");
+    if (query.date && !(query.date.length === 7 ? date.startsWith(query.date + "-") : date === query.date)) return false;
+    if (query.kind && row.kind !== query.kind) return false;
+    if (admin && query.uploader && String(row.uploaderCode ?? "").toUpperCase() !== query.uploader) return false;
+    return !query.q || text(row).includes(query.q);
+  }).sort(byNewest);
+  const dateCounts = new Map<string, number>();
+  for (const row of rows) {
+    const date = String(row.date ?? "");
+    if (date) dateCounts.set(date, (dateCounts.get(date) ?? 0) + 1);
+  }
+  const result: Record<string, unknown> = {
+    items: matched.slice(0, query.limit),
+    total: matched.length,
+    all: rows.length,
+    dates: [...dateCounts].sort((a, b) => (a[0] < b[0] ? 1 : -1)).map(([date, count]) => ({ date, count })),
+  };
+  if (admin) {
+    const people = new Map<string, { code: string; name: string; count: number; latest: number }>();
+    for (const row of rows) {
+      const code = String(row.uploaderCode ?? "").toUpperCase();
+      if (!code) continue;
+      const at = Date.parse(String(row.uploadedAt ?? "")) || 0;
+      const entry = people.get(code) ?? { code, name: "", count: 0, latest: -1 };
+      entry.count += 1;
+      if (at >= entry.latest) { entry.latest = at; entry.name = String(row.uploaderName ?? ""); }
+      people.set(code, entry);
+    }
+    result.uploaders = [...people.values()]
+      .sort((a, b) => a.name.localeCompare(b.name, "zh-Hant") || a.code.localeCompare(b.code))
+      .map(({ code, name, count }) => ({ code, name, count }));
+  }
+  return result;
+}
+
+/** The caller's own completed uploads (filtered and paged), plus their file-name code and whether Drive is ready. */
 async function listMine(request: Request, env: Env): Promise<Response> {
   const a = await auth(request, env); if (isAuth(a)) return a;
   const [docs, integration] = await Promise.all([
-    runQuery(a.ctx, "photoUploads", { filters: [{ field: "uploadedBy", op: "EQUAL", value: a.userSub }], limit: 1000 }),
+    runQuery(a.ctx, "photoUploads", { filters: [{ field: "uploadedBy", op: "EQUAL", value: a.userSub }], limit: MINE_SCAN, select: LIST_FIELDS }),
     getDocument(a.ctx, INTEGRATION_PATH),
   ]);
   const drive = fromFields(integration.fields);
-  const items = docs.map((doc) => uploadItem(doc.id, fromFields(doc.fields), false)).sort(byNewest);
+  const rows = docs.map((doc) => uploadItem(doc.id, fromFields(doc.fields), false));
   return json({
-    items: items.slice(0, 300), total: items.length, uploaderCode: uploaderCode(a.caller), photoMaxBytes: PHOTO_MAX_BYTES,
+    ...filterUploads(rows, parseListQuery(request.url), false),
+    uploaderCode: uploaderCode(a.caller), photoMaxBytes: PHOTO_MAX_BYTES,
     driveConnected: integration.exists && drive.status === "connected" && typeof drive.folderId === "string" && drive.folderId !== "",
   });
 }
-/** Everyone's uploads for admins, newest first, with uploader name and code. */
+/** Everyone's uploads for admins (filtered and paged), with uploader name and code. */
 async function listAll(request: Request, env: Env): Promise<Response> {
   const ctx = await getFirestoreContext(env);
   const caller = await getCaller(request, env, ctx);
   if (!caller) return json({ error: "LOGIN_REQUIRED" }, 401);
   if (!caller.adminRole) return json({ error: "FORBIDDEN" }, 403);
-  const date = url_date(request.url);
-  const filters = date ? [{ field: "date", op: "EQUAL" as const, value: date }] : [];
-  const docs = await runQuery(ctx, "photoUploads", { filters, limit: 5000 });
-  const items = docs.map((doc) => uploadItem(doc.id, fromFields(doc.fields), true)).sort(byNewest);
-  return json({ items: items.slice(0, 500), total: items.length });
-}
-function url_date(raw: string): string {
-  const value = new URL(raw).searchParams.get("date") ?? "";
-  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : "";
+  const docs = await runQuery(ctx, "photoUploads", { limit: ALL_SCAN, select: [...LIST_FIELDS, "uploaderName", "uploaderCode", "driveFileId"] });
+  const rows = docs.map((doc) => uploadItem(doc.id, fromFields(doc.fields), true));
+  return json(filterUploads(rows, parseListQuery(request.url), true));
 }
 export async function handlePhotoRequest(request: Request, env: Env, url: URL): Promise<Response | null> {
   if (url.pathname === "/api/photos/mine" || url.pathname === "/api/admin/photos") {
