@@ -48,7 +48,7 @@ export default function Reports({ csrfToken }: { csrfToken: string }) {
           <button className="btn btn-primary" type="button" disabled={busy || !status?.driveConnected} onClick={() => void sync()}>{busy ? "同步中…" : "立即同步"}</button>
         </div>
         <Feedback state={fb.feedback} at="sync" />
-        {status && !status.driveConnected ? <p className="hint">請超級管理員先到「雲端硬碟」分頁連線 Google Drive。</p> : null}
+        {status && !status.driveConnected ? <p className="hint">請超級管理員先到「系統設定」分頁連線 Google Drive。</p> : null}
       </article>
       <article className="card">
         <div className="card-head"><strong>試算表裡有什麼</strong></div>
