@@ -109,6 +109,9 @@ super_admin 只能在 Firebase 主控台建立或調整。一般管理員（admi
 | status | string | draft / published / closed（draft 志工看不到） |
 | publishedAt | timestamp | 發布時間 |
 | createdBy | string | 管理員 LINE sub |
+| copiedFrom | string | 複製來源任務 ID，可選 |
+| durationHours | number | 時間長度，1～24 整數小時 |
+| durationMaxHours | number | 時間長度上限，區間時才有，否則為 null |
 | createdAt / updatedAt | timestamp | 建立及更新時間 |
 
 ### 3.6 shifts/{shiftId}
@@ -116,18 +119,20 @@ super_admin 只能在 Firebase 主控台建立或調整。一般管理員（admi
 | 欄位 | 型別 | 說明 |
 |---|---|---|
 | taskId | string | 所屬任務 |
-| startAt | timestamp | 開始時間 |
-| endAt | timestamp | 結束時間 |
+| startAt | timestamp | 開始時間（整點或半點）|
+| endAt | timestamp | 開始時間＋最長時間長度（由後端計算）|
 | capacity | number | 名額上限 |
 | registeredCount | number | 正式報名人數（status active） |
 | status | string | open / closed / cancelled |
-| signupOpensAt | timestamp | 開放報名時間（可選，留空則不限制） |
-| signupClosesAt | timestamp | 報名截止時間（可選，留空則不限制） |
+| signupOpensAt | timestamp | 開放報名時間（可選，整點；留空則不限制） |
+| signupClosesAt | timestamp | 報名截止時間（可選，整點；留空則不限制） |
 | waitlistCount | number | 候補人數 |
 | location | string | 班次地點，可留空 |
 | note | string | 班次說明，例如集合時間 |
 | createdBy | string | 建立者 LINE sub |
 | createdAt / updatedAt | timestamp | 建立及更新時間 |
+
+R11 之前建立的班次沒有 durationHours／durationMaxHours，由 startAt 與 endAt 換算。
 
 ### 3.7 registrations/{shiftId}__{lineSub}
 
