@@ -97,14 +97,15 @@
 ## Phase 1 — 正式登入、申請與審核
 
 - [x] 實作正式 Session、登出及 Session 撤銷（2026-12-03 實測通過）。
-- [ ] 建立 users、volunteerApplications、volunteers、admins。
+- [x] 建立 users、volunteerApplications、volunteers、admins。
 - [x] 完成第一位 super_admin 初始化（Firebase 主控台手動程序，2026-12-03）。
-- [ ] 志工自行提交申請，預設 pending（R08 實作，待實測）。
-- [ ] 管理員審核、核准及拒絕（R08 實作，待實測）。
+- [x] 志工自行提交申請，預設 pending（2026-12-03 實測通過）。
+- [x] 管理員審核、核准及拒絕（2026-12-03 實測通過）。
 - [ ] 建立不同角色的首頁及 API 權限。
-- [ ] 完成待審帳號越權測試。
-- [ ] 完成 CSRF / Origin 檢查、登入速率限制及 Session 安全測試。
-- [ ] 靜態資產安全標頭（public/_headers：CSP、frame-ancestors、Referrer-Policy 等）
+- [x] 完成待審帳號越權測試（Claude 模擬測試通過，2026-12-03）。
+- [x] 完成 CSRF / Origin 檢查及 Session 安全測試（登入速率限制暫不實作，見 D-023）。
+- [ ] 靜態資產安全標頭（public/_headers：CSP、frame-ancestors、Referrer-Policy 等）（R09 實作，待實測）
+- [ ] super_admin 指定與停用一般管理員（R09 實作，待實測）。
 - [ ] 評估字型載入方式（目前 styles.css 以 @import 載入 Google Fonts）
 
 ## Phase 2 — 任務、班次與先搶先贏排班

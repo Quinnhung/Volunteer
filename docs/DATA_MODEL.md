@@ -90,12 +90,14 @@
 |---|---|---|
 | lineSub | string | 管理員 LINE 身分鍵 |
 | role | string | super_admin / admin |
-| permissions | array | 如需細分權限，明確列出 |
 | status | string | active / disabled |
 | grantedAt | timestamp | 授權時間 |
-| grantedBy | string | 授權者 |
+| grantedBy | string | 授權者 LINE sub；手動建立者為 `manual-console` |
+| revokedAt | timestamp | 停用時間 |
+| revokedBy | string | 停用者 LINE sub |
+| updatedAt | timestamp | 更新時間 |
 
-第一位 super_admin 由安全的初始化程序建立。不可讓任意使用者自行新增管理員文件。
+super_admin 只能在 Firebase 主控台建立或調整。一般管理員（admin）由 super_admin 在網站「管理員設定」指定或停用；停用時保留文件並將 status 改為 disabled。
 
 ### 3.5 tasks/{taskId}
 

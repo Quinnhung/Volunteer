@@ -10,7 +10,8 @@
 
 - 技術審查與技術指示：Claude。指示文件放在 `main` 分支的 `claude/` 資料夾，依 R01、R02… 編號；每次工作由專案擁有者轉貼 Claude 提供的完整 prompt。
 - 專案擁有者只把檔案上傳到 `claude/`；需要搬移或複製到其他位置時，由小G依 prompt 執行。
-- 小G 負責修改程式與文件、commit 及 PR；完成後在對應 PR 留言回報。
+- 小G 負責依指示更新文件、commit 及 PR；完成後在對應 PR 留言回報。
+- 自 R09 起，程式由 Claude 撰寫並完成建置與測試，專案擁有者上傳到 `claude/`，小G以 blob SHA 搬到分支並更新文件；小G不得改寫 Claude 提供的程式檔。
 - 專案擁有者負責決策、後台操作、上傳 Claude 提供的檔案及合併 PR。
 
 ## 一、專案目標
@@ -33,7 +34,7 @@
 
 - Repository：`https://github.com/Quinnhung/Volunteer`
 - Default branch：`main`
-- 開發分支：`phase-1/applications`
+- 開發分支：`phase-1/admin-security`
 - 前端：React + Vite + TypeScript
 - Hosting / API：Cloudflare Workers + Static Assets，單一 Worker 同時提供 SPA 與 `/api/*`
 - 身分：LINE Login v2.1 / OpenID Connect
@@ -110,7 +111,7 @@ Callback：
 
 ## 五、下一步工作
 
-Phase 0 已完成。R08 志工申請與審核已實作，待 Claude 審查與實測。
+R09 管理員設定與安全標頭待實測；之後進入 Phase 2（任務、班次與排班）。
 
 後續工作請依 Claude 最新指示執行；不要自行推測 Phase 1 的資料結構或業務規則。Firestore 實測結果與測試方式見 `docs/FIRESTORE_POC.md`。測試端點平時保持關閉，任何重新測試完成後都必須立即關閉。
 ## 六、交接時必須遵守
