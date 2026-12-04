@@ -1,4 +1,4 @@
-# Claude 交接：Volunteer Flow Sync 技術審查（2026-12-04 更新：PR #13 已合併；R15 已發出，含文件整理）
+# Claude 交接：Volunteer Flow Sync 技術審查（2026-12-04 更新：PR #14（R15）複查通過待合併；R16 已發出，需先合併 PR #14）
 
 給下一個 Claude 對話：開始時先讀本文件，再到 GitHub 確認最新狀態（不要假設本文件之後狀態未變）。
 
@@ -94,6 +94,14 @@
    - 15 個檔案（6 程式＋9 文件，**R15 起文件也由 Claude 寫，小G 只依 SHA 搬**；完整 SHA 見 R15.md）：worker/firestore.ts（runQuery 加 select 投影）、worker/photos.ts（parseListQuery／filterUploads：q、date＝YYYY-MM-DD 或 YYYY-MM、kind、uploader、limit 預設 30 最多 500；回 items/total/all/dates，管理員另回 uploaders；志工掃 2,000 筆、管理員 5,000 筆）、src/App.tsx（首頁單卡片；登入後細標題列；≥900px 左側分組選單 TAB_GROUPS，手機可滑動分頁列；離線才顯示提示列；頁尾移除）、src/PhotoUpload.tsx（上傳邏輯未動，清單改用 UploadList）、新增 src/UploadList.tsx（搜尋 300ms 延遲、日期依月份分組、類型、上傳者、顯示更多）、src/styles.css（刪除舊 hero／login／workspace／tab 樣式）、README、docs 8 份（PR #13 待修 10 項全部改寫入原章節、§19～§21 記結果、新增 §22、D-040、D-041、DEV LOG §23）。
    - 驗證：npm 10.9.2 ci／build／dry-run；8 組 470 項（photos 70→91，舊程式跑新檢查會失敗）；headless Chrome 390×844、375×667、1366×768：手機登入按鈕底部 271px，內容從 105px 開始（原約 300），電腦內容從 81px；側欄捲動固定；篩選參數正確。腳本 /home/claude/scripts/ui_r15_shell.py、ui_r15_photos.py（需 wrangler 相容日期暫改 2026-11-30，vite preview 重建後要重啟）。
    - 小G回報後：確認 15 個 SHA、main 基準 14 檔維持 R14 值、claude/ 未動；build＋8 組測試；試合併；合併後請使用者照 Runbook §22 實測（手機＋電腦）。
-12. 試營運後：視回饋調整；未做的有相簿瀏覽、Audit Log 查閱介面、LINE 推播（非 V1）。出勤、公告與管理功能。開始前要問使用者出勤狀態與統計口徑（PRD 第 8 節）。
-13. 歷史紀錄：R05～R07 細節見 `claude/prompts/`；PR #5（c75d2c7）、#6（db3d551）、#7（2449c35）皆已合併。殘留小問題：上傳清單取消後重選同檔會有重複 React key（Phase 4 處理）。
-14. 可考慮把模擬測試放進 repo（tests/），讓審查更可重現。
+   - **PR #14（@ 330ec15，分支 phase-3/pilot-ui，main 基準 08c913c）複查通過**：除 claude/ 外與本機 local-r15 完全相同、claude/ 未動。已請使用者合併（R15 尚未實測，與 R16 一起測）。
+12. **R16 已發出**（`claude/prompts/R16.md`，新分支 phase-3/menu-roster，**前提：PR #14 先合併**；本機 local-r16 commit cf92948 以 PR #14 330ec15 為基準，未推）。使用者要求：選單依「志工操作／管理員／超級管理員」分隔；志工名冊與申請審核合併、點一下修改（志工編號模式）、不能修改的用另一色粗體；超級管理員功能集中一個分頁。
+   - 只改前端（後端不動，測試仍 470 項）：12 個檔案（src/App.tsx、VolunteerRoster.tsx、styles.css、scheduleFormat.ts、Reports.tsx＋7 份文件）並刪除 src/ApplicationReview.tsx（Git Data API tree sha:null）。完整 SHA 見 R16.md。
+   - App.tsx：TabKey 去掉 review/accounts/drive、新增 system（「系統設定」= AdminAccounts＋DrivePanel 兩個 .settings-section）；TAB_GROUPS 志工操作／管理員／超級管理員；TAB_ALIAS review→roster、accounts/drive→system；Drive OAuth 回來改 #system；管理員載入 /api/admin/applications?status=pending 顯示 .nav-badge。
+   - VolunteerRoster.tsx：同時讀 /api/admin/volunteer-roster 與 /api/admin/applications?status=all，列出 pending（最前）→志工→rejected；篩選 待審核／啟用中／已停權／未通過／全部（有待審核時預設待審核）；核准、拒絕（填原因再確定）；姓名／志工編號 .cell-edit 點一下就地編輯（Enter 存、Esc 取消）；系統資料 .cell-fixed（#2a4a6e 粗體）；手機 ≤640px 每人一張卡片（td data-label）；onChanged→refreshMe＋refreshPending。
+   - 文件：D-020／D-021／D-035／D-040 補充、新增 D-042、D-043；PRD 5.2；Runbook §22 選單列更新、新增 §23；DEV LOG §24；ROADMAP、README、HANDOFF_PROMPT。
+   - 驗證：ci／build／dry-run；8 組 470 項；headless（ui_r16.py）1366×768＋390×844：分組、徽章 2→1→0、核准／拒絕 POST 內容、Enter 改名、Esc、重複編號錯誤、手機按鈕在畫面內（scrollWidth 390）、#review／#drive 導向、志工只看到 4 個項目且無組名。
+   - 小G回報後：確認 12 個 SHA、ApplicationReview.tsx 已刪、其他檔案與 main 相同；build＋8 組測試；試合併；合併後請使用者照 Runbook §22＋§23 實測。
+13. 試營運後：視回饋調整；未做的有相簿瀏覽、Audit Log 查閱介面、LINE 推播（非 V1）。出勤、公告與管理功能。開始前要問使用者出勤狀態與統計口徑（PRD 第 8 節）。
+14. 歷史紀錄：R05～R07 細節見 `claude/prompts/`；PR #5（c75d2c7）、#6（db3d551）、#7（2449c35）皆已合併。殘留小問題：上傳清單取消後重選同檔會有重複 React key（Phase 4 處理）。
+15. 可考慮把模擬測試放進 repo（tests/），讓審查更可重現。
