@@ -106,8 +106,7 @@ super_admin 只能在 Firebase 主控台建立或調整。一般管理員（admi
 | title | string | 任務名稱 |
 | description | string | 任務說明 |
 | location | string | 地點 |
-| category | string | 任務類型 |
-| status | string | draft / published / closed / archived |
+| status | string | draft / published / closed（draft 志工看不到） |
 | publishedAt | timestamp | 發布時間 |
 | createdBy | string | 管理員 LINE sub |
 | createdAt / updatedAt | timestamp | 建立及更新時間 |
@@ -120,10 +119,14 @@ super_admin 只能在 Firebase 主控台建立或調整。一般管理員（admi
 | startAt | timestamp | 開始時間 |
 | endAt | timestamp | 結束時間 |
 | capacity | number | 名額上限 |
-| registeredCount | number | 有效報名數 |
-| status | string | open / closed / cancelled / completed |
-| signupOpensAt | timestamp | 開放報名時間（可選） |
-| signupClosesAt | timestamp | 報名截止時間（可選） |
+| registeredCount | number | 正式報名人數（status active） |
+| status | string | open / closed / cancelled |
+| signupOpensAt | timestamp | 開放報名時間（可選，留空則不限制） |
+| signupClosesAt | timestamp | 報名截止時間（可選，留空則不限制） |
+| waitlistCount | number | 候補人數 |
+| location | string | 班次地點，可留空 |
+| note | string | 班次說明，例如集合時間 |
+| createdBy | string | 建立者 LINE sub |
 | createdAt / updatedAt | timestamp | 建立及更新時間 |
 
 ### 3.7 registrations/{shiftId}__{lineSub}
@@ -135,11 +138,15 @@ super_admin 只能在 Firebase 主控台建立或調整。一般管理員（admi
 | shiftId | string | 班次 ID |
 | taskId | string | 任務 ID |
 | volunteerSub | string | 志工 LINE sub |
-| status | string | active / cancelled |
+| realName | string | 報名當下的志工姓名 |
+| status | string | active / waitlisted / cancelled |
 | source | string | volunteer / admin |
 | registeredAt | timestamp | 報名時間 |
 | cancelledAt | timestamp | 取消時間（可選） |
-| managedBy | string | 代排或異動管理員（可選） |
+| waitlistedAt | timestamp | 加入候補時間，可選 |
+| cancelledBy | string | 取消者 LINE sub，可選 |
+| updatedAt | timestamp | 更新時間 |
+| managedBy | string | 遞補、代排或取消的管理員 LINE sub（可選） |
 
 ### 3.8 attendance/{shiftId}__{lineSub}
 
@@ -257,11 +264,12 @@ Drive Session URI 視為敏感資料，只能由 Worker 存取，禁止回傳前
 | parentFolderId | string | 主資料夾 ID |
 | createdAt | timestamp | 建立時間 |
 
-## 4. 重要索引（待實作時確認）
+## 4. 查詢與索引
 
-- shifts：status + startAt
-- registrations：volunteerSub + status + startAt（如需時間衝突檢查，可調整資料模型）
-- registrations：shiftId + status
+目前所有查詢都只用單一欄位條件（shifts.endAt、shifts.taskId、registrations.volunteerSub、registrations.shiftId、volunteers.status），排序在 Worker 內完成，Firestore 自動建立的單欄位索引即可，不需要建立複合索引。日後若改用多欄位條件或排序，再依 Firestore 錯誤訊息建立複合索引。
+
+以下索引項目待各功能實作時確認：
+
 - attendance：volunteerSub + recordedAt
 - photoUploads：taskId + uploadedAt
 - announcements：status + publishedAt
@@ -282,6 +290,10 @@ Drive Session URI 視為敏感資料，只能由 Worker 存取，禁止回傳前
 ### 管理員代排
 - 使用相同容量檢查及交易流程。
 - 記錄操作來源及管理員身份。
+
+### 候補與遞補
+- 加入候補只增加 `waitlistCount`；遞補須有空位，並在同一 transaction 內把 `waitlistCount` 減 1、`registeredCount` 加 1。
+- 有人取消時不自動遞補。
 
 ## 6. 個資與保存期限
 

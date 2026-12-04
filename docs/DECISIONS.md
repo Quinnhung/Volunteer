@@ -186,7 +186,7 @@
 
 ## D-021：管理員設定
 
-- 狀態：Accepted（R09 實作，待實測）
+- 狀態：Accepted（2026-12-04 實測：super_admin 端指定與停用通過；第二帳號畫面由 Claude 模擬測試驗證）
 - 只有 `super_admin` 可以指定或停用一般管理員（`admin`）。候選人為所有登入過網站的帳號，不限志工。
 - 操作者不能變更自己，也不能在網站變更任何 `super_admin`；`super_admin` 只能在 Firebase 主控台調整。
 - 停用時將 `admins` 文件 `status` 改為 `disabled`，並記錄 `revokedAt`／`revokedBy`，不刪除文件；停用後立即失去權限。
@@ -194,7 +194,7 @@
 
 ## D-022：靜態頁面安全標頭
 
-- 狀態：Accepted（R09 實作，待實測）
+- 狀態：Accepted（2026-12-04 實測通過）
 - 以 `public/_headers` 對所有靜態頁面加上 `Content-Security-Policy`（只允許本站程式、本站與 Google Fonts 樣式字型，禁止被嵌入框架）、`X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: strict-origin-when-cross-origin`、`Permissions-Policy`、`Strict-Transport-Security`。
 - `_headers` 只作用於靜態資源，Worker 產生的 API 回應不受影響（API 已自行設定 `no-store` 與 `nosniff`）。
 - 之後若改為自架字型，可把 Google Fonts 從 CSP 移除。
@@ -204,3 +204,29 @@
 - 狀態：Accepted
 - 登入完全透過 LINE OAuth，網站沒有密碼可被暴力猜測；callback 必須同時通過簽章 state Cookie、PKCE 與 LINE 的 ID Token 驗證，才會寫入資料庫；Cloudflare 本身提供 DDoS 防護。
 - 若日後出現大量異常登入或改為自訂網域，再評估 Cloudflare Rate Limiting 規則。
+
+
+## D-024：先搶先贏報名與名額交易
+
+- 狀態：Accepted（R10 實作，待實測）
+- 報名、取消、遞補、代排、改名額都在同一個 Firestore transaction 內讀取班次、任務、報名與志工文件後寫入；班次的 `registeredCount`／`waitlistCount` 與報名文件一起更新。
+- 報名文件 ID 固定為 `{shiftId}__{lineSub}`，同一人同一班次只有一份；交易衝突自動重試最多 4 次，仍失敗回傳 `503 BUSY_TRY_AGAIN` 請使用者再試。
+- 只有 status 為 `active` 的志工可以報名；任務須為 `published`、班次須為 `open` 且尚未開始。
+
+## D-025：時間重疊與取消期限
+
+- 狀態：Accepted（2026-12-04 專案擁有者確認）
+- 同一志工可報名時間重疊的班次，系統不檢查。
+- 志工可自行取消正式報名到班次開始前 24 小時，候補可自行取消到班次開始；之後只能由管理員取消。管理員可隨時取消任何報名。
+
+## D-026：候補與手動遞補
+
+- 狀態：Accepted（2026-12-04 專案擁有者確認）
+- 名額滿時志工可選擇加入候補（status `waitlisted`）；有人取消時不自動遞補，由管理員在「名單與代排」手動遞補，遞補仍須有空位。
+- 管理員也可從所有已核准志工中代為報名（source `admin`），名額滿時同樣被擋；代排、遞補、管理員取消都寫入 `auditLogs`。
+
+## D-027：班次報名時間
+
+- 狀態：Accepted（2026-12-04 專案擁有者確認）
+- 每個班次可各自設定 `signupOpensAt` 與 `signupClosesAt`（都可留空）；留空代表任務發布後就開放、截止到班次開始。
+- 兩者都必須早於班次開始，且開放早於截止；後台輸入以台灣時間（+08:00）為準；班次長度最長 7 天，名額 1～500。
