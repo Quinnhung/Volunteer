@@ -1,32 +1,62 @@
 import { useCallback, useEffect, useState } from "react";
+import type { KeyboardEvent } from "react";
 import { Feedback, StatusChip, useFeedback } from "./Feedback";
 import { errorOf, getJson, postJson } from "./scheduleFormat";
 
+// R16 (2026-12-04): volunteer roster and application review in one table.
+// Editable cells (name, volunteer number) are edited in place with one click; read-only data is shown in dark-blue bold.
 type Member = {
   id: string; realName: string; displayName: string; status: "active" | "suspended";
   approvedAt: string | null; lastLoginAt: string | null; presentCount: number; serviceHours: number; isSelf: boolean;
   volunteerCode: string; autoCode: string;
 };
-type Filter = "active" | "suspended" | "all";
+type Application = {
+  id: string; realName: string; displayName: string; status: "pending" | "approved" | "rejected";
+  appliedAt: string | null; reviewedAt: string | null; reviewNote: string; rejectedCount: number;
+};
+type Status = "pending" | "active" | "suspended" | "rejected";
+type Row = { key: string; id: string; status: Status; name: string; displayName: string; member?: Member; application?: Application };
+type Filter = Status | "all";
+type Editing = { key: string; field: "name" | "code"; value: string };
 
+const FILTERS: Array<[Filter, string]> = [["pending", "待審核"], ["active", "啟用中"], ["suspended", "已停權"], ["rejected", "未通過"], ["all", "全部"]];
 const day = (value: string | null) => value ? new Date(value).toLocaleDateString("zh-TW", { timeZone: "Asia/Taipei" }) : "—";
 
-/** Volunteer roster for admins: search, suspend / restore, correct names, see service totals. */
-export default function VolunteerRoster({ csrfToken }: { csrfToken: string }) {
-  const [items, setItems] = useState<Member[]>([]);
+/** Roster + applications for admins. `onChanged` refreshes the page (roles, pending count) after a review. */
+export default function VolunteerRoster({ csrfToken, onChanged }: { csrfToken: string; onChanged: () => Promise<void> }) {
+  const [rows, setRows] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<Filter>("active");
-  const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
-  const [coding, setCoding] = useState<{ id: string; code: string } | null>(null);
+  const [filter, setFilter] = useState<Filter | null>(null);
+  const [editing, setEditing] = useState<Editing | null>(null);
+  const [rejecting, setRejecting] = useState<{ key: string; note: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const fb = useFeedback();
 
   const load = useCallback(async () => {
     try {
-      setItems((await getJson<{ items: Member[] }>("/api/admin/volunteer-roster")).items);
+      const [roster, applications] = await Promise.all([
+        getJson<{ items: Member[] }>("/api/admin/volunteer-roster"),
+        getJson<{ items: Application[] }>("/api/admin/applications?status=all"),
+      ]);
+      const next: Row[] = [];
+      const addApplications = (status: "pending" | "rejected") => {
+        for (const app of applications.items) {
+          if (app.status === status) next.push({ key: "a:" + app.id, id: app.id, status, name: app.realName, displayName: app.displayName, application: app });
+        }
+      };
+      // order: waiting for review, volunteers, then applications that were not approved
+      addApplications("pending");
+      for (const member of roster.items) {
+        next.push({ key: "m:" + member.id, id: member.id, status: member.status, name: member.realName, displayName: member.displayName, member });
+      }
+      addApplications("rejected");
+      setRows(next);
+      // first visit: show applications waiting for review, otherwise the active volunteers
+      setFilter(old => old ?? (next.some(row => row.status === "pending") ? "pending" : "active"));
     } catch (caught) {
       fb.error("list", errorOf(caught));
+      setFilter(old => old ?? "active");
     } finally {
       setLoading(false);
     }
@@ -35,91 +65,156 @@ export default function VolunteerRoster({ csrfToken }: { csrfToken: string }) {
 
   useEffect(() => { void load(); }, [load]);
 
-  async function act(member: Member, action: "suspend" | "restore" | "rename" | "code") {
-    if (action === "suspend" && !window.confirm(`確定要停權「${member.realName}」？停權後對方不能登記班次，已登記的班次不會自動取消。`)) return;
-    if (action === "restore" && !window.confirm(`確定要恢復「${member.realName}」的志工資格？`)) return;
+  async function run(row: Row, url: string, body: Record<string, unknown>, done: string, reviewed = false) {
     setBusy(true);
     fb.clear();
     try {
-      const body = action === "rename" ? { realName: renaming?.name ?? "" } : action === "code" ? { volunteerCode: coding?.code ?? "" } : {};
-      await postJson(`/api/admin/volunteer-roster/${encodeURIComponent(member.id)}/${action}`, csrfToken, body);
+      await postJson(url, csrfToken, body);
+      setEditing(null);
+      setRejecting(null);
       await load();
-      setRenaming(null);
-      setCoding(null);
-      fb.ok(member.id, action === "suspend" ? "已停權" : action === "restore" ? "已恢復" : action === "code" ? "已更新志工編號" : "已更新姓名");
+      fb.ok(reviewed ? "list" : row.key, done);
+      if (reviewed) await onChanged();
     } catch (caught) {
-      fb.error(member.id, errorOf(caught));
+      fb.error(row.key, errorOf(caught));
     } finally {
       setBusy(false);
     }
   }
 
+  const rosterUrl = (row: Row, action: string) => `/api/admin/volunteer-roster/${encodeURIComponent(row.id)}/${action}`;
+  const reviewUrl = (row: Row, decision: string) => `/api/admin/applications/${encodeURIComponent(row.id)}/${decision}`;
+
+  function save(row: Row) {
+    if (!editing || editing.key !== row.key) return;
+    if (editing.field === "name") {
+      if (!editing.value.trim() || editing.value.trim() === row.name) { setEditing(null); return; }
+      void run(row, rosterUrl(row, "rename"), { realName: editing.value }, "已更新姓名");
+    } else {
+      if (editing.value.trim() === (row.member?.volunteerCode ?? "")) { setEditing(null); return; }
+      void run(row, rosterUrl(row, "code"), { volunteerCode: editing.value }, "已更新志工編號");
+    }
+  }
+  function keys(row: Row) {
+    return (event: KeyboardEvent<HTMLInputElement>) => {
+      if (event.key === "Enter") { event.preventDefault(); save(row); }
+      if (event.key === "Escape") setEditing(null);
+    };
+  }
+  function suspend(row: Row) {
+    if (!window.confirm(`確定要停權「${row.name}」？停權後對方不能登記班次，已登記的班次不會自動取消。`)) return;
+    void run(row, rosterUrl(row, "suspend"), {}, "已停權");
+  }
+  function restore(row: Row) {
+    if (!window.confirm(`確定要恢復「${row.name}」的志工資格？`)) return;
+    void run(row, rosterUrl(row, "restore"), {}, "已恢復");
+  }
+
   const keyword = query.trim().toLowerCase();
-  const shown = items
-    .filter(item => filter === "all" || item.status === filter)
-    .filter(item => !keyword || (item.realName + " " + item.displayName).toLowerCase().includes(keyword));
-  const count = (status: Filter) => status === "all" ? items.length : items.filter(item => item.status === status).length;
+  const active = filter ?? "active";
+  const shown = rows
+    .filter(row => active === "all" || row.status === active)
+    .filter(row => !keyword || [row.name, row.displayName, row.member?.volunteerCode ?? ""].join(" ").toLowerCase().includes(keyword));
+  const count = (value: Filter) => value === "all" ? rows.length : rows.filter(row => row.status === value).length;
+
+  function editable(row: Row, field: "name" | "code", text: string, placeholder?: string) {
+    if (editing?.key === row.key && editing.field === field) {
+      return (
+        <span className="inline-fields">
+          <input className={"input " + (field === "name" ? "input-name" : "input-code")} autoFocus maxLength={field === "name" ? 30 : 12}
+            placeholder={placeholder} value={editing.value} onKeyDown={keys(row)}
+            onChange={event => setEditing({ ...editing, value: field === "code" ? event.target.value.toUpperCase() : event.target.value })} />
+          <button className="btn btn-small btn-primary" type="button" disabled={busy || (field === "name" && !editing.value.trim())} onClick={() => save(row)}>儲存</button>
+          <button className="btn btn-small" type="button" disabled={busy} onClick={() => setEditing(null)}>取消</button>
+        </span>
+      );
+    }
+    return (
+      <button className="cell-edit" type="button" title="點一下修改" disabled={busy}
+        onClick={() => { fb.clear(); setRejecting(null); setEditing({ key: row.key, field, value: field === "code" ? row.member?.volunteerCode ?? "" : row.name }); }}>
+        {text}
+      </button>
+    );
+  }
 
   return (
     <div className="stack">
-      <p className="section-intro">已核准的志工。停權後不能再登記班次；服務時數只計算標記「出席」的班次。志工編號會加在他上傳的照片檔名後面（沒填就用自動碼），可填英文、數字、減號，最多 12 字。要匯出請到「報表」。</p>
+      <p className="section-intro">志工申請與已核准的志工都在這裡。<span className="legend-edit">綠色虛線底線</span>的欄位點一下就能修改（姓名、志工編號），按 Enter 儲存；<span className="cell-fixed">深藍粗體</span>是系統資料，不能修改。志工編號會加在他上傳的照片檔名後面，沒填就用自動碼。要匯出請到「報表」。</p>
       <div className="toolbar">
-        <div className="filter-row" role="group" aria-label="志工狀態">
-          {([["active", "啟用中"], ["suspended", "已停權"], ["all", "全部"]] as Array<[Filter, string]>).map(([value, label]) => (
-            <button key={value} className={"btn btn-small" + (filter === value ? " btn-selected" : "")} type="button" onClick={() => setFilter(value)}>{label}（{count(value)}）</button>
+        <div className="filter-row" role="group" aria-label="狀態">
+          {FILTERS.map(([value, label]) => (
+            <button key={value} className={"btn btn-small" + (active === value ? " btn-selected" : "") + (value === "pending" && count("pending") > 0 ? " btn-attention" : "")}
+              type="button" onClick={() => { setFilter(value); setEditing(null); setRejecting(null); }}>{label}（{count(value)}）</button>
           ))}
         </div>
-        <input className="input roster-search" type="search" placeholder="搜尋姓名或 LINE 名稱" maxLength={30} value={query} onChange={event => setQuery(event.target.value)} />
+        <input className="input roster-search" type="search" placeholder="搜尋姓名、LINE 名稱或志工編號" maxLength={30} value={query} onChange={event => setQuery(event.target.value)} />
       </div>
       <Feedback state={fb.feedback} at="list" />
-      {loading ? <p className="hint">載入中…</p> : shown.length === 0 ? <p className="empty">沒有符合的志工</p> : (
-        <div className="table-wrap">
-          <table className="data-table">
+      {loading ? <p className="hint">載入中…</p> : shown.length === 0 ? (
+        <p className="empty">{active === "pending" && !keyword ? "目前沒有待審核的申請" : "沒有符合的資料"}</p>
+      ) : (
+        <div className="table-wrap roster-wrap">
+          <table className="data-table roster-table">
             <thead>
-              <tr><th>姓名</th><th>志工編號</th><th>LINE 名稱</th><th>狀態</th><th>核准日期</th><th>最近登入</th><th className="num">出席</th><th className="num">時數</th><th>操作</th></tr>
+              <tr><th>姓名</th><th>志工編號</th><th>LINE 名稱</th><th>狀態</th><th>日期</th><th>最近登入</th><th className="num">出席</th><th className="num">時數</th><th>操作</th></tr>
             </thead>
             <tbody>
-              {shown.map(member => (
-                <tr key={member.id}>
-                  <td>
-                    {renaming?.id === member.id ? (
-                      <span className="inline-fields">
-                        <input className="input input-name" maxLength={30} value={renaming.name} onChange={event => setRenaming({ id: member.id, name: event.target.value })} />
-                        <button className="btn btn-small btn-primary" type="button" disabled={busy || !renaming.name.trim()} onClick={() => void act(member, "rename")}>儲存</button>
-                        <button className="btn btn-small" type="button" disabled={busy} onClick={() => setRenaming(null)}>取消</button>
+              {shown.map(row => {
+                const m = row.member, a = row.application;
+                return (
+                  <tr key={row.key} className={row.status === "pending" ? "row-pending" : undefined}>
+                    <td className="cell-name" data-label="姓名">
+                      {m ? editable(row, "name", row.name || "（未填）") : <span className="cell-fixed">{row.name || "（未填）"}</span>}
+                      {m?.isSelf ? <span className="hint">（您本人）</span> : null}
+                    </td>
+                    <td data-label="志工編號">
+                      {m ? editable(row, "code", m.volunteerCode || m.autoCode + "（自動）", m.autoCode) : <span className="cell-fixed">—</span>}
+                    </td>
+                    <td data-label="LINE 名稱"><span className="cell-fixed">{row.displayName || "—"}</span></td>
+                    <td data-label="狀態">
+                      {row.status === "pending" ? <StatusChip tone="amber">待審核</StatusChip>
+                        : row.status === "active" ? <StatusChip tone="green">啟用中</StatusChip>
+                        : row.status === "suspended" ? <StatusChip tone="red">已停權</StatusChip>
+                        : <StatusChip tone="gray">未通過</StatusChip>}
+                    </td>
+                    <td data-label="日期">
+                      <span className="cell-fixed">
+                        {m ? "核准 " + day(m.approvedAt) : a?.status === "pending" ? "申請 " + day(a.appliedAt) : "審核 " + day(a?.reviewedAt ?? null)}
                       </span>
-                    ) : <strong>{member.realName || "（未填）"}</strong>}
-                    {member.isSelf ? <span className="hint">（您本人）</span> : null}
-                  </td>
-                  <td>
-                    {coding?.id === member.id ? (
-                      <span className="inline-fields">
-                        <input className="input input-code" maxLength={12} placeholder={member.autoCode} value={coding.code} onChange={event => setCoding({ id: member.id, code: event.target.value.toUpperCase() })} />
-                        <button className="btn btn-small btn-primary" type="button" disabled={busy} onClick={() => void act(member, "code")}>儲存</button>
-                        <button className="btn btn-small" type="button" disabled={busy} onClick={() => setCoding(null)}>取消</button>
-                      </span>
-                    ) : (
-                      <button className="link-button" type="button" title="點一下修改；照片檔名會加上這個編號" onClick={() => { fb.clear(); setCoding({ id: member.id, code: member.volunteerCode }); }}>
-                        {member.volunteerCode ? member.volunteerCode : <span className="hint">{member.autoCode}（自動）</span>}
-                      </button>
-                    )}
-                  </td>
-                  <td>{member.displayName || "—"}</td>
-                  <td>{member.status === "active" ? <StatusChip tone="green">啟用中</StatusChip> : <StatusChip tone="red">已停權</StatusChip>}</td>
-                  <td>{day(member.approvedAt)}</td>
-                  <td>{day(member.lastLoginAt)}</td>
-                  <td className="num">{member.presentCount}</td>
-                  <td className="num">{member.serviceHours}</td>
-                  <td>
-                    <span className="roster-actions">
-                      {renaming?.id !== member.id ? <button className="btn btn-small" type="button" disabled={busy} onClick={() => { fb.clear(); setRenaming({ id: member.id, name: member.realName }); }}>改姓名</button> : null}
-                      {!member.isSelf && member.status === "active" ? <button className="btn btn-small btn-danger" type="button" disabled={busy} onClick={() => void act(member, "suspend")}>停權</button> : null}
-                      {member.status === "suspended" ? <button className="btn btn-small" type="button" disabled={busy} onClick={() => void act(member, "restore")}>恢復</button> : null}
-                    </span>
-                    <Feedback state={fb.feedback} at={member.id} />
-                  </td>
-                </tr>
-              ))}
+                      {a && a.rejectedCount > 0 && a.status === "pending" ? <span className="hint">（曾未通過 {a.rejectedCount} 次）</span> : null}
+                      {a?.status === "rejected" && a.reviewNote ? <span className="hint">備註：{a.reviewNote}</span> : null}
+                    </td>
+                    <td data-label="最近登入"><span className="cell-fixed">{m ? day(m.lastLoginAt) : "—"}</span></td>
+                    <td className="num" data-label="出席"><span className="cell-fixed">{m ? m.presentCount : "—"}</span></td>
+                    <td className="num" data-label="時數"><span className="cell-fixed">{m ? m.serviceHours : "—"}</span></td>
+                    <td className="cell-actions">
+                      {row.status === "pending" ? (
+                        rejecting?.key === row.key ? (
+                          <span className="inline-fields">
+                            <input className="input input-name" autoFocus maxLength={200} placeholder="原因（選填）" value={rejecting.note}
+                              onChange={event => setRejecting({ key: row.key, note: event.target.value })} />
+                            <button className="btn btn-small btn-danger" type="button" disabled={busy}
+                              onClick={() => void run(row, reviewUrl(row, "reject"), { note: rejecting.note }, `已拒絕「${row.name}」的申請`, true)}>確定拒絕</button>
+                            <button className="btn btn-small" type="button" disabled={busy} onClick={() => setRejecting(null)}>取消</button>
+                          </span>
+                        ) : (
+                          <span className="roster-actions">
+                            <button className="btn btn-small btn-primary" type="button" disabled={busy}
+                              onClick={() => void run(row, reviewUrl(row, "approve"), { note: "" }, `已核准「${row.name}」，已加入啟用中的志工`, true)}>核准</button>
+                            <button className="btn btn-small btn-danger" type="button" disabled={busy} onClick={() => { fb.clear(); setEditing(null); setRejecting({ key: row.key, note: "" }); }}>拒絕</button>
+                          </span>
+                        )
+                      ) : m ? (
+                        <span className="roster-actions">
+                          {!m.isSelf && row.status === "active" ? <button className="btn btn-small btn-danger" type="button" disabled={busy} onClick={() => suspend(row)}>停權</button> : null}
+                          {row.status === "suspended" ? <button className="btn btn-small" type="button" disabled={busy} onClick={() => restore(row)}>恢復</button> : null}
+                        </span>
+                      ) : <span className="hint">可自行重新申請</span>}
+                      <Feedback state={fb.feedback} at={row.key} />
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

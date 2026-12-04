@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import AdminAccounts from "./AdminAccounts";
 import AdminTasks from "./AdminTasks";
 import Announcements from "./Announcements";
-import ApplicationReview from "./ApplicationReview";
 import DrivePanel from "./DrivePanel";
 import PhotoUpload from "./PhotoUpload";
 import { Feedback, useFeedback } from "./Feedback";
@@ -46,7 +45,7 @@ type MeResponse =
     };
 type SignedIn = Extract<MeResponse, { authenticated: true }>;
 
-type TabKey = "mine" | "open" | "photos" | "news" | "apply" | "tasks" | "roster" | "review" | "reports" | "accounts" | "drive";
+type TabKey = "mine" | "open" | "photos" | "news" | "apply" | "tasks" | "roster" | "reports" | "system";
 const TAB_LABEL: Record<TabKey, string> = {
   mine: "我的班表",
   open: "可登記班次",
@@ -55,17 +54,18 @@ const TAB_LABEL: Record<TabKey, string> = {
   apply: "志工申請",
   tasks: "任務管理",
   roster: "志工名冊",
-  review: "申請審核",
   reports: "報表",
-  accounts: "管理員設定",
-  drive: "雲端硬碟",
+  system: "系統設定",
 };
+// R16: application review moved into the roster; admin accounts and Drive merged into one super-admin tab.
+// Old links (#review, #accounts, #drive) still open the right tab.
+const TAB_ALIAS: Record<string, TabKey> = { review: "roster", accounts: "system", drive: "system" };
 
-// R15: menu groups (side menu on desktop; one scrolling strip on mobile).
+// R15: menu groups (side menu on desktop; one scrolling strip on mobile). R16: grouped by who can use them.
 const TAB_GROUPS: { label: string; keys: TabKey[] }[] = [
-  { label: "志工服務", keys: ["mine", "open", "photos", "news", "apply"] },
-  { label: "管理", keys: ["tasks", "roster", "review", "reports"] },
-  { label: "系統設定", keys: ["accounts", "drive"] },
+  { label: "志工操作", keys: ["mine", "open", "photos", "news", "apply"] },
+  { label: "管理員", keys: ["tasks", "roster", "reports"] },
+  { label: "超級管理員", keys: ["system"] },
 ];
 
 function identityLabel(account: SignedIn): string {
@@ -86,13 +86,14 @@ function tabsFor(account: SignedIn): TabKey[] {
   if (account.roles.volunteer === "active") tabs.push("mine", "open");
   if (account.roles.volunteer === "active" || account.roles.admin) tabs.push("photos", "news");
   if (account.roles.volunteer === null) tabs.push("apply");
-  if (account.roles.admin) tabs.push("tasks", "roster", "review", "reports");
-  if (account.roles.admin === "super_admin") tabs.push("accounts", "drive");
+  if (account.roles.admin) tabs.push("tasks", "roster", "reports");
+  if (account.roles.admin === "super_admin") tabs.push("system");
   return tabs;
 }
 
 function tabFromHash(): string {
-  return window.location.hash.replace(/^#/, "");
+  const key = window.location.hash.replace(/^#/, "");
+  return TAB_ALIAS[key] ?? key;
 }
 
 export default function App() {
@@ -110,6 +111,7 @@ export default function App() {
   const [applicationSubmitting, setApplicationSubmitting] = useState(false);
   const fb = useFeedback();
   const navRef = useRef<HTMLElement | null>(null);
+  const [pendingCount, setPendingCount] = useState(0);
 
   const refreshMe = useCallback(async () => {
     try {
@@ -124,6 +126,20 @@ export default function App() {
     }
   }, []);
 
+  // R16: number of applications waiting for review, shown on the 志工名冊 menu item (admins only)
+  const isAdmin = account?.authenticated === true && account.roles.admin !== null;
+  const refreshPending = useCallback(async () => {
+    try {
+      const response = await fetch("/api/admin/applications?status=pending", { credentials: "same-origin" });
+      if (!response.ok) return;
+      const result = await response.json() as { items?: unknown[] };
+      setPendingCount(Array.isArray(result.items) ? result.items.length : 0);
+    } catch {
+      // the badge is only a hint; ignore network errors
+    }
+  }, []);
+  useEffect(() => { if (isAdmin) void refreshPending(); else setPendingCount(0); }, [isAdmin, refreshPending]);
+
   useEffect(() => {
     const query = new URLSearchParams(window.location.search);
     const drive = query.get("drive");
@@ -132,8 +148,8 @@ export default function App() {
     if (drive) {
       query.delete("drive");
       query.delete("reason");
-      setTab("drive");
-      const nextUrl = window.location.pathname + (query.toString() ? "?" + query.toString() : "") + "#drive";
+      setTab("system");
+      const nextUrl = window.location.pathname + (query.toString() ? "?" + query.toString() : "") + "#system";
       window.history.replaceState({}, "", nextUrl);
     }
   }, []);
@@ -316,7 +332,7 @@ export default function App() {
             <Feedback state={fb.feedback} at="apply" />
           </article>
         ) : null}
-        {signedIn.roles.admin ? <p className="hint">您是管理員：送出後可以到「申請審核」核准自己。</p> : null}
+        {signedIn.roles.admin ? <p className="hint">您是管理員：送出後可以到「志工名冊」的「待審核」核准自己。</p> : null}
       </div>
     );
   }
@@ -354,7 +370,8 @@ export default function App() {
                   {group.keys.map(key => (
                     <button key={key} type="button" data-tab={key} aria-current={active === key ? "page" : undefined}
                       className={"nav-item" + (active === key ? " nav-item-active" : "")} onClick={() => chooseTab(key)}>
-                      {TAB_LABEL[key]}
+                      <span>{TAB_LABEL[key]}</span>
+                      {key === "roster" && pendingCount > 0 ? <span className="nav-badge" aria-label={pendingCount + " 筆待審核"}>{pendingCount}</span> : null}
                     </button>
                   ))}
                 </div>
@@ -377,12 +394,21 @@ export default function App() {
                 {active === "photos" ? <PhotoUpload csrfToken={account.csrfToken} isAdmin={account.roles.admin !== null} /> : null}
                 {active === "news" ? <Announcements csrfToken={account.csrfToken} isAdmin={account.roles.admin !== null} /> : null}
                 {active === "apply" ? applicationTab(account) : null}
-                {active === "roster" ? <VolunteerRoster csrfToken={account.csrfToken} /> : null}
+                {active === "roster" ? <VolunteerRoster csrfToken={account.csrfToken} onChanged={async () => { await refreshMe(); await refreshPending(); }} /> : null}
                 {active === "reports" ? <Reports csrfToken={account.csrfToken} /> : null}
                 {active === "tasks" ? <AdminTasks csrfToken={account.csrfToken} /> : null}
-                {active === "review" ? <ApplicationReview csrfToken={account.csrfToken} onReviewed={refreshMe} /> : null}
-                {active === "accounts" ? <AdminAccounts csrfToken={account.csrfToken} /> : null}
-                {active === "drive" ? <DrivePanel csrfToken={account.csrfToken} /> : null}
+                {active === "system" ? (
+                  <>
+                    <section className="settings-section">
+                      <h2 className="section-title">管理員</h2>
+                      <AdminAccounts csrfToken={account.csrfToken} />
+                    </section>
+                    <section className="settings-section">
+                      <h2 className="section-title">雲端硬碟（照片與報表）</h2>
+                      <DrivePanel csrfToken={account.csrfToken} />
+                    </section>
+                  </>
+                ) : null}
               </>
             )}
           </main>

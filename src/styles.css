@@ -95,9 +95,10 @@ a.line-button:focus-visible { outline: 3px solid #9ad7b0; outline-offset: 2px; }
 .app-body-single { max-width: 960px; grid-template-columns: minmax(0, 1fr); }
 .app-nav { position: sticky; top: 16px; display: grid; gap: 18px; }
 .nav-group { display: grid; gap: 2px; }
+.nav-group + .nav-group { padding-top: 14px; border-top: 1px solid #dde7de; }
 .nav-label { margin: 0 0 4px; padding: 0 12px; color: #8a968e; font-size: 12px; font-weight: 700; letter-spacing: 0.06em; }
 .nav-item {
-  display: block; width: 100%; padding: 9px 12px; border: 0; border-radius: 9px; background: transparent;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 9px 12px; border: 0; border-radius: 9px; background: transparent;
   color: #3f5246; font: inherit; font-size: 14px; font-weight: 600; text-align: left; cursor: pointer;
 }
 .nav-item:hover { background: #e7f0e8; }
@@ -115,7 +116,7 @@ a.line-button:focus-visible { outline: 3px solid #9ad7b0; outline-offset: 2px; }
   }
   .app-nav::-webkit-scrollbar { display: none; }
   .nav-group { display: flex; gap: 6px; }
-  .nav-group + .nav-group { padding-left: 6px; border-left: 1px solid #d5e0d6; }
+  .nav-group + .nav-group { padding-top: 0; padding-left: 6px; border-top: 0; border-left: 2px solid #c9d8cb; }
   .nav-label, .nav-version, .page-title { display: none; }
   .nav-item {
     width: auto; flex: 0 0 auto; padding: 7px 13px; border: 1px solid #d7e4d9; border-radius: 999px; background: #fff;
@@ -291,3 +292,44 @@ textarea.input { min-height: 84px; resize: vertical; }
   .filter-bar .filter-search { flex-basis: 100%; }
   .filter-bar select.input { flex: 1 1 calc(50% - 4px); min-width: 0; }
 }
+
+/* ---------------------------------------------------------------- R16: merged roster, pending badge, settings tab */
+.nav-badge {
+  display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px;
+  background: #c4572e; color: #fff; font-size: 11px; font-weight: 800; line-height: 1;
+}
+.nav-item-active .nav-badge { background: #fff; color: #b44d27; }
+.cell-fixed { color: #2a4a6e; font-weight: 700; }
+.legend-edit { border-bottom: 1.5px dashed #5fa77a; color: #1f3a2a; font-weight: 600; }
+.cell-edit {
+  padding: 2px 4px; margin: -2px -4px; border: 0; border-bottom: 1.5px dashed #5fa77a; border-radius: 4px 4px 0 0;
+  background: none; color: #1f3a2a; font: inherit; font-weight: 600; text-align: left; cursor: pointer;
+}
+.cell-edit::after { content: " ✎"; color: #5fa77a; font-size: 12px; }
+.cell-edit:hover:not(:disabled) { background: #eef6ef; }
+.cell-edit:focus-visible { outline: 2px solid #3d8a63; outline-offset: 1px; }
+.cell-edit:disabled { cursor: wait; opacity: 0.7; }
+.roster-table td .hint { display: block; font-size: 12px; white-space: normal; }
+.row-pending td { background: #fffaf0; }
+.btn-attention { border-color: #e0b27c; }
+.settings-section { display: grid; gap: 12px; }
+.settings-section + .settings-section { padding-top: 18px; border-top: 1px solid #e2eae2; }
+/* phones: one card per person instead of a wide table, so 核准／拒絕 stay on screen */
+@media (max-width: 640px) {
+  .roster-wrap { overflow: visible; border: 0; background: transparent; }
+  .roster-table, .roster-table tbody, .roster-table td { display: block; width: 100%; }
+  .roster-table thead { display: none; }
+  .roster-table tr {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; margin-bottom: 10px; padding: 12px 14px;
+    border: 1px solid #e2eae2; border-radius: 14px; background: #fff;
+  }
+  .roster-table tr.row-pending { background: #fffaf0; border-color: #f0dcb8; }
+  .roster-table td, .row-pending td { padding: 0; border: 0; background: transparent; white-space: normal; text-align: left; }
+  .roster-table td.num { text-align: left; }
+  .roster-table td::before { content: attr(data-label); display: block; margin-bottom: 2px; color: #84918a; font-size: 11px; font-weight: 600; }
+  .roster-table td.cell-name, .roster-table td.cell-actions { grid-column: 1 / -1; }
+  .roster-table td.cell-name { font-size: 16px; }
+  .roster-table td.cell-name::before, .roster-table td.cell-actions::before { content: none; }
+  .roster-table td.cell-actions:empty { display: none; }
+}
+
