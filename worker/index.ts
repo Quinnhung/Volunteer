@@ -4,6 +4,7 @@ import { handleDriveRequest } from "./drive";
 import { handlePhotoRequest } from "./photos";
 import { handleApplicationRequest } from "./applications";
 import { handleAdminAccountsRequest } from "./admins";
+import { handleSchedulingRequest } from "./scheduling";
 import { handleLogout, handleMe } from "./auth-api";
 import { getFirestoreContext } from "./gcp";
 import { batchGet, commit, toFields } from "./firestore";
@@ -413,6 +414,12 @@ export default {
 
     if (url.pathname === "/api/auth/logout" && request.method === "POST") {
       return handleLogout(request, env, url);
+    }
+
+    if (url.pathname.startsWith("/api/shifts") || url.pathname.startsWith("/api/admin/tasks") ||
+      url.pathname.startsWith("/api/admin/shifts/") || url.pathname === "/api/admin/volunteers") {
+      const schedulingResponse = await handleSchedulingRequest(request, env, url);
+      if (schedulingResponse) return schedulingResponse;
     }
 
     if (url.pathname.startsWith("/api/admin/accounts")) {

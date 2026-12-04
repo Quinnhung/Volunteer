@@ -210,3 +210,43 @@ export async function rollback(ctx: FirestoreContext, transaction: string): Prom
     method: "POST", body: JSON.stringify({ transaction }),
   });
 }
+
+export type QueryFilter = {
+  field: string;
+  op: "EQUAL" | "GREATER_THAN_OR_EQUAL" | "LESS_THAN";
+  value: string | Date;
+};
+
+/** Structured query on one collection (R10). Returns up to `limit` documents. */
+export async function runQuery(
+  ctx: FirestoreContext,
+  collectionId: string,
+  options: { filters?: QueryFilter[]; orderBy?: string; limit?: number } = {},
+): Promise<Array<{ id: string; fields: Record<string, FsValue> | undefined }>> {
+  const filters = (options.filters ?? []).map((filter) => ({
+    fieldFilter: {
+      field: { fieldPath: filter.field },
+      op: filter.op,
+      value: filter.value instanceof Date
+        ? { timestampValue: filter.value.toISOString() }
+        : { stringValue: filter.value },
+    },
+  }));
+  const structuredQuery: Record<string, unknown> = {
+    from: [{ collectionId }],
+    limit: options.limit ?? 500,
+  };
+  if (filters.length === 1) structuredQuery.where = filters[0];
+  if (filters.length > 1) structuredQuery.where = { compositeFilter: { op: "AND", filters } };
+  if (options.orderBy) structuredQuery.orderBy = [{ field: { fieldPath: options.orderBy }, direction: "ASCENDING" }];
+  const response = await requestJson(ctx, "runQuery", basePath(ctx.projectId) + ":runQuery", {
+    method: "POST", body: JSON.stringify({ structuredQuery }),
+  }) as Array<{ document?: { name?: string; fields?: Record<string, FsValue> } }>;
+  const result: Array<{ id: string; fields: Record<string, FsValue> | undefined }> = [];
+  for (const item of response) {
+    const name = item.document?.name;
+    if (!name) continue;
+    result.push({ id: name.slice(name.lastIndexOf("/") + 1), fields: item.document?.fields });
+  }
+  return result;
+}
