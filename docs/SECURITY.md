@@ -154,3 +154,11 @@
 - [ ] Repository 無任何真實 Secret 或私鑰。
 - [ ] 靜態頁面安全標頭（`public/_headers`，R09）。
 - [ ] 登入速率限制：暫不實作，理由見 D-023。
+
+
+## R13 安全規範補充
+志工名冊／公告管理／報表 API 限 admin 或 super_admin；公告閱讀限已核准志工與管理員，POST 需 Session、Origin、CSRF。Drive 連線也供 Sheets API（drive.file 限本系統檔案）；公式防護 = + - @ 加單引號；試算表在 super_admin Drive，需手動共用。auditLogs 包含 attendance_mark、task_delete、shift_delete、volunteer_suspend/restore/rename、announcement_create/update/delete、sheets_sync。
+
+
+## R14 安全規範補充
+已核准志工與所有管理員可上傳；Drive 權杖僅 Worker 使用，前端不取得。每個上傳 session 只允建立者操作；檔名附識別碼，Drive description 記上傳者姓名與識別碼，不寫 LINE sub。auditLogs 增 volunteer_code。

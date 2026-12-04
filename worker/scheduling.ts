@@ -12,6 +12,9 @@ import { readSession, verifyCsrf } from "./session";
 // - volunteers may cancel an active registration until 24 hours before the shift starts
 // - when a shift is full, volunteers may join a waitlist; admins promote manually
 // - each shift may set its own signup open / close time (optional)
+// R13 (2026-12-04): admins mark attendance (present / absent) after a shift starts; hours count only when present
+// (default = shift duration, lower bound for a range; admins may change it per person). Tasks and shifts with
+// no active / waitlisted registrations can be deleted (test-data clean-up). Volunteers see their own service records.
 // R11 changes confirmed 2026-12-04:
 // - shift start time only on the hour or half hour; signup open / close only on the hour
 // - shifts store a duration in whole hours (single value or a range) instead of an end time;
@@ -142,12 +145,18 @@ function setShiftCounts(ctx: FirestoreContext, shiftId: string, registeredCount:
 function writeRegistration(ctx: FirestoreContext, id: string, values: Record<string, string | number | boolean | Date | null>) {
   return { update: { name: docName(ctx, "registrations/" + id), fields: toFields(values) } };
 }
-const REG_TIME_KEYS = new Set(["registeredAt", "waitlistedAt", "cancelledAt", "updatedAt"]);
-/** Existing registration values with timestamp strings turned back into Dates, plus overrides. */
+const REG_TIME_KEYS = new Set(["registeredAt", "waitlistedAt", "cancelledAt", "updatedAt", "attendanceAt"]);
+/**
+ * Existing registration values with timestamp strings turned back into Dates, plus overrides.
+ * Leaving the "active" status clears attendance, so a cancelled registration never counts as service.
+ */
 function regValues(reg: Values, overrides: Record<string, string | number | boolean | Date | null>) {
   const out: Record<string, string | number | boolean | Date | null> = {};
   for (const [key, value] of Object.entries(reg)) {
     out[key] = REG_TIME_KEYS.has(key) && typeof value === "string" && value !== "" ? new Date(value) : value;
+  }
+  if (overrides.status !== undefined && overrides.status !== "active") {
+    Object.assign(out, { attendance: null, serviceHours: null, attendanceBy: null, attendanceAt: null });
   }
   return { ...out, ...overrides };
 }
@@ -633,11 +642,20 @@ async function listShiftRegistrations(ctx: FirestoreContext, shiftId: string): P
     return {
       volunteerId: str(v.volunteerSub), realName: str(v.realName), status: str(v.status), source: str(v.source),
       registeredAt: v.registeredAt ?? null, waitlistedAt: v.waitlistedAt ?? null, cancelledAt: v.cancelledAt ?? null,
+      attendance: v.status === "active" && (v.attendance === "present" || v.attendance === "absent") ? v.attendance : null,
+      serviceHours: v.status === "active" && v.attendance === "present" && typeof v.serviceHours === "number" ? v.serviceHours : null,
     };
   });
   items.sort((a, b) => (order[a.status] ?? 3) - (order[b.status] ?? 3) ||
     (timeMs(a.registeredAt ?? a.waitlistedAt ?? a.cancelledAt) ?? 0) - (timeMs(b.registeredAt ?? b.waitlistedAt ?? b.cancelledAt) ?? 0));
-  return json({ items, shift: { capacity: num(fromFields(shift.fields).capacity), registeredCount: num(fromFields(shift.fields).registeredCount) } });
+  const shiftValues = fromFields(shift.fields);
+  return json({
+    items,
+    shift: {
+      capacity: num(shiftValues.capacity), registeredCount: num(shiftValues.registeredCount),
+      started: (timeMs(shiftValues.startAt) ?? Infinity) <= Date.now(), defaultHours: durations(shiftValues).durationHours,
+    },
+  });
 }
 
 async function listActiveVolunteers(ctx: FirestoreContext): Promise<Response> {
@@ -711,6 +729,140 @@ async function adminRegistrationAction(
   });
 }
 
+// ---------------------------------------------------------------- R13: attendance
+
+const MAX_SERVICE_HOURS = 24;
+
+/** Marks one active registration present / absent (or clears it). Only after the shift has started. */
+async function markAttendance(ctx: FirestoreContext, who: Who, shiftId: string, volunteerSub: string, body: Record<string, unknown>): Promise<Response> {
+  const attendance = body.attendance;
+  if (attendance !== "present" && attendance !== "absent" && attendance !== null) return fail("INVALID_ATTENDANCE", 400);
+  let hours: number | null = null;
+  if (attendance === "present" && body.hours !== undefined && body.hours !== null) {
+    const value = body.hours;
+    if (typeof value !== "number" || !Number.isFinite(value) || value <= 0 || value > MAX_SERVICE_HOURS || Math.round(value * 2) !== value * 2) {
+      return fail("INVALID_HOURS", 400);
+    }
+    hours = value;
+  }
+  const rid = regId(shiftId, volunteerSub);
+  const paths = ["shifts/" + shiftId, "registrations/" + rid];
+  return inTransaction(ctx, paths, (docs, now) => {
+    const shiftDoc = docs.get(paths[0]);
+    if (!shiftDoc?.exists) return fail("NOT_FOUND", 404);
+    const shift = fromFields(shiftDoc.fields);
+    if (shift.status === "cancelled") return fail("SHIFT_CANCELLED", 409);
+    if ((timeMs(shift.startAt) ?? Infinity) > now.getTime()) return fail("ATTENDANCE_TOO_EARLY", 409);
+    const regDoc = docs.get(paths[1]);
+    const reg = regDoc?.exists ? fromFields(regDoc.fields) : null;
+    if (!reg || reg.status !== "active") return fail("NOT_REGISTERED", 409);
+    const serviceHours = attendance === "present" ? hours ?? durations(shift).durationHours : null;
+    return {
+      writes: [
+        {
+          update: {
+            name: docName(ctx, "registrations/" + rid),
+            fields: toFields({ attendance, serviceHours, attendanceBy: attendance === null ? null : who.userSub, attendanceAt: attendance === null ? null : now, updatedAt: now }),
+          },
+          updateMask: { fieldPaths: ["attendance", "serviceHours", "attendanceBy", "attendanceAt", "updatedAt"] },
+          currentDocument: { exists: true },
+        },
+        audit(ctx, who.userSub, "attendance_mark", "registrations/" + rid, now),
+      ],
+      response: json({ attendance, serviceHours }),
+    };
+  });
+}
+
+/** The signed-in user's past shifts (started, still registered) with attendance and hours. */
+async function myRecords(ctx: FirestoreContext, who: Who): Promise<Response> {
+  const regs = await runQuery(ctx, "registrations", { filters: [{ field: "volunteerSub", op: "EQUAL", value: who.userSub }], limit: 2000 });
+  const active = regs.map((reg) => fromFields(reg.fields)).filter((reg) => reg.status === "active" && ID_PATTERN.test(str(reg.shiftId)));
+  const shiftDocs = active.length ? await batchGet(ctx, [...new Set(active.map((reg) => "shifts/" + str(reg.shiftId)))]) : new Map<string, Doc>();
+  const nowMs = Date.now();
+  const rows = [];
+  for (const reg of active) {
+    const shiftDoc = shiftDocs.get("shifts/" + str(reg.shiftId));
+    if (!shiftDoc?.exists) continue;
+    const shift = fromFields(shiftDoc.fields);
+    if (shift.status === "cancelled" || (timeMs(shift.startAt) ?? Infinity) > nowMs) continue;
+    rows.push({ reg, shift });
+  }
+  const taskIds = [...new Set(rows.map((row) => str(row.shift.taskId)).filter((id) => ID_PATTERN.test(id)))];
+  const tasks = taskIds.length ? await batchGet(ctx, taskIds.map((id) => "tasks/" + id)) : new Map<string, Doc>();
+  let presentCount = 0;
+  let totalHours = 0;
+  const items = rows.map(({ reg, shift }) => {
+    const present = reg.attendance === "present";
+    const hours = present && typeof reg.serviceHours === "number" ? reg.serviceHours : null;
+    if (present) { presentCount += 1; totalHours += hours ?? 0; }
+    return {
+      shiftId: str(reg.shiftId), taskTitle: str(fromFields(tasks.get("tasks/" + str(shift.taskId))?.fields).title),
+      startAt: shift.startAt ?? null, ...durations(shift),
+      attendance: reg.attendance === "present" || reg.attendance === "absent" ? reg.attendance : null, serviceHours: hours,
+    };
+  });
+  items.sort((a, b) => (timeMs(b.startAt) ?? 0) - (timeMs(a.startAt) ?? 0));
+  return json({ items: items.slice(0, 200), presentCount, totalHours });
+}
+
+// ---------------------------------------------------------------- R13: delete (test-data clean-up)
+
+const MAX_DELETE_WRITES = 450;
+
+/** Deletes a task that is not published and has no active / waitlisted registrations, with its shifts and cancelled registrations. */
+async function deleteTask(ctx: FirestoreContext, who: Who, taskId: string): Promise<Response> {
+  const [shifts, regs] = await Promise.all([
+    runQuery(ctx, "shifts", { filters: [{ field: "taskId", op: "EQUAL", value: taskId }], limit: 1000 }),
+    runQuery(ctx, "registrations", { filters: [{ field: "taskId", op: "EQUAL", value: taskId }], limit: 5000 }),
+  ]);
+  const live = regs.filter((reg) => { const status = fromFields(reg.fields).status; return status === "active" || status === "waitlisted"; }).length;
+  if (live > 0) return fail("HAS_REGISTRATIONS", 409, { count: live });
+  if (shifts.length + regs.length + 2 > MAX_DELETE_WRITES) return fail("TOO_MANY_TO_DELETE", 409);
+  const taskPath = "tasks/" + taskId;
+  return inTransaction(ctx, [taskPath, ...shifts.map((shift) => "shifts/" + shift.id)], (docs, now) => {
+    const task = docs.get(taskPath);
+    if (!task?.exists) return fail("NOT_FOUND", 404);
+    if (fromFields(task.fields).status === "published") return fail("UNPUBLISH_BEFORE_DELETE", 409);
+    for (const shift of shifts) {
+      const values = fromFields(docs.get("shifts/" + shift.id)?.fields);
+      if (num(values.registeredCount) > 0 || num(values.waitlistCount) > 0) return fail("HAS_REGISTRATIONS", 409);
+    }
+    return {
+      writes: [
+        { delete: docName(ctx, taskPath) },
+        ...shifts.map((shift) => ({ delete: docName(ctx, "shifts/" + shift.id) })),
+        ...regs.map((reg) => ({ delete: docName(ctx, "registrations/" + reg.id) })),
+        audit(ctx, who.userSub, "task_delete", taskPath, now),
+      ],
+      response: json({ deleted: true, shifts: shifts.length }),
+    };
+  });
+}
+
+/** Deletes a shift with no active / waitlisted registrations (and its cancelled registrations). */
+async function deleteShift(ctx: FirestoreContext, who: Who, shiftId: string): Promise<Response> {
+  const regs = await runQuery(ctx, "registrations", { filters: [{ field: "shiftId", op: "EQUAL", value: shiftId }], limit: 2000 });
+  const live = regs.filter((reg) => { const status = fromFields(reg.fields).status; return status === "active" || status === "waitlisted"; }).length;
+  if (live > 0) return fail("HAS_REGISTRATIONS", 409, { count: live });
+  if (regs.length + 2 > MAX_DELETE_WRITES) return fail("TOO_MANY_TO_DELETE", 409);
+  const shiftPath = "shifts/" + shiftId;
+  return inTransaction(ctx, [shiftPath], (docs, now) => {
+    const shift = docs.get(shiftPath);
+    if (!shift?.exists) return fail("NOT_FOUND", 404);
+    const values = fromFields(shift.fields);
+    if (num(values.registeredCount) > 0 || num(values.waitlistCount) > 0) return fail("HAS_REGISTRATIONS", 409);
+    return {
+      writes: [
+        { delete: docName(ctx, shiftPath) },
+        ...regs.map((reg) => ({ delete: docName(ctx, "registrations/" + reg.id) })),
+        audit(ctx, who.userSub, "shift_delete", shiftPath, now),
+      ],
+      response: json({ deleted: true }),
+    };
+  });
+}
+
 // ---------------------------------------------------------------- router
 
 async function whoAmI(request: Request, env: Env, ctx: FirestoreContext): Promise<Who | null> {
@@ -747,24 +899,29 @@ export async function handleSchedulingRequest(request: Request, env: Env, url: U
     if (verb === method && !route) route = { kind, params: hit.slice(1) };
   };
   on(/^\/api\/shifts$/, "GET", "volunteer_list");
+  on(/^\/api\/shifts\/records$/, "GET", "my_records");
   on(/^\/api\/shifts\/([^/]+)\/register$/, "POST", "register");
   on(/^\/api\/shifts\/([^/]+)\/cancel$/, "POST", "cancel_own");
   on(/^\/api\/admin\/tasks$/, "GET", "task_list");
   on(/^\/api\/admin\/tasks$/, "POST", "task_create");
   on(/^\/api\/admin\/tasks\/([^/]+)$/, "POST", "task_update");
   on(/^\/api\/admin\/tasks\/([^/]+)\/copy$/, "POST", "task_copy");
+  on(/^\/api\/admin\/tasks\/([^/]+)\/delete$/, "POST", "task_delete");
+  on(/^\/api\/admin\/shifts\/([^/]+)\/delete$/, "POST", "shift_delete");
   on(/^\/api\/admin\/tasks\/([^/]+)\/shifts$/, "GET", "shift_list");
   on(/^\/api\/admin\/tasks\/([^/]+)\/shifts$/, "POST", "shift_create");
   on(/^\/api\/admin\/shifts\/([^/]+)$/, "POST", "shift_update");
   on(/^\/api\/admin\/shifts\/([^/]+)\/registrations$/, "GET", "reg_list");
   on(/^\/api\/admin\/shifts\/([^/]+)\/registrations\/([^/]+)\/(promote|cancel)$/, "POST", "reg_action");
+  on(/^\/api\/admin\/shifts\/([^/]+)\/registrations\/([^/]+)\/attendance$/, "POST", "attendance");
   on(/^\/api\/admin\/shifts\/([^/]+)\/assign$/, "POST", "assign");
   on(/^\/api\/admin\/volunteers$/, "GET", "volunteers");
   if (!route) return allowed.length ? fail("METHOD_NOT_ALLOWED", 405) : fail("NOT_FOUND", 404);
   const { kind, params } = route as Route;
-  const idParams = kind === "reg_action" ? [params[0]] : params;
+  const withSub = kind === "reg_action" || kind === "attendance";
+  const idParams = withSub ? [params[0]] : params;
   if (idParams.some((id) => !ID_PATTERN.test(id))) return fail("NOT_FOUND", 404);
-  if (kind === "reg_action" && !SUB_PATTERN.test(params[1])) return fail("NOT_FOUND", 404);
+  if (withSub && !SUB_PATTERN.test(params[1])) return fail("NOT_FOUND", 404);
 
   try {
     if (method === "POST" && request.headers.get("Origin") !== url.origin) return fail("ORIGIN_MISMATCH", 403);
@@ -782,6 +939,10 @@ export async function handleSchedulingRequest(request: Request, env: Env, url: U
     }
     switch (kind) {
       case "volunteer_list": return await listVolunteerShifts(ctx, who);
+      case "my_records": return await myRecords(ctx, who);
+      case "task_delete": return await deleteTask(ctx, who, params[0]);
+      case "shift_delete": return await deleteShift(ctx, who, params[0]);
+      case "attendance": return await markAttendance(ctx, who, params[0], params[1], body);
       case "register": return await register(ctx, who, params[0], body);
       case "cancel_own": return await cancelOwn(ctx, who, params[0]);
       case "task_list": return await listTasks(ctx);

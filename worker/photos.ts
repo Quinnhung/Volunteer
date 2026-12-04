@@ -1,9 +1,16 @@
 import type { Env } from "./env";
 import type { FirestoreContext } from "./firestore";
-import { FirestoreError, commit, fromFields, getDocument, toFields } from "./firestore";
+import { FirestoreError, commit, fromFields, getDocument, runQuery, toFields } from "./firestore";
 import { getFirestoreContext } from "./gcp";
-import { decrypt, encrypt, getDriveAccessToken, DRIVE_FILES_URL, DRIVE_UPLOAD_URL, INTEGRATION_PATH, requireSuperAdmin } from "./drive";
+import { decrypt, encrypt, getDriveAccessToken, DRIVE_FILES_URL, DRIVE_UPLOAD_URL, INTEGRATION_PATH } from "./drive";
 import { verifyCsrf } from "./session";
+import type { Caller } from "./access";
+import { getCaller, uploaderCode } from "./access";
+
+// R14 (2026-12-04): approved volunteers and all admins can upload photos / videos. Files are still written with the
+// super admin's Drive connection (one Drive, date folders), so each file name gets the uploader's short code at the end
+// (volunteer number if an admin set one, otherwise the last 4 characters of the LINE ID), e.g. IMG_1234_V012.jpg,
+// and the Drive description records the uploader's name. Uploaders see their own list; admins see everyone's.
 
 export const CHUNK_SIZE = 8388608;
 export const PHOTO_MAX_BYTES = 31457280;
@@ -13,7 +20,7 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 type Meta = Record<string, string | number | boolean | Date | null>;
-type UploadDoc = Meta & { ownerSub?: string; driveSessionUriEncrypted?: string; fileName?: string; mimeType?: string; kind?: string; totalBytes?: number; uploadedBytes?: number; date?: string; folderId?: string; status?: string; expiresAt?: string; driveFileId?: string };
+type UploadDoc = Meta & { ownerSub?: string; driveSessionUriEncrypted?: string; fileName?: string; originalFileName?: string; uploaderCode?: string; uploaderName?: string; mimeType?: string; kind?: string; totalBytes?: number; uploadedBytes?: number; date?: string; folderId?: string; status?: string; expiresAt?: string; driveFileId?: string };
 const TYPES: Record<string, { kind: "photo" | "video"; mimeType: string }> = {
   ".jpg": { kind: "photo", mimeType: "image/jpeg" }, ".jpeg": { kind: "photo", mimeType: "image/jpeg" },
   ".png": { kind: "photo", mimeType: "image/png" }, ".heic": { kind: "photo", mimeType: "image/heic" },
@@ -40,14 +47,26 @@ function update(path: string, ctx: FirestoreContext, fields: Meta, mask: string[
 function create(path: string, ctx: FirestoreContext, fields: Meta): Record<string, unknown> {
   return { update: { name: docName(ctx, path), fields: toFields(fields) }, currentDocument: { exists: false } };
 }
-async function auth(request: Request, env: Env): Promise<{ ctx: FirestoreContext; userSub: string; sessionHash: string } | Response> {
+type Auth = { ctx: FirestoreContext; userSub: string; sessionHash: string; caller: Caller };
+/** Approved volunteers and active admins may upload. */
+async function auth(request: Request, env: Env): Promise<Auth | Response> {
   const ctx = await getFirestoreContext(env);
-  const result = await requireSuperAdmin(request, env, ctx);
-  if ("error" in result) return json({ error: result.error }, result.status);
-  return { ctx, userSub: result.userSub, sessionHash: result.sessionHash };
+  const caller = await getCaller(request, env, ctx);
+  if (!caller) return json({ error: "LOGIN_REQUIRED" }, 401);
+  if (!caller.adminRole && caller.volunteerStatus !== "active") return json({ error: "FORBIDDEN" }, 403);
+  return { ctx, userSub: caller.userSub, sessionHash: caller.sessionHash, caller };
 }
-function isAuth(value: { ctx: FirestoreContext; userSub: string; sessionHash: string } | Response): value is Response {
+function isAuth(value: Auth | Response): value is Response {
   return value instanceof Response;
+}
+/** "IMG_1234.JPG" + "V012" -> "IMG_1234_V012.JPG" (kept within 200 characters). */
+export function taggedFileName(fileName: string, code: string): string {
+  const dot = fileName.lastIndexOf(".");
+  const ext = dot < 0 ? "" : fileName.slice(dot);
+  const base = dot < 0 ? fileName : fileName.slice(0, dot);
+  const suffix = "_" + code;
+  const room = 200 - Array.from(ext).length - Array.from(suffix).length;
+  return Array.from(base).slice(0, Math.max(1, room)).join("") + suffix + ext;
 }
 async function checkMutation(request: Request, url: URL, sessionHash: string, env: Env): Promise<Response | null> {
   if (request.headers.get("Origin") !== url.origin) return json({ error: "ORIGIN_MISMATCH" }, 403);
@@ -133,21 +152,26 @@ async function createUpload(request: Request, env: Env, url: URL): Promise<Respo
   if (!validDate(date)) return json({ error: "INVALID_DATE" }, 400);
   const tok = await token(env, a.ctx); if (tok instanceof Response) return tok;
   const folderId = await ensureDateFolder(a.ctx, env, tok, date); if (folderId instanceof Response) return folderId;
+  const code = uploaderCode(a.caller);
+  const uploaderName = a.caller.realName || a.caller.displayName;
+  const driveName = taggedFileName(fileName, code);
   const sessionResponse = await fetch(DRIVE_UPLOAD_URL + "?uploadType=resumable&fields=id,name,size,mimeType", {
     method: "POST", headers: { Authorization: "Bearer " + tok, "Content-Type": "application/json; charset=UTF-8",
       "X-Upload-Content-Type": type.mimeType, "X-Upload-Content-Length": String(size) },
-    body: JSON.stringify({ name: fileName, parents: [folderId], mimeType: type.mimeType }) });
+    body: JSON.stringify({ name: driveName, parents: [folderId], mimeType: type.mimeType,
+      description: "上傳者：" + (uploaderName || "（未提供姓名）") + "（" + code + "）；原始檔名：" + fileName }) });
   const quota = await driveFailure(sessionResponse); if (quota) return quota;
   const uri = sessionResponse.headers.get("Location");
   if (!sessionResponse.ok || !uri) return json({ error: "DRIVE_SESSION_FAILED" }, 502);
   const now = new Date();
   const uploadId = randomId();
   await commit(a.ctx, [create("driveUploadSessions/" + uploadId, a.ctx, {
-    ownerSub: a.userSub, driveSessionUriEncrypted: await encrypt(env, uri, SESSION_URI_AAD), fileName, mimeType: type.mimeType,
+    ownerSub: a.userSub, driveSessionUriEncrypted: await encrypt(env, uri, SESSION_URI_AAD), fileName: driveName,
+    originalFileName: fileName, uploaderCode: code, uploaderName, mimeType: type.mimeType,
     kind: type.kind, totalBytes: size, uploadedBytes: 0, date, folderId, status: "active",
     createdAt: now, updatedAt: now, expiresAt: new Date(now.getTime() + UPLOAD_SESSION_DAYS * 86400000),
   })]);
-  return json({ uploadId, chunkSize: CHUNK_SIZE, uploadedBytes: 0, totalBytes: size, kind: type.kind }, 201);
+  return json({ uploadId, chunkSize: CHUNK_SIZE, uploadedBytes: 0, totalBytes: size, kind: type.kind, fileName: driveName }, 201);
 }
 async function loadUpload(ctx: FirestoreContext, uploadId: string, userSub: string): Promise<{ doc: UploadDoc; exists: boolean } | Response> {
   const snap = await getDocument(ctx, "driveUploadSessions/" + uploadId);
@@ -186,7 +210,8 @@ async function finish(ctx: FirestoreContext, uploadId: string, data: UploadDoc, 
       driveFileId: result.id, completedAt: now, updatedAt: now }, ["status", "uploadedBytes", "driveFileId", "completedAt", "updatedAt"]),
     create("photoUploads/" + uploadId, ctx, { driveFileId: result.id, fileName: result.name,
       mimeType: data.mimeType ?? "", kind: data.kind ?? "photo", sizeBytes: size, date: data.date ?? "",
-      folderId: data.folderId ?? "", uploadedBy: userSub, uploadedAt: now, status: "completed" }),
+      folderId: data.folderId ?? "", uploadedBy: userSub, uploadedAt: now, status: "completed",
+      originalFileName: data.originalFileName ?? result.name, uploaderCode: data.uploaderCode ?? "", uploaderName: data.uploaderName ?? "" }),
   ]);
   return json({ status: "completed", fileId: result.id, name: result.name });
 }
@@ -272,7 +297,57 @@ async function cancelUpload(request: Request, env: Env, url: URL, uploadId: stri
   await mark(a.ctx, uploadId, { status: "cancelled", updatedAt: new Date() }, ["status", "updatedAt"]);
   return json({ status: "cancelled" });
 }
+function uploadItem(id: string, v: Meta, admin: boolean) {
+  const item: Record<string, unknown> = {
+    id, fileName: v.fileName ?? "", originalFileName: v.originalFileName ?? v.fileName ?? "", kind: v.kind ?? "photo",
+    sizeBytes: typeof v.sizeBytes === "number" ? v.sizeBytes : 0, date: v.date ?? "", uploadedAt: v.uploadedAt ?? null,
+  };
+  if (admin) {
+    item.uploaderName = v.uploaderName ?? "";
+    item.uploaderCode = v.uploaderCode ?? "";
+    item.fileUrl = typeof v.driveFileId === "string" && v.driveFileId ? "https://drive.google.com/file/d/" + encodeURIComponent(v.driveFileId) + "/view" : null;
+  }
+  return item;
+}
+function byNewest(a: Record<string, unknown>, b: Record<string, unknown>): number {
+  return (Date.parse(String(b.uploadedAt ?? "")) || 0) - (Date.parse(String(a.uploadedAt ?? "")) || 0);
+}
+/** The caller's own completed uploads, plus their file-name code and whether Drive is ready. */
+async function listMine(request: Request, env: Env): Promise<Response> {
+  const a = await auth(request, env); if (isAuth(a)) return a;
+  const [docs, integration] = await Promise.all([
+    runQuery(a.ctx, "photoUploads", { filters: [{ field: "uploadedBy", op: "EQUAL", value: a.userSub }], limit: 1000 }),
+    getDocument(a.ctx, INTEGRATION_PATH),
+  ]);
+  const drive = fromFields(integration.fields);
+  const items = docs.map((doc) => uploadItem(doc.id, fromFields(doc.fields), false)).sort(byNewest);
+  return json({
+    items: items.slice(0, 300), total: items.length, uploaderCode: uploaderCode(a.caller), photoMaxBytes: PHOTO_MAX_BYTES,
+    driveConnected: integration.exists && drive.status === "connected" && typeof drive.folderId === "string" && drive.folderId !== "",
+  });
+}
+/** Everyone's uploads for admins, newest first, with uploader name and code. */
+async function listAll(request: Request, env: Env): Promise<Response> {
+  const ctx = await getFirestoreContext(env);
+  const caller = await getCaller(request, env, ctx);
+  if (!caller) return json({ error: "LOGIN_REQUIRED" }, 401);
+  if (!caller.adminRole) return json({ error: "FORBIDDEN" }, 403);
+  const date = url_date(request.url);
+  const filters = date ? [{ field: "date", op: "EQUAL" as const, value: date }] : [];
+  const docs = await runQuery(ctx, "photoUploads", { filters, limit: 5000 });
+  const items = docs.map((doc) => uploadItem(doc.id, fromFields(doc.fields), true)).sort(byNewest);
+  return json({ items: items.slice(0, 500), total: items.length });
+}
+function url_date(raw: string): string {
+  const value = new URL(raw).searchParams.get("date") ?? "";
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : "";
+}
 export async function handlePhotoRequest(request: Request, env: Env, url: URL): Promise<Response | null> {
+  if (url.pathname === "/api/photos/mine" || url.pathname === "/api/admin/photos") {
+    if (request.method !== "GET") return json({ error: "METHOD_NOT_ALLOWED" }, 405);
+    try { return url.pathname === "/api/photos/mine" ? await listMine(request, env) : await listAll(request, env); }
+    catch { return json({ error: "PHOTO_INTERNAL_ERROR" }, 500); }
+  }
   if (url.pathname !== "/api/photos/uploads" && !url.pathname.startsWith("/api/photos/uploads/")) return null;
   try {
     if (url.pathname === "/api/photos/uploads") {
