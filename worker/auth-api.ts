@@ -71,9 +71,13 @@ export async function handleMe(request: Request, env: Env): Promise<Response> {
       ? application.status
       : null;
 
+    // R12: optional display-only title a super admin gave this general admin
+    const adminTitle = adminRole === "admin" && typeof admin.title === "string" && admin.title !== "" ? admin.title : null;
+
     return json({
       authenticated: true,
       displayName: typeof user.displayName === "string" ? user.displayName : "",
+      adminTitle,
       roles: {
         admin: adminRole,
         volunteer: volunteerStatus,
