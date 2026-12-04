@@ -1,4 +1,6 @@
 import { useState } from "react";
+import BatchShiftForm from "./BatchShiftForm";
+import type { BatchPayload } from "./BatchShiftForm";
 import { Feedback, StatusChip } from "./Feedback";
 import type { useFeedback } from "./Feedback";
 import ShiftForm from "./ShiftForm";
@@ -25,7 +27,8 @@ const REG_STATUS: Record<string, string> = { active: "已登記", waitlisted: "�
 const HOUR_CHOICES = Array.from({ length: 48 }, (_, i) => (i + 1) / 2);
 
 /** One shift for admins: roster (attendance, waitlist, assigning), stop / reopen, edit, cancel and delete. */
-export default function AdminShiftCard({ shift, ctl, defaultDate, afterChange }: {
+export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterChange }: {
+  taskId: string;
   shift: AdminShift;
   ctl: Ctl;
   defaultDate: string;
@@ -38,6 +41,7 @@ export default function AdminShiftCard({ shift, ctl, defaultDate, afterChange }:
   const [volunteers, setVolunteers] = useState<Volunteer[]>([]);
   const [assignId, setAssignId] = useState("");
   const [editing, setEditing] = useState(false);
+  const [copying, setCopying] = useState(false);
 
   async function loadRoster() {
     const [regs, vols] = await Promise.all([
@@ -120,6 +124,16 @@ export default function AdminShiftCard({ shift, ctl, defaultDate, afterChange }:
     });
   }
 
+  // R18: copy this shift to other dates (same time, length, places and notes)
+  function copyTo(payload: BatchPayload) {
+    void run("shift-copy-" + shift.id, async () => {
+      const result = await postJson(`/api/admin/tasks/${taskId}/shifts/batch`, csrfToken, payload);
+      setCopying(false);
+      await afterChange();
+      return { at: "shift-" + shift.id, text: `已複製成 ${Number(result.created)} 個班次` };
+    });
+  }
+
   function assign() {
     const volunteer = volunteers.find(item => item.id === assignId);
     if (!volunteer) { fb.error("assign-" + shift.id, "請先選擇志工"); return; }
@@ -152,13 +166,19 @@ export default function AdminShiftCard({ shift, ctl, defaultDate, afterChange }:
         <button className="btn" type="button" disabled={busy} onClick={() => void toggleRoster()}>
           {rosterOpen ? "收起名單" : started ? `名單與出勤（${shift.registeredCount + shift.waitlistCount}）` : `名單與代排（${shift.registeredCount + shift.waitlistCount}）`}
         </button>
-        {shift.status !== "cancelled" ? <button className="btn" type="button" disabled={busy} onClick={() => { fb.clear(); setEditing(!editing); }}>{editing ? "收起編輯" : "編輯"}</button> : null}
+        {shift.status !== "cancelled" ? <button className="btn" type="button" disabled={busy} onClick={() => { fb.clear(); setCopying(false); setEditing(!editing); }}>{editing ? "收起編輯" : "編輯"}</button> : null}
+        <button className="btn" type="button" disabled={busy} onClick={() => { fb.clear(); setEditing(false); setCopying(!copying); }}>{copying ? "收起複製" : "複製"}</button>
         {shift.status === "open" ? <button className="btn" type="button" disabled={busy} onClick={() => changeStatus("closed")}>停止登記</button> : null}
         {shift.status === "closed" ? <button className="btn" type="button" disabled={busy} onClick={() => changeStatus("open")}>重新開放</button> : null}
         {shift.status !== "cancelled" ? <button className="btn btn-danger" type="button" disabled={busy} onClick={() => changeStatus("cancelled")}>取消班次</button> : null}
         {shift.status === "cancelled" ? <button className="btn btn-danger" type="button" disabled={busy} onClick={() => remove("shift-" + shift.id)}>刪除班次</button> : null}
       </div>
       <Feedback state={fb.feedback} at={"shift-" + shift.id} />
+
+      {copying ? (
+        <BatchShiftForm initial={shift} defaultDate={defaultDate} title="複製這個班次到其他日期" busy={busy} onSubmit={copyTo} onCancel={() => setCopying(false)}
+          feedback={<Feedback state={fb.feedback} at={"shift-copy-" + shift.id} />} />
+      ) : null}
 
       {editing ? (
         <>

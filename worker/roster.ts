@@ -35,11 +35,12 @@ async function listRoster(ctx: FirestoreContext, selfSub: string): Promise<Respo
     runQuery(ctx, "volunteers", { limit: 5000 }),
     serviceTotals(ctx),
   ]);
-  const userPaths = volunteers.map((doc) => "users/" + doc.id);
+  // R18: users (LINE name, last login) and admins (to protect super admins) for every volunteer
+  const paths = volunteers.flatMap((doc) => ["users/" + doc.id, "admins/" + doc.id]);
   const users = new Map<string, ReturnType<typeof fromFields>>();
-  for (let i = 0; i < userPaths.length; i += 100) {
-    const docs = await batchGet(ctx, userPaths.slice(i, i + 100));
-    for (const [path, doc] of docs) users.set(path, fromFields(doc.fields));
+  for (let i = 0; i < paths.length; i += 100) {
+    const docs = await batchGet(ctx, paths.slice(i, i + 100));
+    for (const [path, doc] of docs) if (doc.exists) users.set(path, fromFields(doc.fields));
   }
   const items = volunteers.map((doc) => {
     const v = fromFields(doc.fields);
@@ -57,10 +58,42 @@ async function listRoster(ctx: FirestoreContext, selfSub: string): Promise<Respo
       presentCount: total.count,
       serviceHours: total.hours,
       isSelf: doc.id === selfSub,
+      isSuperAdmin: users.get("admins/" + doc.id)?.role === "super_admin",
     };
   });
   items.sort((a, b) => a.realName.localeCompare(b.realName, "zh-Hant"));
   return json({ items });
+}
+
+// R18 (2026-12-04): "註銷志工資格" replaces suspend in the roster. The volunteer record is removed (the person is
+// no longer listed and becomes a plain member again, so they may apply again later) and their application is marked
+// "revoked". Admin roles are not touched. Anyone may revoke their own qualification (e.g. a super admin who only
+// manages); another super admin's qualification can only be revoked by that super admin. Existing sign-ups stay.
+async function revokeVolunteer(ctx: FirestoreContext, actorSub: string, sub: string): Promise<Response> {
+  const path = "volunteers/" + sub;
+  const [volunteer, admin, application] = await Promise.all([getDocument(ctx, path), getDocument(ctx, "admins/" + sub), getDocument(ctx, "volunteerApplications/" + sub)]);
+  if (!volunteer.exists || !volunteer.updateTime) return fail("NOT_FOUND", 404);
+  const adminValues = fromFields(admin.fields);
+  // same rule as the admin settings (admins.ts): a super admin record is never changed by someone else
+  if (sub !== actorSub && admin.exists && adminValues.role === "super_admin") return fail("CANNOT_CHANGE_SUPER_ADMIN", 403);
+  const now = new Date();
+  const writes: Array<Record<string, unknown>> = [{ delete: docName(ctx, path), currentDocument: { updateTime: volunteer.updateTime } }];
+  if (application.exists && application.updateTime) {
+    const fields = { status: "revoked", revokedAt: now, revokedBy: actorSub, updatedAt: now };
+    writes.push({
+      update: { name: docName(ctx, "volunteerApplications/" + sub), fields: toFields(fields) },
+      updateMask: { fieldPaths: Object.keys(fields) },
+      currentDocument: { updateTime: application.updateTime },
+    });
+  }
+  writes.push(auditWrite(ctx, actorSub, "volunteer_revoke", path, now));
+  try {
+    await commit(ctx, writes);
+  } catch (error) {
+    if (error instanceof FirestoreError && (error.grpcStatus === "FAILED_PRECONDITION" || error.status === 409)) return fail("VOLUNTEER_CHANGED", 409);
+    throw error;
+  }
+  return json({ ok: true, status: "revoked" });
 }
 
 async function changeVolunteer(
@@ -118,7 +151,7 @@ export async function handleRosterRequest(request: Request, env: Env, url: URL):
   const path = url.pathname;
   if (path !== "/api/admin/volunteer-roster" && !path.startsWith("/api/admin/volunteer-roster/")) return null;
   const isList = path === "/api/admin/volunteer-roster";
-  const match = path.match(/^\/api\/admin\/volunteer-roster\/([^/]+)\/(suspend|restore|rename|code)$/);
+  const match = path.match(/^\/api\/admin\/volunteer-roster\/([^/]+)\/(suspend|restore|rename|code|revoke)$/);
   if (!isList && !match) return fail("NOT_FOUND", 404);
   if (match && !SUB_PATTERN.test(match[1])) return fail("NOT_FOUND", 404);
   if (request.method !== (isList ? "GET" : "POST")) return fail("METHOD_NOT_ALLOWED", 405);
@@ -132,6 +165,7 @@ export async function handleRosterRequest(request: Request, env: Env, url: URL):
     if (blocked) return blocked;
     const body = await readJson(request);
     if (!body) return fail("INVALID_JSON", 400);
+    if (match![2] === "revoke") return await revokeVolunteer(ctx, caller.userSub, match![1]);
     return await changeVolunteer(ctx, caller.userSub, match![1], match![2] as "suspend" | "restore" | "rename" | "code", body);
   } catch {
     return fail("ROSTER_INTERNAL_ERROR", 500);

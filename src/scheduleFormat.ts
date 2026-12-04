@@ -179,3 +179,9 @@ export async function getJson<T>(path: string): Promise<T> {
   if (!response.ok) throw new Error(result.error ?? "REQUEST_FAILED");
   return result;
 }
+
+/** Day of the week of a "YYYY-MM-DD" date (0 = Sunday). */
+export function weekdayOf(date: string): number {
+  return new Date(date + "T00:00:00Z").getUTCDay();
+}
+export const WEEKDAY_NAMES = ["日", "一", "二", "三", "四", "五", "六"];

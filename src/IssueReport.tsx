@@ -96,6 +96,7 @@ export function IssueReportList({ csrfToken, onChanged }: { csrfToken: string; o
   const [items, setItems] = useState<Report[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState<string | null>(null);
   const fb = useFeedback();
 
   const load = useCallback(async () => {
@@ -127,9 +128,26 @@ export function IssueReportList({ csrfToken, onChanged }: { csrfToken: string; o
     }
   }
 
+  // R18: delete for good, after one more confirmation (the button turns into "確定刪除" + "取消")
+  async function remove(item: Report) {
+    setBusy(true);
+    fb.clear();
+    try {
+      await postJson(`/api/admin/issue-reports/${item.id}/delete`, csrfToken);
+      setConfirming(null);
+      await load();
+      onChanged();
+      fb.ok("list", "已刪除這筆回報");
+    } catch (caught) {
+      fb.error(item.id, errorOf(caught));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="stack">
-      <p className="section-intro">使用者從頁尾「問題回報」送出的內容。處理完請按「標記已處理」，選單上的數字就會減少。</p>
+      <p className="section-intro">使用者從頁尾「問題回報」送出的內容。處理完請按「標記已處理」，選單上的數字就會減少；不需要保留的可以刪除（刪除後無法復原）。</p>
       <div className="filter-row" role="group" aria-label="回報狀態">
         {([["new", "未處理"], ["done", "已處理"], ["all", "全部"]] as Array<[Filter, string]>).map(([value, label]) => (
           <button key={value} className={"btn btn-small" + (filter === value ? " btn-selected" : "")} type="button" onClick={() => setFilter(value)}>{label}</button>
@@ -155,6 +173,14 @@ export function IssueReportList({ csrfToken, onChanged }: { csrfToken: string; o
             {item.status === "new"
               ? <button className="btn btn-small btn-primary" type="button" disabled={busy} onClick={() => void mark(item, "done")}>標記已處理</button>
               : <button className="btn btn-small" type="button" disabled={busy} onClick={() => void mark(item, "new")}>改回未處理</button>}
+            <span className="actions-spacer" />
+            {confirming === item.id ? (
+              <span className="confirm-inline" role="group" aria-label="確認刪除">
+                <span>刪除後無法復原，確定？</span>
+                <button className="btn btn-small btn-danger-solid" type="button" disabled={busy} onClick={() => void remove(item)}>確定刪除</button>
+                <button className="btn btn-small" type="button" disabled={busy} onClick={() => setConfirming(null)}>取消</button>
+              </span>
+            ) : <button className="btn btn-small btn-danger" type="button" disabled={busy} onClick={() => { fb.clear(); setConfirming(item.id); }}>刪除</button>}
           </div>
           <Feedback state={fb.feedback} at={item.id} />
         </article>
