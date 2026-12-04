@@ -363,3 +363,7 @@ Claude 以模擬 LINE／Firestore 執行 31 項 Session 測試，全部通過，
 - Claude 驗證：npm 10.9.2 typecheck／build 與 wrangler deploy --dry-run 通過；模擬測試 7 組 358 項全部通過（管理員設定 32→50 項，排班 99→101 項，其餘 5 組 207 項不變）。
 - 本機 Chrome 電腦與手機寬度檢查任務列表、展開班次、名單操作、複製、細部管理、管理員設定與職稱顯示；送出的資料正確，沒有主控台錯誤。
 - R12 功能待專案擁有者依 Runbook 第 19 節實測。
+
+
+## 21. 2026-12-04 R13 試營運基本功能
+R12 試用反映細部管理多餘；確認任務操作、出勤與個人服務紀錄、志工名冊、刪除無登記／候補測試資料、公告、Sheets 報表。後端出勤／服務 API、刪除任務班次、名冊／公告 API、Sheets 同步、access.ts、doubleValue；前端整合任務卡與名單出勤、服務紀錄、名冊、公告、報表。需啟用 Sheets API。Claude 驗證：typecheck/build、wrangler dry-run、8組427模擬項通過；Chrome桌機手機檢查無console error。

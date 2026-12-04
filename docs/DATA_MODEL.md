@@ -306,3 +306,7 @@ Drive Session URI 視為敏感資料，只能由 Worker 存取，禁止回傳前
 申請資料、聯絡資訊、出勤紀錄及照片皆可能包含個人資料。正式上線前需決定資料保存期限、刪除或匿名化流程、管理員可見範圍及使用者個資告知內容。
 
 
+
+
+## R13 資料模型補充
+registrations 出勤欄位 attendance（present／absent／null）、serviceHours（doubleValue；非出席 null）、attendanceBy、attendanceAt；取消登記清除。attendance 集合不建立。volunteers 加 suspendedAt/suspendedBy/restoredAt/restoredBy。announcements 欄位 title（60字）、body（2000字可換行）、status、pinned、publishedAt、createdBy、createdAt/updatedAt。systemIntegrations/googleSheetsExport 含 spreadsheetId/url/lastSyncedAt/lastSyncedBy。
