@@ -11,25 +11,25 @@ type Task = {
   id: string; title: string; description: string; location: string; status: TaskStatus; createdAt: string | null;
   upcomingShifts: number; nextShiftAt: string | null; registeredTotal: number; capacityTotal: number; waitlistTotal: number;
 };
-type OpenForm = { taskId: string; kind: "add" | "copy" } | null;
+type OpenForm = { taskId: string; kind: "add" | "copy" | "edit" } | null;
 
 const TASK_STATUS: Record<TaskStatus, string> = { draft: "草稿", published: "已發布", closed: "已關閉" };
 const TASK_TONE: Record<TaskStatus, "gray" | "green" | "red"> = { draft: "gray", published: "green", closed: "red" };
 const TASK_ORDER: Record<TaskStatus, number> = { published: 0, draft: 1, closed: 2 };
 
+/** Task list: every management action is on the task card or in its expanded shift list (R13: no separate detail page). */
 export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [tasksLoading, setTasksLoading] = useState(true);
   const [showClosed, setShowClosed] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [showPast, setShowPast] = useState<Record<string, boolean>>({});
   const [shiftsByTask, setShiftsByTask] = useState<Record<string, AdminShift[]>>({});
   const [openForm, setOpenForm] = useState<OpenForm>(null);
   const [copyForm, setCopyForm] = useState({ title: "", date: "", firstDate: "" });
+  const [taskEdit, setTaskEdit] = useState({ title: "", description: "", location: "" });
   const [creatingTask, setCreatingTask] = useState(false);
   const [newTask, setNewTask] = useState({ title: "", description: "", location: "" });
-  const [detailId, setDetailId] = useState("");
-  const [editingTask, setEditingTask] = useState(false);
-  const [taskEdit, setTaskEdit] = useState({ title: "", description: "", location: "" });
   const [busy, setBusy] = useState(false);
   const fb = useFeedback();
 
@@ -98,23 +98,33 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
     return list.length ? taipeiParts(list[list.length - 1].startAt).date : todayTaipei();
   }
 
-  async function openAdd(task: Task) {
+  function toggleForm(task: Task, kind: "add" | "copy" | "edit") {
     fb.clear();
-    if (openForm?.taskId === task.id && openForm.kind === "add") { setOpenForm(null); return; }
+    if (openForm?.taskId === task.id && openForm.kind === kind) { setOpenForm(null); return true; }
+    return false;
+  }
+
+  async function openAdd(task: Task) {
+    if (toggleForm(task, "add")) return;
     try { if (!shiftsByTask[task.id]) await loadShifts(task.id); } catch { /* default date falls back to today */ }
     setOpenForm({ taskId: task.id, kind: "add" });
   }
 
   async function openCopy(task: Task) {
-    fb.clear();
-    if (openForm?.taskId === task.id && openForm.kind === "copy") { setOpenForm(null); return; }
-    let list = shiftsByTask[task.id];
+    if (toggleForm(task, "copy")) return;
+    let list: AdminShift[];
     try { list = await loadShifts(task.id); } catch (caught) { fb.error("task-" + task.id, errorOf(caught)); return; }
-    const active = (list ?? []).filter(shift => shift.status !== "cancelled");
+    const active = list.filter(shift => shift.status !== "cancelled");
     const firstDate = active.length ? taipeiParts(active[0].startAt).date : "";
     const suggested = firstDate && addDays(firstDate, 7) > todayTaipei() ? addDays(firstDate, 7) : addDays(todayTaipei(), 7);
     setCopyForm({ title: task.title, date: firstDate ? suggested : "", firstDate });
     setOpenForm({ taskId: task.id, kind: "copy" });
+  }
+
+  function openEdit(task: Task) {
+    if (toggleForm(task, "edit")) return;
+    setTaskEdit({ title: task.title, description: task.description, location: task.location });
+    setOpenForm({ taskId: task.id, kind: "edit" });
   }
 
   function addShift(task: Task, payload: ShiftPayload) {
@@ -138,6 +148,25 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
     });
   }
 
+  function saveTask(task: Task) {
+    void run("edit-" + task.id, async () => {
+      await postJson(`/api/admin/tasks/${task.id}`, csrfToken, taskEdit);
+      await loadTasks();
+      setOpenForm(null);
+      return { at: "task-" + task.id, text: "已儲存任務資料" };
+    });
+  }
+
+  function deleteTask(task: Task) {
+    if (!window.confirm(`確定要刪除「${task.title}」和它所有的班次？刪除後無法復原。`)) return;
+    void run("delete-" + task.id, async () => {
+      await postJson(`/api/admin/tasks/${task.id}/delete`, csrfToken);
+      setOpenForm(null);
+      await loadTasks();
+      return { at: "list", text: `已刪除「${task.title}」` };
+    });
+  }
+
   function summaryText(task: Task): string {
     const parts: string[] = [];
     if (task.location) parts.push(task.location);
@@ -148,14 +177,39 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
     return parts.join("・");
   }
 
-  /** The add-shift and copy forms, opened from either the list card or the detail header. */
-  function inlineForms(task: Task) {
+  function inlineForm(task: Task) {
     if (openForm?.taskId !== task.id) return null;
     if (openForm.kind === "add") {
       return (
         <ShiftForm key={"add-" + task.id} initial={null} defaultDate={lastShiftDate(task.id)} submitLabel="新增班次" busy={busy}
           onSubmit={payload => addShift(task, payload)} onCancel={() => setOpenForm(null)}
           feedback={<Feedback state={fb.feedback} at={"add-" + task.id} />} />
+      );
+    }
+    if (openForm.kind === "edit") {
+      return (
+        <div className="form-card">
+          <h4>編輯任務資料</h4>
+          <label className="field">任務名稱
+            <input className="input" maxLength={60} value={taskEdit.title} onChange={event => setTaskEdit({ ...taskEdit, title: event.target.value })} />
+          </label>
+          <label className="field">任務說明（選填）
+            <textarea className="input" maxLength={1000} rows={3} value={taskEdit.description} onChange={event => setTaskEdit({ ...taskEdit, description: event.target.value })} />
+          </label>
+          <label className="field">地點（選填）
+            <input className="input" maxLength={100} value={taskEdit.location} onChange={event => setTaskEdit({ ...taskEdit, location: event.target.value })} />
+          </label>
+          <div className="actions">
+            <button className="btn btn-primary" type="button" disabled={busy || !taskEdit.title.trim()} onClick={() => saveTask(task)}>儲存</button>
+            <button className="btn" type="button" disabled={busy} onClick={() => setOpenForm(null)}>取消</button>
+          </div>
+          <Feedback state={fb.feedback} at={"edit-" + task.id} />
+          <div className="danger-zone">
+            <span className="hint">測試用或建錯的任務可以刪除：先改回草稿或關閉，且所有班次都沒有人登記或候補。</span>
+            <button className="btn btn-small btn-danger" type="button" disabled={busy} onClick={() => deleteTask(task)}>刪除這個任務</button>
+          </div>
+          <Feedback state={fb.feedback} at={"delete-" + task.id} />
+        </div>
       );
     }
     return (
@@ -181,77 +235,6 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
     );
   }
 
-  /** Quick action buttons shared by the list card and the detail header. */
-  function quickActions(task: Task) {
-    return (
-      <>
-        {task.status !== "published" ? <button className="btn btn-primary" type="button" disabled={busy} onClick={() => setTaskStatus(task, "published")}>{task.status === "closed" ? "重新發布" : "發布"}</button> : null}
-        {task.status === "published" ? <button className="btn" type="button" disabled={busy} onClick={() => setTaskStatus(task, "draft")}>改回草稿</button> : null}
-        {task.status !== "closed" ? <button className="btn" type="button" disabled={busy} onClick={() => void openAdd(task)}>＋ 新增班次</button> : null}
-        <button className="btn" type="button" disabled={busy} onClick={() => void openCopy(task)}>複製任務</button>
-        {task.status !== "closed" ? <button className="btn btn-danger" type="button" disabled={busy} onClick={() => setTaskStatus(task, "closed")}>關閉任務</button> : null}
-      </>
-    );
-  }
-
-  // ------------------------------------------------------------ task detail (editing task data and shifts)
-  const detail = tasks.find(item => item.id === detailId) ?? null;
-  if (detail) {
-    const shifts = shiftsByTask[detail.id] ?? [];
-    const activeCount = shifts.filter(shift => shift.status !== "cancelled").length;
-    return (
-      <div className="stack">
-        <button className="link-button" type="button" onClick={() => { fb.clear(); setOpenForm(null); setEditingTask(false); setDetailId(""); }}>← 返回任務列表</button>
-        <article className="card">
-          <div className="card-head">
-            <strong className="card-title-lg">{detail.title}</strong>
-            <StatusChip tone={TASK_TONE[detail.status]}>{TASK_STATUS[detail.status]}</StatusChip>
-          </div>
-          <dl className="facts">
-            {detail.location ? <><dt>地點</dt><dd>{detail.location}</dd></> : null}
-            {detail.description ? <><dt>說明</dt><dd className="pre-line">{detail.description}</dd></> : null}
-          </dl>
-          <div className="actions">
-            {quickActions(detail)}
-            <button className="btn" type="button" disabled={busy} onClick={() => { fb.clear(); setOpenForm(null); setTaskEdit({ title: detail.title, description: detail.description, location: detail.location }); setEditingTask(!editingTask); }}>編輯任務資料</button>
-          </div>
-          <Feedback state={fb.feedback} at={"task-" + detail.id} />
-          {editingTask ? (
-            <div className="form-card">
-              <h4>編輯任務資料</h4>
-              <label className="field">任務名稱
-                <input className="input" maxLength={60} value={taskEdit.title} onChange={event => setTaskEdit({ ...taskEdit, title: event.target.value })} />
-              </label>
-              <label className="field">任務說明（選填）
-                <textarea className="input" maxLength={1000} rows={3} value={taskEdit.description} onChange={event => setTaskEdit({ ...taskEdit, description: event.target.value })} />
-              </label>
-              <label className="field">地點（選填）
-                <input className="input" maxLength={100} value={taskEdit.location} onChange={event => setTaskEdit({ ...taskEdit, location: event.target.value })} />
-              </label>
-              <div className="actions">
-                <button className="btn btn-primary" type="button" disabled={busy || !taskEdit.title.trim()} onClick={() => void run("task-edit", async () => {
-                  await postJson(`/api/admin/tasks/${detail.id}`, csrfToken, taskEdit);
-                  await loadTasks();
-                  setEditingTask(false);
-                  return { at: "task-" + detail.id, text: "已儲存任務資料" };
-                })}>儲存</button>
-                <button className="btn" type="button" disabled={busy} onClick={() => setEditingTask(false)}>取消</button>
-              </div>
-              <Feedback state={fb.feedback} at="task-edit" />
-            </div>
-          ) : null}
-          {inlineForms(detail)}
-        </article>
-        <h3 className="section-title">全部班次（{activeCount}）</h3>
-        <p className="hint">包含已結束的班次；已取消的班次以灰色標示。</p>
-        {shifts.length === 0 ? <p className="empty">這個任務還沒有班次</p> : shifts.map(shift => (
-          <AdminShiftCard key={shift.id} shift={shift} mode="full" ctl={ctl} defaultDate={lastShiftDate(detail.id)} afterChange={afterShiftChange(detail.id)} />
-        ))}
-      </div>
-    );
-  }
-
-  // ------------------------------------------------------------ task list with quick actions and inline shifts
   const closedCount = tasks.filter(task => task.status === "closed").length;
   const shown = tasks
     .filter(task => showClosed || task.status !== "closed")
@@ -261,7 +244,7 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
   return (
     <div className="stack">
       <div className="toolbar">
-        <p className="section-intro">先建立任務，再新增班次；按「發布」後志工才看得到。改班次時間或任務說明請按「細部管理」。</p>
+        <p className="section-intro">先建立任務，再新增班次；按「發布」後志工才看得到。按「展開班次」可看名單、標出勤、代排與編輯班次。</p>
         <div className="actions">
           {closedCount > 0 ? (
             <label className="check"><input type="checkbox" checked={showClosed} onChange={event => setShowClosed(event.target.checked)} /><span>顯示已關閉（{closedCount}）</span></label>
@@ -303,8 +286,12 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
       {tasksLoading ? <p className="hint">載入中…</p> : shown.length === 0 ? <p className="empty">還沒有任務</p> : shown.map(task => {
         const isOpen = !!expanded[task.id];
         const all = shiftsByTask[task.id];
-        const upcoming = (all ?? []).filter(shift => shift.status !== "cancelled" && Date.parse(shift.startAt) + (shift.durationMaxHours ?? shift.durationHours) * 3600_000 >= nowMs);
-        const hidden = (all?.length ?? 0) - upcoming.length;
+        // shifts that ended within the last 7 days stay in the main list so attendance is easy to mark
+        const isPast = (shift: AdminShift) => shift.status === "cancelled" ||
+          Date.parse(shift.startAt) + (shift.durationMaxHours ?? shift.durationHours) * 3600_000 < nowMs - 7 * 86400_000;
+        const upcoming = (all ?? []).filter(shift => !isPast(shift));
+        const past = (all ?? []).filter(isPast).reverse();
+        const pastOpen = !!showPast[task.id];
         return (
           <article className="card task-card" key={task.id}>
             <div className="card-head">
@@ -312,20 +299,32 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
               <StatusChip tone={TASK_TONE[task.status]}>{TASK_STATUS[task.status]}</StatusChip>
             </div>
             <p className="task-summary">{summaryText(task)}</p>
+            {task.description ? <p className="task-description">{task.description}</p> : null}
             <div className="actions">
-              {quickActions(task)}
+              {task.status !== "published" ? <button className="btn btn-primary" type="button" disabled={busy} onClick={() => setTaskStatus(task, "published")}>{task.status === "closed" ? "重新發布" : "發布"}</button> : null}
+              {task.status === "published" ? <button className="btn" type="button" disabled={busy} onClick={() => setTaskStatus(task, "draft")}>改回草稿</button> : null}
+              {task.status !== "closed" ? <button className="btn" type="button" disabled={busy} onClick={() => void openAdd(task)}>＋ 新增班次</button> : null}
+              <button className="btn" type="button" disabled={busy} onClick={() => void openCopy(task)}>複製任務</button>
+              <button className="btn" type="button" disabled={busy} onClick={() => openEdit(task)}>編輯任務</button>
+              {task.status !== "closed" ? <button className="btn btn-danger" type="button" disabled={busy} onClick={() => setTaskStatus(task, "closed")}>關閉任務</button> : null}
               <span className="actions-spacer" />
               <button className="btn" type="button" disabled={busy} onClick={() => void toggleExpand(task)}>{isOpen ? "收起班次 ▲" : `展開班次（${task.upcomingShifts}）▼`}</button>
-              <button className="btn" type="button" disabled={busy} onClick={() => { fb.clear(); setOpenForm(null); setEditingTask(false); setDetailId(task.id); void loadShifts(task.id).catch(() => undefined); }}>細部管理 →</button>
             </div>
             <Feedback state={fb.feedback} at={"task-" + task.id} />
-            {inlineForms(task)}
+            {inlineForm(task)}
             {isOpen ? (
               <div className="task-shifts">
-                {!all ? <p className="hint">載入班次中…</p> : upcoming.length === 0 ? <p className="hint">沒有即將到來的班次</p> : upcoming.map(shift => (
-                  <AdminShiftCard key={shift.id} shift={shift} mode="compact" ctl={ctl} defaultDate={lastShiftDate(task.id)} afterChange={afterShiftChange(task.id)} />
+                {!all ? <p className="hint">載入班次中…</p> : upcoming.length === 0 ? <p className="hint">沒有即將到來或最近 7 天內的班次</p> : upcoming.map(shift => (
+                  <AdminShiftCard key={shift.id} shift={shift} ctl={ctl} defaultDate={lastShiftDate(task.id)} afterChange={afterShiftChange(task.id)} />
                 ))}
-                {hidden > 0 ? <p className="hint">另有 {hidden} 個已結束或已取消的班次，請到「細部管理」查看。</p> : null}
+                {past.length > 0 ? (
+                  <button className="link-button" type="button" onClick={() => setShowPast(old => ({ ...old, [task.id]: !pastOpen }))}>
+                    {pastOpen ? "隱藏較早與已取消的班次 ▲" : `顯示較早（7 天前結束）與已取消的班次（${past.length}）▼`}
+                  </button>
+                ) : null}
+                {pastOpen ? past.map(shift => (
+                  <AdminShiftCard key={shift.id} shift={shift} ctl={ctl} defaultDate={lastShiftDate(task.id)} afterChange={afterShiftChange(task.id)} />
+                )) : null}
               </div>
             ) : null}
           </article>

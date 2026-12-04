@@ -2,6 +2,12 @@ import { useCallback, useEffect, useState } from "react";
 import { Feedback, StatusChip, useFeedback } from "./Feedback";
 import { errorOf, formatDateTime, getJson, postJson, shiftTimeText } from "./scheduleFormat";
 
+type ServiceRecord = {
+  shiftId: string; taskTitle: string; startAt: string; durationHours: number; durationMaxHours: number | null;
+  attendance: "present" | "absent" | null; serviceHours: number | null;
+};
+type Records = { items: ServiceRecord[]; presentCount: number; totalHours: number };
+
 type Shift = {
   id: string;
   taskId: string;
@@ -30,6 +36,7 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [busyId, setBusyId] = useState("");
+  const [records, setRecords] = useState<Records | null>(null);
   const fb = useFeedback();
 
   const load = useCallback(async () => {
@@ -46,7 +53,8 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
 
   useEffect(() => {
     void load();
-  }, [load]);
+    if (view === "mine") getJson<Records>("/api/shifts/records").then(setRecords).catch(() => setRecords(null));
+  }, [load, view]);
 
   async function act(shift: Shift, action: "register" | "waitlist" | "cancel") {
     const label = shift.taskTitle + "（" + shiftTimeText(shift) + "）";
@@ -142,6 +150,21 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
       <div className="stack">
         <p className="section-intro">您已登記或候補中的班次，依時間排列。</p>
         {mine.length === 0 ? <p className="empty">目前沒有登記的班次，可以到「可登記班次」看看。</p> : <div className="cards">{mine.map(item => card(item, true))}</div>}
+        {records && records.items.length > 0 ? (
+          <section className="task-group">
+            <h3>服務紀錄</h3>
+            <p className="section-intro">累計出席 {records.presentCount} 次，共 {records.totalHours} 小時（以管理員確認出席為準）。</p>
+            <div className="record-list">
+              {records.items.map(record => (
+                <div className="record-row" key={record.shiftId}>
+                  <span className="record-main"><strong>{record.taskTitle}</strong><span className="hint">{shiftTimeText(record)}</span></span>
+                  {record.attendance === "present" ? <StatusChip tone="green">出席 {record.serviceHours} 小時</StatusChip>
+                    : record.attendance === "absent" ? <StatusChip tone="red">缺席</StatusChip> : <StatusChip tone="gray">待確認</StatusChip>}
+                </div>
+              ))}
+            </div>
+          </section>
+        ) : null}
       </div>
     );
   }

@@ -5,6 +5,9 @@ import { handlePhotoRequest } from "./photos";
 import { handleApplicationRequest } from "./applications";
 import { handleAdminAccountsRequest } from "./admins";
 import { handleSchedulingRequest } from "./scheduling";
+import { handleRosterRequest } from "./roster";
+import { handleAnnouncementRequest } from "./announcements";
+import { handleSheetsRequest } from "./sheets";
 import { handleLogout, handleMe } from "./auth-api";
 import { getFirestoreContext } from "./gcp";
 import { batchGet, commit, toFields } from "./firestore";
@@ -420,6 +423,20 @@ export default {
       url.pathname.startsWith("/api/admin/shifts/") || url.pathname === "/api/admin/volunteers") {
       const schedulingResponse = await handleSchedulingRequest(request, env, url);
       if (schedulingResponse) return schedulingResponse;
+    }
+
+    // R13: volunteer roster, announcements, Google Sheets export
+    if (url.pathname.startsWith("/api/admin/volunteer-roster")) {
+      const rosterResponse = await handleRosterRequest(request, env, url);
+      if (rosterResponse) return rosterResponse;
+    }
+    if (url.pathname === "/api/announcements" || url.pathname.startsWith("/api/admin/announcements")) {
+      const announcementResponse = await handleAnnouncementRequest(request, env, url);
+      if (announcementResponse) return announcementResponse;
+    }
+    if (url.pathname.startsWith("/api/admin/reports/")) {
+      const sheetsResponse = await handleSheetsRequest(request, env, url);
+      if (sheetsResponse) return sheetsResponse;
     }
 
     if (url.pathname.startsWith("/api/admin/accounts")) {

@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import AdminAccounts from "./AdminAccounts";
 import AdminTasks from "./AdminTasks";
+import Announcements from "./Announcements";
 import ApplicationReview from "./ApplicationReview";
 import DrivePanel from "./DrivePanel";
 import { Feedback, useFeedback } from "./Feedback";
+import Reports from "./Reports";
+import VolunteerRoster from "./VolunteerRoster";
 import VolunteerShifts from "./VolunteerShifts";
 import { errorOf } from "./scheduleFormat";
 
@@ -42,13 +45,16 @@ type MeResponse =
     };
 type SignedIn = Extract<MeResponse, { authenticated: true }>;
 
-type TabKey = "mine" | "open" | "apply" | "tasks" | "review" | "accounts" | "drive";
+type TabKey = "mine" | "open" | "news" | "apply" | "tasks" | "roster" | "review" | "reports" | "accounts" | "drive";
 const TAB_LABEL: Record<TabKey, string> = {
   mine: "我的班表",
   open: "可登記班次",
+  news: "公告",
   apply: "志工申請",
   tasks: "任務管理",
+  roster: "志工名冊",
   review: "申請審核",
+  reports: "報表",
   accounts: "管理員設定",
   drive: "雲端硬碟",
 };
@@ -69,8 +75,9 @@ function identityLabel(account: SignedIn): string {
 function tabsFor(account: SignedIn): TabKey[] {
   const tabs: TabKey[] = [];
   if (account.roles.volunteer === "active") tabs.push("mine", "open");
+  if (account.roles.volunteer === "active" || account.roles.admin) tabs.push("news");
   if (account.roles.volunteer === null) tabs.push("apply");
-  if (account.roles.admin) tabs.push("tasks", "review");
+  if (account.roles.admin) tabs.push("tasks", "roster", "review", "reports");
   if (account.roles.admin === "super_admin") tabs.push("accounts", "drive");
   return tabs;
 }
@@ -279,7 +286,7 @@ export default function App() {
   const footer = (
     <footer className="site-footer">
       <span>© Volunteer Flow Sync</span>
-      <span>V1 · Phase 2</span>
+      <span>V1 · 試營運</span>
     </footer>
   );
 
@@ -363,7 +370,10 @@ export default function App() {
                 <h2 className="tab-title">{TAB_LABEL[active]}</h2>
                 {active === "mine" ? <VolunteerShifts key="mine" csrfToken={account.csrfToken} view="mine" /> : null}
                 {active === "open" ? <VolunteerShifts key="open" csrfToken={account.csrfToken} view="open" /> : null}
+                {active === "news" ? <Announcements csrfToken={account.csrfToken} isAdmin={account.roles.admin !== null} /> : null}
                 {active === "apply" ? applicationTab(account) : null}
+                {active === "roster" ? <VolunteerRoster csrfToken={account.csrfToken} /> : null}
+                {active === "reports" ? <Reports csrfToken={account.csrfToken} /> : null}
                 {active === "tasks" ? <AdminTasks csrfToken={account.csrfToken} /> : null}
                 {active === "review" ? <ApplicationReview csrfToken={account.csrfToken} onReviewed={refreshMe} /> : null}
                 {active === "accounts" ? <AdminAccounts csrfToken={account.csrfToken} /> : null}

@@ -1,6 +1,7 @@
 export type FsValue =
   | { stringValue: string }
   | { integerValue: string }
+  | { doubleValue: number }
   | { booleanValue: boolean }
   | { timestampValue: string }
   | { nullValue: null }
@@ -41,7 +42,8 @@ export function toFields(
   for (const [key, value] of Object.entries(obj)) {
     if (value instanceof Date) result[key] = { timestampValue: value.toISOString() };
     else if (typeof value === "string") result[key] = { stringValue: value };
-    else if (typeof value === "number") result[key] = { integerValue: String(Math.trunc(value)) };
+    // R13: non-integers (e.g. 1.5 service hours) are stored as doubleValue
+    else if (typeof value === "number") result[key] = Number.isInteger(value) ? { integerValue: String(value) } : { doubleValue: value };
     else if (typeof value === "boolean") result[key] = { booleanValue: value };
     else if (value === null) result[key] = { nullValue: null };
   }
@@ -56,6 +58,7 @@ export function fromFields(
   for (const [key, value] of Object.entries(fields)) {
     if ("stringValue" in value) result[key] = value.stringValue;
     else if ("integerValue" in value) result[key] = Number(value.integerValue);
+    else if ("doubleValue" in value) result[key] = Number(value.doubleValue);
     else if ("booleanValue" in value) result[key] = value.booleanValue;
     else if ("timestampValue" in value) result[key] = value.timestampValue;
     else if ("nullValue" in value) result[key] = null;
