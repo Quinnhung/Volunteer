@@ -7,6 +7,7 @@ import { handleAdminAccountsRequest } from "./admins";
 import { handleSchedulingRequest } from "./scheduling";
 import { handleRosterRequest } from "./roster";
 import { handleAnnouncementRequest } from "./announcements";
+import { handleIssueRequest } from "./issues";
 import { handleSheetsRequest } from "./sheets";
 import { handleLogout, handleMe } from "./auth-api";
 import { getFirestoreContext } from "./gcp";
@@ -430,9 +431,14 @@ export default {
       const rosterResponse = await handleRosterRequest(request, env, url);
       if (rosterResponse) return rosterResponse;
     }
-    if (url.pathname === "/api/announcements" || url.pathname.startsWith("/api/admin/announcements")) {
+    if (url.pathname === "/api/announcements" || url.pathname === "/api/public/announcements" || url.pathname.startsWith("/api/admin/announcements")) {
       const announcementResponse = await handleAnnouncementRequest(request, env, url);
       if (announcementResponse) return announcementResponse;
+    }
+    // R17: problem reports from the page footer (public form) and the super admin's list
+    if (url.pathname === "/api/issue-reports" || url.pathname.startsWith("/api/admin/issue-reports")) {
+      const issueResponse = await handleIssueRequest(request, env, url);
+      if (issueResponse) return issueResponse;
     }
     if (url.pathname.startsWith("/api/admin/reports/")) {
       const sheetsResponse = await handleSheetsRequest(request, env, url);
