@@ -260,6 +260,18 @@ await post(ADMIN, `/api/admin/tasks/${T1}`, { status: "published" });
 // ---------- admin lists ----------
 const tl = await J(await get(ADMIN, "/api/admin/tasks"));
 check("task list with upcoming shift count", tl.body.items[0].id === T1 && tl.body.items[0].upcomingShifts >= 4, tl.body);
+{
+  const nowMs = Date.now();
+  const up = [...store.entries()].filter(([k]) => k.startsWith("shifts/")).map(([, d]) => d.fields).filter(f => f.taskId?.stringValue === T1 && f.status.stringValue !== "cancelled" && Date.parse(f.endAt.timestampValue) >= nowMs);
+  const t = tl.body.items.find((i: any) => i.id === T1);
+  const sum = (k: string) => up.reduce((a, f) => a + Number(f[k].integerValue), 0);
+  const next = Math.min(...up.map(f => Date.parse(f.startAt.timestampValue)));
+  check("task list summary: next shift, registered/capacity/waitlist totals (R12)", t.upcomingShifts === up.length && Date.parse(t.nextShiftAt) === next &&
+    t.registeredTotal === sum("registeredCount") && t.capacityTotal === sum("capacity") && t.waitlistTotal === sum("waitlistCount"), { t, n: up.length });
+  const empty = await J(await post(ADMIN, "/api/admin/tasks", { title: "沒有班次" }));
+  const e = (await J(await get(ADMIN, "/api/admin/tasks"))).body.items.find((i: any) => i.id === empty.body.id);
+  check("task without shifts: nextShiftAt null, totals 0", e.nextShiftAt === null && e.upcomingShifts === 0 && e.registeredTotal === 0 && e.capacityTotal === 0);
+}
 const sl = await J(await get(ADMIN, `/api/admin/tasks/${T1}/shifts`));
 check("task shift list sorted by start", sl.body.items.length === 5 && sl.body.items.every((x: any, i: number, a: any[]) => i === 0 || Date.parse(a[i - 1].startAt) <= Date.parse(x.startAt)));
 

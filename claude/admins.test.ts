@@ -125,4 +125,30 @@ check("concurrent grant -> one 200, one 409", st2[0] === 200 && st2[1] === 409, 
 check("grant audits counted once per successful grant (4)", audits("admin_grant") === 4, audits("admin_grant"));
 const [d1, d2] = await Promise.all([change(ckS, csS, V2, "revoke-admin"), change(ckS, csS, V2, "revoke-admin")]);
 check("concurrent revoke -> one 200, one 409", [d1.status, d2.status].sort().join() === "200,409");
+
+// ---------- admin titles (R12) ----------
+const post = (ck: string, c: string | null, id: string, act: string, body: string) => call("POST", `/api/admin/accounts/${id}/${act}`, H(ck, c), body);
+check("grant with title stores title", (await post(ckS, csS, V2, "grant-admin", JSON.stringify({ title: "  活動組長 " }))).status === 200 && adm(V2)?.title?.stringValue === "活動組長");
+check("/api/me shows adminTitle for titled admin", (await me(ck2)).adminTitle === "活動組長" && (await me(ck2)).roles.admin === "admin");
+check("/api/me adminTitle null for untitled admin and super admin", (await me(ckA)).adminTitle === null && (await me(ckS)).adminTitle === null);
+lb = await (await list2(ckS)).json() as any;
+check("accounts list shows adminTitle", byId(V2)?.adminTitle === "活動組長" && byId(ADMIN)?.adminTitle === null && byId(SUPER)?.adminTitle === null, lb.items);
+check("change title -> saved, audit admin_title", (await post(ckS, csS, V2, "admin-title", JSON.stringify({ title: "幹部" }))).status === 200 && adm(V2)?.title?.stringValue === "幹部" && audits("admin_title") === 1);
+check("clear title with empty string -> header falls back", (await post(ckS, csS, V2, "admin-title", JSON.stringify({ title: "" }))).status === 200 && (await me(ck2)).adminTitle === null);
+check("title over 20 chars -> INVALID_ADMIN_TITLE", await errOf(await post(ckS, csS, V2, "admin-title", JSON.stringify({ title: "長".repeat(21) }))) === "INVALID_ADMIN_TITLE");
+check("title exactly 20 chars ok", (await post(ckS, csS, V2, "admin-title", JSON.stringify({ title: "長".repeat(20) }))).status === 200);
+check("title with control char / non-string -> INVALID_ADMIN_TITLE", await errOf(await post(ckS, csS, V2, "admin-title", JSON.stringify({ title: "a\nb" }))) === "INVALID_ADMIN_TITLE" &&
+  await errOf(await post(ckS, csS, V2, "admin-title", JSON.stringify({ title: 5 }))) === "INVALID_ADMIN_TITLE");
+check("invalid JSON -> INVALID_JSON", await errOf(await post(ckS, csS, V2, "admin-title", "{oops")) === "INVALID_JSON");
+check("admin cannot change own title (not super admin) -> 403", (await post(ck2, cs2, V2, "admin-title", JSON.stringify({ title: "老大" }))).status === 403);
+check("general admin cannot set others' title -> 403", (await post(ckA, csA, V2, "admin-title", JSON.stringify({ title: "x" }))).status === 403);
+check("title on super admin -> CANNOT_CHANGE_SUPER_ADMIN; on self -> CANNOT_CHANGE_SELF", await errOf(await post(ckS, csS, "Uother", "admin-title", "{}")) === "CANNOT_CHANGE_SUPER_ADMIN" &&
+  await errOf(await post(ckS, csS, SUPER, "admin-title", "{}")) === "CANNOT_CHANGE_SELF");
+check("title without CSRF -> 403", (await post(ckS, null, V2, "admin-title", JSON.stringify({ title: "x" }))).status === 403);
+check("revoke keeps permissions off; title on disabled admin -> NOT_ADMIN", (await change(ckS, csS, V2, "revoke-admin")).status === 200 &&
+  (await me(ck2)).roles.admin === null && (await me(ck2)).adminTitle === null && await errOf(await post(ckS, csS, V2, "admin-title", JSON.stringify({ title: "x" }))) === "NOT_ADMIN");
+check("re-grant without title clears old title", (await post(ckS, csS, V2, "grant-admin", "")).status === 200 && adm(V2)?.title?.stringValue === "" && (await me(ck2)).adminTitle === null);
+check("titled admin has same permissions as admin (applications 200, accounts 403)", (await post(ckS, csS, V2, "admin-title", JSON.stringify({ title: "組長" }))).status === 200 &&
+  (await call("GET", "/api/admin/applications", { Cookie: ck2 })).status === 200 && (await list2(ck2)).status === 403);
+check("title on unknown user -> 404", (await post(ckS, csS, "Unobody", "admin-title", "{}")).status === 404);
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nALL CHECKS PASSED");
