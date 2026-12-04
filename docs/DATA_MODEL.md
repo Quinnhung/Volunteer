@@ -33,6 +33,8 @@
 | `system` | 系統初始化及全域狀態文件 |
 | `driveUploadSessions` | 後端管理的 Drive Resumable Upload 工作階段 |
 | `systemIntegrations` | 加密的外部服務授權資料（googleDrive）與試算表匯出狀態（googleSheetsExport） |
+| `issueReports` | 頁尾「問題回報」送出的內容（R17） |
+| `issueReportLimits` | 問題回報的次數計數（R17，防濫用） |
 | `auditLogs` | 管理及敏感操作紀錄 |
 
 ## 3. 文件建議欄位
@@ -173,7 +175,9 @@ R11 之前建立的班次沒有 durationHours／durationMaxHours，由 startAt �
 | 欄位 | 型別 | 說明 |
 |---|---|---|
 | title | string | 標題，最多 60 字 |
-| body | string | 內容，最多 2000 字，可換行 |
+| body | string | 內容。R17 起為清理過的 HTML（可見文字最多 5000 字、HTML 最多 20000 字元）；R17 之前為純文字 |
+| format | string | html（R17 起）；沒有此欄位表示舊的純文字內容，讀取時轉成 HTML |
+| audience | string | public（對外公開，首頁也看得到）/ volunteers（志工限定）；沒有此欄位視為 volunteers（R17） |
 | status | string | draft（草稿或已下架）/ published |
 | pinned | boolean | 是否置頂 |
 | publishedAt | timestamp | 第一次發布時間；草稿為 null |
@@ -181,7 +185,7 @@ R11 之前建立的班次沒有 durationHours／durationMaxHours，由 startAt �
 | createdAt | timestamp | 建立時間 |
 | updatedAt | timestamp | 更新時間 |
 
-已核准志工與管理員可讀 published 公告（置頂在前、其餘最新在前，最多 50 則）；刪除為直接刪除文件（D-036）。
+已核准志工與管理員可讀 published 公告（置頂在前、其餘最新在前，最多 50 則）；audience 為 public 的 published 公告也提供給未登入首頁（最多 10 則）。HTML 在存檔與讀取時都經白名單清理（D-044）。刪除為直接刪除文件（D-036）。
 
 ### 3.10 photoUploads/{photoId}
 
@@ -297,7 +301,35 @@ Drive Session URI 視為敏感資料，只能由 Worker 存取，禁止回傳前
 | lastSyncedAt | timestamp | 最近同步時間 |
 | lastSyncedBy | string | 最近同步的管理員 LINE sub |
 
-R13 起「報表」的同步狀態（D-037）。試算表在超級管理員連線的 Drive 資料夾；被移到垃圾桶時下次同步會重新建立並更新此文件。
+R13 起「報表」的同步狀態（D-037）。
+
+### 3.18 issueReports/{reportId}
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| category | string | login / shift / photo / ui / other |
+| message | string | 內容，5～2000 字，可換行 |
+| contact | string | 聯絡方式（選填，100 字以內） |
+| page | string | 送出時的頁面（路徑與 # 分頁） |
+| userAgent | string | 瀏覽器資訊（最多 300 字） |
+| status | string | new / done |
+| reporterSub | string | 已登入時為回報者 LINE sub，未登入為 null（不回傳給前端） |
+| reporterName | string | 已登入時的姓名或 LINE 名稱 |
+| createdAt | timestamp | 送出時間 |
+| handledAt | timestamp | 標記已處理的時間（可選） |
+| handledBy | string | 標記已處理的超級管理員 LINE sub（可選） |
+
+R17 起頁尾「問題回報」寫入（D-045），只有超級管理員可讀與改狀態；不保存網路位址。
+
+### 3.19 issueReportLimits/{key}
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| windowStart | string | 目前計數的整點開始時間（ISO 文字；只用於每個位址的文件） |
+| count | number | 該時段（或該日）已送出的筆數 |
+| updatedAt | timestamp | 更新時間 |
+
+文件 ID 為網路位址的 HMAC 雜湊（同一位址每小時最多 5 筆）或 `day-YYYY-MM-DD`（全站每天最多 200 筆，台灣日期）。試算表在超級管理員連線的 Drive 資料夾；被移到垃圾桶時下次同步會重新建立並更新此文件。
 
 ## 4. 查詢與索引
 
@@ -308,6 +340,7 @@ R13 起「報表」的同步狀態（D-037）。試算表在超級管理員連�
 - volunteers：status、volunteerCode（檢查是否重複）
 - announcements：status（= published）
 - photoUploads：uploadedBy（我上傳的檔案）；管理員清單不加條件（R15 只讀列表需要的欄位，D-041）
+- issueReports：不加條件，在 Worker 內依狀態篩選與排序（R17）
 - 報表同步與名冊會讀整個 tasks、shifts、registrations、volunteers、photoUploads 集合
 
 日後若改用多欄位條件或排序，再依 Firestore 錯誤訊息建立複合索引。資料量變大時（例如 photoUploads 超過 5,000 筆），改為依月份等條件分段查詢。

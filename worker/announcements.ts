@@ -3,17 +3,25 @@ import type { FirestoreContext } from "./firestore";
 import { FirestoreError, commit, fromFields, getDocument, runQuery, toFields } from "./firestore";
 import { getFirestoreContext } from "./gcp";
 import { auditWrite, checkWrite, cleanText, docName, fail, getCaller, json, randomId, readJson } from "./access";
+import { htmlText, sanitizeHtml, textToHtml } from "./html";
 
 // R13 (2026-12-04): announcements. Admins create, edit, publish / unpublish, pin and delete;
 // approved volunteers and admins read published announcements (pinned first, newest first).
+// R17 (2026-12-04): audience "public" (also shown on the home page without login) or "volunteers";
+// the body is HTML from the simple editor, cleaned by an allowlist sanitizer on save and on read.
+// Announcements saved before R17 have plain-text bodies (no format field) and are converted on read.
 
 const ID_PATTERN = /^[A-Za-z0-9]{20}$/;
 const STATUSES = ["draft", "published"] as const;
+const AUDIENCES = ["public", "volunteers"] as const;
+const BODY_TEXT_MAX = 5000;
+const BODY_HTML_MAX = 20000;
+const PUBLIC_MAX = 10;
 
 function str(value: unknown): string { return typeof value === "string" ? value : ""; }
 function ms(value: unknown): number { const t = typeof value === "string" ? Date.parse(value) : NaN; return Number.isNaN(t) ? 0 : t; }
 
-type Input = { title?: string; body?: string; status?: string; pinned?: boolean };
+type Input = { title?: string; body?: string; format?: string; status?: string; pinned?: boolean; audience?: string };
 
 function parseInput(raw: Record<string, unknown>, partial: boolean): Input | Response {
   const out: Input = {};
@@ -23,9 +31,17 @@ function parseInput(raw: Record<string, unknown>, partial: boolean): Input | Res
     out.title = title;
   }
   if (!partial || raw.body !== undefined) {
-    const body = cleanText(raw.body, 2000, true, true);
-    if (body === null) return fail("INVALID_ANNOUNCEMENT_BODY", 400);
+    if (typeof raw.body !== "string" || raw.body.length > BODY_HTML_MAX * 2) return fail("INVALID_ANNOUNCEMENT_BODY", 400);
+    const body = sanitizeHtml(raw.body);
+    const text = htmlText(body);
+    if (!text || Array.from(text).length > BODY_TEXT_MAX || body.length > BODY_HTML_MAX) return fail("INVALID_ANNOUNCEMENT_BODY", 400);
     out.body = body;
+    out.format = "html";
+  }
+  if (raw.audience !== undefined || !partial) {
+    const audience = raw.audience ?? "volunteers";
+    if (typeof audience !== "string" || !(AUDIENCES as readonly string[]).includes(audience)) return fail("INVALID_AUDIENCE", 400);
+    out.audience = audience;
   }
   if (raw.status !== undefined || !partial) {
     const status = raw.status ?? "draft";
@@ -40,18 +56,26 @@ function parseInput(raw: Record<string, unknown>, partial: boolean): Input | Res
   return out;
 }
 
+function bodyHtml(v: ReturnType<typeof fromFields>): string {
+  return v.format === "html" ? sanitizeHtml(str(v.body)) : textToHtml(str(v.body));
+}
+function audienceOf(v: ReturnType<typeof fromFields>): "public" | "volunteers" {
+  return v.audience === "public" ? "public" : "volunteers";
+}
 function view(id: string, v: ReturnType<typeof fromFields>, admin: boolean) {
-  const base = { id, title: str(v.title), body: str(v.body), pinned: v.pinned === true, publishedAt: v.publishedAt ?? null };
-  return admin ? { ...base, status: str(v.status), createdAt: v.createdAt ?? null, updatedAt: v.updatedAt ?? null } : base;
+  const base = { id, title: str(v.title), body: bodyHtml(v), audience: audienceOf(v), pinned: v.pinned === true, publishedAt: v.publishedAt ?? null, updatedAt: v.updatedAt ?? null };
+  return admin ? { ...base, status: str(v.status), createdAt: v.createdAt ?? null } : base;
 }
 
 function sortItems<T extends { pinned: boolean; publishedAt: unknown; updatedAt?: unknown }>(items: T[]): T[] {
   return items.sort((a, b) => Number(b.pinned) - Number(a.pinned) || ms(b.publishedAt ?? b.updatedAt) - ms(a.publishedAt ?? a.updatedAt));
 }
 
-async function listPublished(ctx: FirestoreContext): Promise<Response> {
+async function listPublished(ctx: FirestoreContext, onlyPublic: boolean): Promise<Response> {
   const docs = await runQuery(ctx, "announcements", { filters: [{ field: "status", op: "EQUAL", value: "published" }], limit: 200 });
-  return json({ items: sortItems(docs.map((doc) => view(doc.id, fromFields(doc.fields), false))).slice(0, 50) });
+  const items = sortItems(docs.map((doc) => view(doc.id, fromFields(doc.fields), false)))
+    .filter((item) => !onlyPublic || item.audience === "public");
+  return json({ items: items.slice(0, onlyPublic ? PUBLIC_MAX : 50) });
 }
 
 async function listAll(ctx: FirestoreContext): Promise<Response> {
@@ -70,7 +94,7 @@ async function create(ctx: FirestoreContext, actor: string, raw: Record<string, 
       update: {
         name: docName(ctx, path),
         fields: toFields({
-          title: input.title!, body: input.body!, status: input.status!, pinned: input.pinned!,
+          title: input.title!, body: input.body!, format: "html", audience: input.audience!, status: input.status!, pinned: input.pinned!,
           createdBy: actor, createdAt: now, updatedAt: now, publishedAt: input.status === "published" ? now : null,
         }),
       },
@@ -114,6 +138,15 @@ async function update(ctx: FirestoreContext, actor: string, id: string, raw: Rec
 export async function handleAnnouncementRequest(request: Request, env: Env, url: URL): Promise<Response | null> {
   const path = url.pathname;
   const isPublic = path === "/api/announcements";
+  // R17: published announcements marked "public", for the home page (no login needed)
+  if (path === "/api/public/announcements") {
+    if (request.method !== "GET") return fail("METHOD_NOT_ALLOWED", 405);
+    try {
+      return await listPublished(await getFirestoreContext(env), true);
+    } catch {
+      return fail("ANNOUNCEMENT_INTERNAL_ERROR", 500);
+    }
+  }
   const isAdminList = path === "/api/admin/announcements";
   const match = path.match(/^\/api\/admin\/announcements\/([^/]+)(\/delete)?$/);
   if (!isPublic && !isAdminList && !match && !path.startsWith("/api/admin/announcements/")) return null;
@@ -129,7 +162,7 @@ export async function handleAnnouncementRequest(request: Request, env: Env, url:
     if (!caller) return fail("LOGIN_REQUIRED", 401);
     if (isPublic) {
       if (caller.volunteerStatus !== "active" && !caller.adminRole) return fail("FORBIDDEN", 403);
-      return await listPublished(ctx);
+      return await listPublished(ctx, false);
     }
     if (!caller.adminRole) return fail("FORBIDDEN", 403);
     if (method === "GET") return await listAll(ctx);

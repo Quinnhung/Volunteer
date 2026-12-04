@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import AdminAccounts from "./AdminAccounts";
 import AdminTasks from "./AdminTasks";
 import Announcements from "./Announcements";
+import { AnnouncementBoard, PublicNews } from "./AnnouncementViews";
+import { IssueReportDialog, IssueReportList } from "./IssueReport";
 import DrivePanel from "./DrivePanel";
 import PhotoUpload from "./PhotoUpload";
 import { Feedback, useFeedback } from "./Feedback";
@@ -50,7 +52,7 @@ const TAB_LABEL: Record<TabKey, string> = {
   mine: "我的班表",
   open: "可登記班次",
   photos: "上傳照片",
-  news: "公告",
+  news: "公告管理",
   apply: "志工申請",
   tasks: "任務管理",
   roster: "志工名冊",
@@ -63,8 +65,8 @@ const TAB_ALIAS: Record<string, TabKey> = { review: "roster", accounts: "system"
 
 // R15: menu groups (side menu on desktop; one scrolling strip on mobile). R16: grouped by who can use them.
 const TAB_GROUPS: { label: string; keys: TabKey[] }[] = [
-  { label: "志工操作", keys: ["mine", "open", "photos", "news", "apply"] },
-  { label: "管理員", keys: ["tasks", "roster", "reports"] },
+  { label: "志工操作", keys: ["mine", "open", "photos", "apply"] },
+  { label: "管理員", keys: ["tasks", "roster", "news", "reports"] },
   { label: "超級管理員", keys: ["system"] },
 ];
 
@@ -84,9 +86,10 @@ function identityLabel(account: SignedIn): string {
 function tabsFor(account: SignedIn): TabKey[] {
   const tabs: TabKey[] = [];
   if (account.roles.volunteer === "active") tabs.push("mine", "open");
-  if (account.roles.volunteer === "active" || account.roles.admin) tabs.push("photos", "news");
+  if (account.roles.volunteer === "active" || account.roles.admin) tabs.push("photos");
   if (account.roles.volunteer === null) tabs.push("apply");
-  if (account.roles.admin) tabs.push("tasks", "roster", "reports");
+  // R17: announcements are managed by admins; everyone reads them on the board at the top of each tab
+  if (account.roles.admin) tabs.push("tasks", "roster", "news", "reports");
   if (account.roles.admin === "super_admin") tabs.push("system");
   return tabs;
 }
@@ -112,6 +115,9 @@ export default function App() {
   const fb = useFeedback();
   const navRef = useRef<HTMLElement | null>(null);
   const [pendingCount, setPendingCount] = useState(0);
+  const [issueCount, setIssueCount] = useState(0);
+  const [issueOpen, setIssueOpen] = useState(false);
+  const [newsKey, setNewsKey] = useState(0);
 
   const refreshMe = useCallback(async () => {
     try {
@@ -139,6 +145,21 @@ export default function App() {
     }
   }, []);
   useEffect(() => { if (isAdmin) void refreshPending(); else setPendingCount(0); }, [isAdmin, refreshPending]);
+
+  // R17: unhandled problem reports, shown on the 系統設定 menu item (super admin only)
+  const isSuper = account?.authenticated === true && account.roles.admin === "super_admin";
+  const refreshIssues = useCallback(async () => {
+    try {
+      const response = await fetch("/api/admin/issue-reports?status=new", { credentials: "same-origin" });
+      if (!response.ok) return;
+      const result = await response.json() as { newCount?: number };
+      setIssueCount(typeof result.newCount === "number" ? result.newCount : 0);
+    } catch {
+      // the badge is only a hint
+    }
+  }, []);
+  useEffect(() => { if (isSuper) void refreshIssues(); else setIssueCount(0); }, [isSuper, refreshIssues]);
+  const closeIssue = useCallback(() => { setIssueOpen(false); if (isSuper) void refreshIssues(); }, [isSuper, refreshIssues]);
 
   useEffect(() => {
     const query = new URLSearchParams(window.location.search);
@@ -372,15 +393,16 @@ export default function App() {
                       className={"nav-item" + (active === key ? " nav-item-active" : "")} onClick={() => chooseTab(key)}>
                       <span>{TAB_LABEL[key]}</span>
                       {key === "roster" && pendingCount > 0 ? <span className="nav-badge" aria-label={pendingCount + " 筆待審核"}>{pendingCount}</span> : null}
+                      {key === "system" && issueCount > 0 ? <span className="nav-badge" aria-label={issueCount + " 筆未處理的問題回報"}>{issueCount}</span> : null}
                     </button>
                   ))}
                 </div>
               ))}
-              <p className="nav-version">V1 · 試營運</p>
             </nav>
           ) : null}
           <main className="app-main">
             {driveNotice ? <p className="feedback feedback-ok" role="status">{driveNotice}</p> : null}
+            {account.roles.volunteer === "active" || account.roles.admin ? <AnnouncementBoard refreshKey={newsKey} /> : null}
             {active === null ? (
               <article className="card">
                 <div className="card-head"><strong>志工資格已停權</strong></div>
@@ -392,7 +414,7 @@ export default function App() {
                 {active === "mine" ? <VolunteerShifts key="mine" csrfToken={account.csrfToken} view="mine" /> : null}
                 {active === "open" ? <VolunteerShifts key="open" csrfToken={account.csrfToken} view="open" /> : null}
                 {active === "photos" ? <PhotoUpload csrfToken={account.csrfToken} isAdmin={account.roles.admin !== null} /> : null}
-                {active === "news" ? <Announcements csrfToken={account.csrfToken} isAdmin={account.roles.admin !== null} /> : null}
+                {active === "news" ? <Announcements csrfToken={account.csrfToken} onChanged={() => setNewsKey(key => key + 1)} /> : null}
                 {active === "apply" ? applicationTab(account) : null}
                 {active === "roster" ? <VolunteerRoster csrfToken={account.csrfToken} onChanged={async () => { await refreshMe(); await refreshPending(); }} /> : null}
                 {active === "reports" ? <Reports csrfToken={account.csrfToken} /> : null}
@@ -407,12 +429,21 @@ export default function App() {
                       <h2 className="section-title">雲端硬碟（照片與報表）</h2>
                       <DrivePanel csrfToken={account.csrfToken} />
                     </section>
+                    <section className="settings-section" id="issue-reports">
+                      <h2 className="section-title">問題回報{issueCount > 0 ? `（${issueCount} 筆未處理）` : ""}</h2>
+                      <IssueReportList csrfToken={account.csrfToken} onChanged={() => void refreshIssues()} />
+                    </section>
                   </>
                 ) : null}
               </>
             )}
           </main>
         </div>
+        <footer className="app-footer">
+          <button className="footer-link" type="button" onClick={() => setIssueOpen(true)}>問題回報</button>
+          <span>V1 · 試營運</span>
+        </footer>
+        {issueOpen ? <IssueReportDialog loggedIn onClose={closeIssue} /> : null}
       </div>
     );
   }
@@ -446,7 +477,12 @@ export default function App() {
           </li>
         </ul>
       </main>
-      <footer className="landing-footer">V1 · 試營運</footer>
+      <PublicNews />
+      <footer className="landing-footer">
+        <button className="footer-link" type="button" onClick={() => setIssueOpen(true)}>問題回報</button>
+        <span>V1 · 試營運</span>
+      </footer>
+      {issueOpen ? <IssueReportDialog loggedIn={false} onClose={closeIssue} /> : null}
     </div>
   );
 }
