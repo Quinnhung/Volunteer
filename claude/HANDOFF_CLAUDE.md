@@ -1,4 +1,4 @@
-[# Claude 交接：Volunteer Flow Sync 技術審查（2026-12-04 更新：PR #15（R16）已合併；R17 公告改版與問題回報已發出；R15～R17 待實測 Runbook §22～§24）
+# Claude 交接：Volunteer Flow Sync 技術審查（2026-12-04 更新：PR #16（R17）複查通過待合併；R15～R17 待實測 Runbook §22～§24）
 
 給下一個 Claude 對話：開始時先讀本文件，再到 GitHub 確認最新狀態（不要假設本文件之後狀態未變）。
 
@@ -106,8 +106,8 @@
 13. **R17 已發出**（`claude/prompts/R17.md`，新分支 phase-3/news-feedback，以 main a0a940f（PR #15 merge）為基準；本機 local-r17，未推）。使用者要求：公告改為管理員功能、志工登入後上方看公告（置頂完整顯示）、新增「對外公開」顯示在未登入首頁、簡易 HTML 編輯器、依常見做法規劃；頁尾「問題回報」。使用者選擇（AskUserQuestion）：問題回報**先只存在網站**（不寄信；評估過 Cloudflare Email Service 需付費方案且網域信箱在 Google，Gmail API 用 gmail.send scope 可行但需啟用 Gmail API 並重新連線）；公告只分對象 public／volunteers；不做定時上下架；公告區每個分頁都顯示。
    - 20 個檔案（11 程式＋9 文件，完整 SHA 見 R17.md）：新增 worker/html.ts（白名單 sanitizer：p/div/br/strong/b/em/i/u/s/h3/h4/ul/ol/li/a/blockquote；a 只留 http/https/mailto href＋target/rel；script/style/iframe/svg 等連內容刪；開 block 時先關 p、刪空 p；存檔與讀取各清一次；textToHtml 轉舊純文字）、worker/issues.ts（POST /api/issue-reports：Origin 檢查、honeypot website、類別 login/shift/photo/ui/other、訊息 5～2000、聯絡 ≤100、每 IP（HMAC 雜湊）每小時 5 筆＋全站每日 200 筆，計數文件 issueReportLimits，windowStart 存 ISO 文字；GET/POST /api/admin/issue-reports 限 super_admin，回 newCount，audit issue_report_status）、worker/announcements.ts（audience、format html、文字 ≤5000／HTML ≤20000、GET /api/public/announcements 不需登入最多 10 則）、worker/index.ts；src/App.tsx（公告管理移到管理員組；AnnouncementBoard 放 app-main 上方；首頁 PublicNews；頁尾問題回報；系統設定加問題回報區與徽章）、Announcements.tsx（管理員專用、篩選、摘要、編輯器）、新增 AnnouncementViews.tsx（公告區：置頂可收合記在 localStorage vfs_board_folded，依 updatedAt 重新展開；其他列 3 則＋全部公告；NEW 7 天）、RichTextEditor.tsx（contentEditable＋execCommand，貼上純文字，連結用行內輸入、無選取時以 DOM 插入 a，避免 CSP inline style 錯誤）、IssueReport.tsx（對話框＋清單）、scheduleFormat.ts（錯誤文字）、styles.css。
    - 測試：新增 claude/tests/r17.test.ts（57 項，含 2000 次 sanitizer 隨機組合）；r13 公告字數上限檢查 2001→5001。9 組 527 項全過；舊程式跑 r17 會失敗。headless（ui_r17.py）390×844、1366×900 全部流程無主控台錯誤（含 CSP）。
-   - 小G回報後：確認 20 個 SHA、5 個新檔、其他檔案與 main 相同；build＋9 組測試；試合併；合併後請使用者照 Runbook §24（可與 §22、§23 一起）實測。之後如要寄信：Gmail API（scope gmail.send 加到 drive.ts SCOPES、使用者啟用 Gmail API 並在系統設定重新連線）。
+   - 小G回報後：確認 20 個 SHA、5 個新檔、其他檔案與 main 相同；build＋9 組測試；試合併；合併後請使用者照 Runbook §24（可與 §22、§23 一起）實測。
+   - **PR #16（@ dbab8ab，分支 phase-3/news-feedback，main 基準 06f44d7）複查通過**：除 claude/ 外與本機 local-r17（含手機公告列表寬度修正）完全相同、5 個新檔都在、claude/ 未動、main 之後沒有新 commit。已請使用者合併並照 Runbook §22～§24 實測；下一輪記錄結果。之後如要寄信：Gmail API（scope gmail.send 加到 drive.ts SCOPES、使用者啟用 Gmail API 並在系統設定重新連線）。
 14. 試營運後：視回饋調整；未做的有相簿瀏覽、Audit Log 查閱介面、LINE 推播（非 V1）。出勤、公告與管理功能。開始前要問使用者出勤狀態與統計口徑（PRD 第 8 節）。
 15. 歷史紀錄：R05～R07 細節見 `claude/prompts/`；PR #5（c75d2c7）、#6（db3d551）、#7（2449c35）皆已合併。殘留小問題：上傳清單取消後重選同檔會有重複 React key（Phase 4 處理）。
 16. 可考慮把模擬測試放進 repo（tests/），讓審查更可重現。
-](https://volunteer-flow-sync.q-7e3.workers.dev/#news)
