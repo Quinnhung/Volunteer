@@ -7,8 +7,6 @@ import { requireSuperAdmin } from "./drive";
 
 // Super admin manages general admins (role "admin") chosen from any account that has logged in.
 // Super admin records themselves are never changed here (only via the Firebase console).
-// R12: super admin may give each general admin an optional title (e.g. "活動組長") when granting or later;
-// the title is display-only, every general admin has the same permissions, and admins cannot change it themselves.
 
 const JSON_HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
@@ -16,7 +14,6 @@ const JSON_HEADERS = {
   "X-Content-Type-Options": "nosniff",
 };
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
-const MAX_TITLE_LENGTH = 20;
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
@@ -42,26 +39,6 @@ function text(value: unknown): string | null {
   return typeof value === "string" && value !== "" ? value : null;
 }
 
-/** Optional admin title: trimmed, no control characters, at most 20 characters. undefined = invalid. */
-function parseTitle(value: unknown): string | undefined {
-  if (value === undefined || value === null) return "";
-  if (typeof value !== "string") return undefined;
-  const title = value.trim();
-  if (/[\u0000-\u001f\u007f]/.test(title) || Array.from(title).length > MAX_TITLE_LENGTH) return undefined;
-  return title;
-}
-
-async function readBody(request: Request): Promise<Record<string, unknown> | null> {
-  const raw = await request.text();
-  if (raw.trim() === "") return {};
-  try {
-    const body = JSON.parse(raw) as unknown;
-    return body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : null;
-  } catch {
-    return null;
-  }
-}
-
 async function listAccounts(ctx: FirestoreContext, selfSub: string): Promise<Response> {
   const [users, admins, volunteers] = await Promise.all([
     listDocuments(ctx, "users"),
@@ -83,7 +60,6 @@ async function listAccounts(ctx: FirestoreContext, selfSub: string): Promise<Res
       lastLoginAt: text(user.lastLoginAt),
       adminRole,
       adminStatus: adminRole && admin ? text(admin.status) : null,
-      adminTitle: adminRole === "admin" && admin ? text(admin.title) : null,
       isSelf: doc.id === selfSub,
     };
   });
@@ -95,8 +71,7 @@ async function changeAdmin(
   ctx: FirestoreContext,
   actorSub: string,
   targetSub: string,
-  action: "grant" | "revoke" | "title",
-  title = "",
+  action: "grant" | "revoke",
 ): Promise<Response> {
   if (targetSub === actorSub) return json({ error: "CANNOT_CHANGE_SELF" }, 409);
   const [user, admin] = await Promise.all([
@@ -108,18 +83,12 @@ async function changeAdmin(
   if (admin.exists && current.role === "super_admin") return json({ error: "CANNOT_CHANGE_SUPER_ADMIN" }, 409);
   const isActiveAdmin = admin.exists && current.role === "admin" && current.status === "active";
   if (action === "grant" && isActiveAdmin) return json({ error: "ALREADY_ADMIN" }, 409);
-  if ((action === "revoke" || action === "title") && !isActiveAdmin) return json({ error: "NOT_ADMIN" }, 409);
+  if (action === "revoke" && !isActiveAdmin) return json({ error: "NOT_ADMIN" }, 409);
   if (admin.exists && !admin.updateTime) return json({ error: "ADMIN_CHANGED" }, 409);
 
   const now = new Date();
   const precondition = admin.exists ? { updateTime: admin.updateTime } : { exists: false };
-  const adminWrite = action === "title"
-    ? {
-        update: { name: docName(ctx, "admins/" + targetSub), fields: toFields({ title, updatedAt: now }) },
-        updateMask: { fieldPaths: ["title", "updatedAt"] },
-        currentDocument: precondition,
-      }
-    : action === "grant"
+  const adminWrite = action === "grant"
     ? {
         update: {
           name: docName(ctx, "admins/" + targetSub),
@@ -127,7 +96,6 @@ async function changeAdmin(
             lineSub: targetSub,
             role: "admin",
             status: "active",
-            title,
             grantedAt: now,
             grantedBy: actorSub,
             updatedAt: now,
@@ -147,7 +115,7 @@ async function changeAdmin(
     update: {
       name: docName(ctx, "auditLogs/" + randomId()),
       fields: toFields({
-        action: action === "grant" ? "admin_grant" : action === "revoke" ? "admin_revoke" : "admin_title",
+        action: action === "grant" ? "admin_grant" : "admin_revoke",
         actorSub,
         targetSub,
         createdAt: now,
@@ -161,7 +129,7 @@ async function changeAdmin(
     if (isConflict(error)) return json({ error: "ADMIN_CHANGED" }, 409);
     throw error;
   }
-  return json({ adminRole: "admin", adminStatus: action === "revoke" ? "disabled" : "active", adminTitle: action === "revoke" ? null : title || null });
+  return json({ adminRole: "admin", adminStatus: action === "grant" ? "active" : "disabled" });
 }
 
 export async function handleAdminAccountsRequest(
@@ -171,7 +139,7 @@ export async function handleAdminAccountsRequest(
 ): Promise<Response | null> {
   const path = url.pathname;
   const isList = path === "/api/admin/accounts";
-  const match = path.match(/^\/api\/admin\/accounts\/([^/]+)\/(grant-admin|revoke-admin|admin-title)$/);
+  const match = path.match(/^\/api\/admin\/accounts\/([^/]+)\/(grant-admin|revoke-admin)$/);
   if (!isList && !match && !path.startsWith("/api/admin/accounts/")) return null;
 
   try {
@@ -189,16 +157,7 @@ export async function handleAdminAccountsRequest(
     if (!(await verifyCsrf(env, access.sessionHash, request.headers.get("X-CSRF-Token")))) {
       return json({ error: "CSRF_INVALID" }, 403);
     }
-    const kind = match![2] === "grant-admin" ? "grant" : match![2] === "revoke-admin" ? "revoke" : "title";
-    let title = "";
-    if (kind !== "revoke") {
-      const body = await readBody(request);
-      if (!body) return json({ error: "INVALID_JSON" }, 400);
-      const parsed = parseTitle(body.title);
-      if (parsed === undefined) return json({ error: "INVALID_ADMIN_TITLE" }, 400);
-      title = parsed;
-    }
-    return await changeAdmin(ctx, access.userSub, match![1], kind, title);
+    return await changeAdmin(ctx, access.userSub, match![1], match![2] === "grant-admin" ? "grant" : "revoke");
   } catch {
     return json({ error: "ADMIN_INTERNAL_ERROR" }, 500);
   }

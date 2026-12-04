@@ -91,13 +91,14 @@
 | lineSub | string | 管理員 LINE 身分鍵 |
 | role | string | super_admin / admin |
 | status | string | active / disabled |
+| title | string | 職稱（選填，最多 20 字，只由 super_admin 設定；只影響顯示，空字串表示顯示「管理員」）|
 | grantedAt | timestamp | 授權時間 |
 | grantedBy | string | 授權者 LINE sub；手動建立者為 `manual-console` |
 | revokedAt | timestamp | 停用時間 |
 | revokedBy | string | 停用者 LINE sub |
 | updatedAt | timestamp | 更新時間 |
 
-super_admin 只能在 Firebase 主控台建立或調整。一般管理員（admin）由 super_admin 在網站「管理員設定」指定或停用；停用時保留文件並將 status 改為 disabled。
+super_admin 只能在 Firebase 主控台建立或調整。一般管理員（admin）由 super_admin 在網站「管理員設定」指定或停用；停用時保留文件並將 status 改為 disabled。super_admin 可替一般管理員設定職稱，職稱不影響權限。
 
 ### 3.5 tasks/{taskId}
 
@@ -110,8 +111,6 @@ super_admin 只能在 Firebase 主控台建立或調整。一般管理員（admi
 | publishedAt | timestamp | 發布時間 |
 | createdBy | string | 管理員 LINE sub |
 | copiedFrom | string | 複製來源任務 ID，可選 |
-| durationHours | number | 時間長度，1～24 整數小時 |
-| durationMaxHours | number | 時間長度上限，區間時才有，否則為 null |
 | createdAt / updatedAt | timestamp | 建立及更新時間 |
 
 ### 3.6 shifts/{shiftId}
@@ -121,6 +120,8 @@ super_admin 只能在 Firebase 主控台建立或調整。一般管理員（admi
 | taskId | string | 所屬任務 |
 | startAt | timestamp | 開始時間（整點或半點）|
 | endAt | timestamp | 開始時間＋最長時間長度（由後端計算）|
+| durationHours | number | 時間長度，1～24 整數小時 |
+| durationMaxHours | number | 時間長度上限，區間時才有，否則為 null |
 | capacity | number | 名額上限 |
 | registeredCount | number | 正式報名人數（status active） |
 | status | string | open / closed / cancelled |

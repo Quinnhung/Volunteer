@@ -32,7 +32,6 @@ type MeResponse =
   | {
       authenticated: true;
       displayName: string;
-      adminTitle: string | null;
       roles: {
         admin: "super_admin" | "admin" | null;
         volunteer: "active" | "suspended" | null;
@@ -56,7 +55,7 @@ const TAB_LABEL: Record<TabKey, string> = {
 function identityLabel(account: SignedIn): string {
   const parts: string[] = [];
   if (account.roles.admin === "super_admin") parts.push("超級管理員");
-  if (account.roles.admin === "admin") parts.push(account.adminTitle || "管理員");
+  if (account.roles.admin === "admin") parts.push("管理員");
   if (account.roles.volunteer === "active") parts.push("志工");
   if (account.roles.volunteer === "suspended") parts.push("志工（已停權）");
   if (parts.length) return parts.join("・");

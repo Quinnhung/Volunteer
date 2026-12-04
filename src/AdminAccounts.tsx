@@ -9,7 +9,6 @@ type Account = {
   lastLoginAt: string | null;
   adminRole: "super_admin" | "admin" | null;
   adminStatus: string | null;
-  adminTitle: string | null;
   isSelf: boolean;
 };
 
@@ -19,15 +18,11 @@ const ERROR_TEXT: Record<string, string> = {
   ALREADY_ADMIN: "對方已經是管理員",
   NOT_ADMIN: "對方目前不是管理員",
   ADMIN_CHANGED: "資料已被其他人變更，請重新整理",
-  INVALID_ADMIN_TITLE: "職稱最多 20 字，不能包含換行",
-  INVALID_JSON: "資料格式錯誤，請重新整理後再試",
 };
-
-const MAX_TITLE = 20;
 
 function roleLabel(account: Account): string {
   if (account.adminRole === "super_admin") return "超級管理員";
-  if (account.adminRole === "admin" && account.adminStatus === "active") return account.adminTitle || "管理員";
+  if (account.adminRole === "admin" && account.adminStatus === "active") return "管理員";
   if (account.adminRole === "admin") return "管理員（已停用）";
   if (account.volunteerStatus === "active") return "志工";
   if (account.volunteerStatus === "suspended") return "志工（已停權）";
@@ -43,7 +38,6 @@ export default function AdminAccounts({ csrfToken }: { csrfToken: string }) {
   const [loading, setLoading] = useState(false);
   const [query, setQuery] = useState("");
   const [busyId, setBusyId] = useState("");
-  const [form, setForm] = useState<{ id: string; kind: "grant" | "title"; title: string } | null>(null);
   const fb = useFeedback();
 
   const load = useCallback(async () => {
@@ -66,9 +60,12 @@ export default function AdminAccounts({ csrfToken }: { csrfToken: string }) {
     void load();
   }, [load]);
 
-  async function change(account: Account, action: "grant-admin" | "revoke-admin" | "admin-title", title = "") {
+  async function change(account: Account, action: "grant-admin" | "revoke-admin") {
     const name = account.realName ?? account.displayName ?? "此帳號";
-    if (action === "revoke-admin" && !window.confirm(`確定要停用「${name}」的管理員權限？`)) return;
+    const question = action === "grant-admin"
+      ? `確定要將「${name}」設為管理員？管理員可以審核志工申請。`
+      : `確定要停用「${name}」的管理員權限？`;
+    if (!window.confirm(question)) return;
     setBusyId(account.id);
     fb.clear();
     try {
@@ -76,18 +73,15 @@ export default function AdminAccounts({ csrfToken }: { csrfToken: string }) {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
-        body: JSON.stringify(action === "revoke-admin" ? {} : { title }),
+        body: "{}",
       });
       const result = await response.json().catch(() => ({})) as { error?: string };
       if (!response.ok) throw new Error(result.error ?? "ADMIN_CHANGE_FAILED");
       await load();
-      setForm(null);
-      fb.ok(account.id, action === "grant-admin" ? `已將「${name}」設為${title ? "「" + title + "」" : "管理員"}`
-        : action === "admin-title" ? (title ? `職稱已改為「${title}」` : "已清除職稱，顯示為「管理員」")
-        : `已停用「${name}」的管理員權限`);
+      fb.ok(account.id, action === "grant-admin" ? `已將「${name}」設為管理員` : `已停用「${name}」的管理員權限`);
     } catch (caught) {
       const code = caught instanceof Error ? caught.message : "ADMIN_CHANGE_FAILED";
-      fb.error(form ? "form-" + account.id : account.id, ERROR_TEXT[code] ?? code);
+      fb.error(account.id, ERROR_TEXT[code] ?? code);
     } finally {
       setBusyId("");
     }
@@ -114,41 +108,19 @@ export default function AdminAccounts({ csrfToken }: { csrfToken: string }) {
             <StatusChip tone={item.adminRole === "super_admin" ? "blue" : item.adminRole === "admin" && item.adminStatus === "active" ? "green" : "gray"}>{roleLabel(item)}</StatusChip>
           </div>
           <dl className="facts">
-            {item.adminRole === "admin" && item.adminStatus === "active" && item.adminTitle ? <><dt>權限</dt><dd>管理員（職稱只影響顯示，權限相同）</dd></> : null}
             {item.realName ? <><dt>LINE 名稱</dt><dd>{item.displayName}</dd></> : null}
             <dt>最近登入</dt><dd>{formatTime(item.lastLoginAt)}</dd>
           </dl>
           {item.isSelf || item.adminRole === "super_admin" ? null : (
             <div className="actions">
               {item.adminRole === "admin" && item.adminStatus === "active" ? (
-                <>
-                  <button className="btn" type="button" disabled={busyId !== ""} onClick={() => { fb.clear(); setForm(form?.id === item.id ? null : { id: item.id, kind: "title", title: item.adminTitle ?? "" }); }}>修改職稱</button>
-                  <button className="btn btn-danger" type="button" disabled={busyId !== ""} onClick={() => void change(item, "revoke-admin")}>停用管理員</button>
-                </>
+                <button className="btn btn-danger" type="button" disabled={busyId !== ""} onClick={() => void change(item, "revoke-admin")}>停用管理員</button>
               ) : (
-                <button className="btn" type="button" disabled={busyId !== ""} onClick={() => { fb.clear(); setForm(form?.id === item.id ? null : { id: item.id, kind: "grant", title: "" }); }}>設為管理員</button>
+                <button className="btn" type="button" disabled={busyId !== ""} onClick={() => void change(item, "grant-admin")}>設為管理員</button>
               )}
             </div>
           )}
           <Feedback state={fb.feedback} at={item.id} />
-          {form?.id === item.id ? (
-            <div className="form-card">
-              <p className="hint">{form.kind === "grant"
-                ? "設為管理員後，對方可以審核志工申請、管理任務與班次。職稱可不填，不填就顯示「管理員」；職稱只影響顯示，權限都一樣。"
-                : "職稱只影響顯示，權限不變。清空就顯示「管理員」。管理員本人不能修改。"}</p>
-              <label className="field">職稱（選填，20 字以內，例如「活動組長」）
-                <input className="input" maxLength={MAX_TITLE} value={form.title} onChange={event => setForm({ ...form, title: event.target.value })} />
-              </label>
-              <div className="actions">
-                <button className="btn btn-primary" type="button" disabled={busyId !== ""}
-                  onClick={() => void change(item, form.kind === "grant" ? "grant-admin" : "admin-title", form.title.trim())}>
-                  {form.kind === "grant" ? "確定設為管理員" : "儲存職稱"}
-                </button>
-                <button className="btn" type="button" disabled={busyId !== ""} onClick={() => setForm(null)}>取消</button>
-              </div>
-              <Feedback state={fb.feedback} at={"form-" + item.id} />
-            </div>
-          ) : null}
         </article>
       ))}
     </div>
