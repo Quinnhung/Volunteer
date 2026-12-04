@@ -225,6 +225,6 @@ const m1 = await J(post(ADM, `/api/admin/shifts/${g1}/registrations/${V1}/attend
 const m2 = await J(post(ADM, `/api/admin/shifts/${g2}/registrations/${V1}/attendance`, { attendance: "present" }));
 const rl = await J(get(ADM, `/api/admin/shifts/${g1}/registrations`));
 check("default hours: range 1～3 -> 3, fixed 2 -> 2; roster defaultHours 3", m1.body.serviceHours === 3 && m2.body.serviceHours === 2 && rl.body.shift.defaultHours === 3, { m1, m2, d: rl.body.shift });
-check("explicit hours still win", (await J(post(ADM, `/api/admin/shifts/${g1}/registrations/${V1}/attendance`, { attendance: "present", hours: 1.5 }))).body.serviceHours === 1.5);
+check("explicit hours still win", (await J(post(ADM, `/api/admin/shifts/${g1}/registrations/${V1}/attendance`, { attendance: "present", hours: 2 }))).body.serviceHours === 2);
 
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nALL CHECKS PASSED");

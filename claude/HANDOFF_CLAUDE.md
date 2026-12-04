@@ -1,4 +1,4 @@
-# Claude 交接：Volunteer Flow Sync 技術審查（2026-12-05 更新：R18 已合併待實測 Runbook §25；R19（構想討論第一輪）已發出，待小G開 PR）
+# Claude 交接：Volunteer Flow Sync 技術審查（2026-12-05 更新：R18、R19 已合併並測試通過；R20（彈性時段、8 小時上限、我的班表清單）已發出，待小G開 PR）
 
 給下一個 Claude 對話：開始時先讀本文件，再到 GitHub 確認最新狀態（不要假設本文件之後狀態未變）。
 
@@ -133,6 +133,17 @@
    - 測試：新增 `claude/tests/r19.test.ts`（19 項）；r18.test.ts 的 mock matches 加 IN。**本機 /home/claude/tests/scheduling.test.ts 也改了但專案副本沒更新**：(1) mock `matches` 第一行後加 `if (f.op === "IN") return f.value.arrayValue.values.some((x: any) => x.stringValue === left.stringValue);`（關閉任務會用 IN 查詢）；(2)「present with default hours」改為預期 4（3～4 小時取上限）、「roster shows attendance…」的 serviceHours 與 defaultHours 也改 4。其他測試的 mock 若會呼叫任務列表或關閉任務，也要加同一行。11 組 582 項全過；舊後端跑 r19 有 14 項失敗。
    - headless：/home/claude/scripts/ui_r19.py（1366×900、390×844，無主控台錯誤、手機無橫向捲動）。
    - 小G回報後：確認 15 個 SHA、其他檔案與 main 相同；`git diff local-r19 origin/phase-3/task-archive-list -- . ':!claude'` 應為空；build＋11 組測試；合併後請使用者照 Runbook §26（可與 §25 一起）實測。
-19. 試營運後：視回饋調整；未做的有相簿瀏覽、Audit Log 查閱介面、LINE 推播（非 V1）。出勤、公告與管理功能。開始前要問使用者出勤狀態與統計口徑（PRD 第 8 節）。
-20. 歷史紀錄：R05～R07 細節見 `claude/prompts/`；PR #5（c75d2c7）、#6（db3d551）、#7（2449c35）皆已合併。殘留小問題：上傳清單取消後重選同檔會有重複 React key（Phase 4 處理）。
-21. 可考慮把模擬測試放進 repo（tests/），讓審查更可重現。
+   - **PR #18（@ f7e61b4，分支 phase-3/task-archive-list，main 基準 e470381）複查通過**：e470381 是 a86ace3 之後使用者上傳 claude/ 的 commit（只有 claude/ 變動）；分支除 claude/ 外與本機 local-r19 完全相同、claude/ 未動；npm 10.9.2 ci／build／dry-run 過；11 組 582 項全過。已請使用者合併並照 Runbook §25＋§26 實測；下一輪記錄結果。
+19. **PR #18 已合併（merge 66b8e3e）**；使用者 2026-12-05 回報 Runbook §25（R18）與 §26（R19）測試通過。
+20. **R20 已發出**（`claude/prompts/R20.md`，新分支 phase-3/flexible-slots，以 main 66b8e3e 為基準；本機 local-r20，未推）。使用者要求：出席時數最多 8 小時、不要 0.5；班次時間長度也最多 8 小時（AskUserQuestion 確認）；開始第二輪彈性時段（D-052 待確認事項全部照 Claude 建議）；我的班表也加卡片／清單與日期篩選。
+   - 19 個檔案（10 程式＋9 文件，完整 SHA 見 R20.md）：
+     - worker/scheduling.ts：MAX_DURATION_HOURS 8（舊班次換算用 LEGACY_MAX_HOURS 24）、MAX_SERVICE_HOURS 8 且整數；REG_TIME_KEYS 加 startAt。彈性時段：tasks.kind（fixed／flexible，建立後 KIND_LOCKED）、totalCapacity（≤5000）、minHours／maxHours（flexTaskInput）；shifts.flexible=true、startAt＝最早可到、endAt＝結束、capacity null＝不限、durationHours／durationMaxHours＝任務時數（任務改時數時寫到每個時段，檢查 SLOT_TOO_SHORT／REGISTRATIONS_OUT_OF_RANGE；合計不能低於已登記 TOTAL_BELOW_REGISTERED）；flexSlotInput／checkSlot（長度 ≥ 最少時數、≤12 小時）、createShift／createSlotBatch（body.slots）／updateSlot（窗格改變時先查登記的 startAt）／copyTask 保留類型與 null 上限；每個彈性任務最多 300 個時段（slotRoom）。登記：register／promote／assign 先查該任務所有時段的路徑（taskShiftPaths），在交易內 batchGet 全部時段加總 registeredCount（taskActiveTotal）＝合計人次，不另存計數；chosenStart 驗證開始時間（半點、介於最早可到與 latestStartMs＝結束－最少時數）。SHIFT_FULL 回 taskFull；遞補／代排滿時 TASK_FULL。changeStart（POST /api/shifts/{id}/start、/api/admin/shifts/{id}/registrations/{sub}/start；志工新舊都要 >24h、管理員不限；audit registration_start_change）。cancelOwn 期限用 reg.startAt。defaultServiceHours(shift, reg)＝min(上限, floor(自己開始到結束), 8)。shiftView 加 kind、taskCapacity、taskRemaining、latestStartAt、myStartAt、remaining 可為 null；listVolunteerShifts 用 flexibleTotals（taskId IN）；listTasks 加 kind／totalCapacity／minHours／maxHours／activeTotal。
+     - worker/sheets.ts：登記紀錄最後加「任務類型」「志工選的開始時間」，任務班次最後加「任務類型」「結束時間」「任務合計名額」（彈性不限上限顯示「不限」）。
+     - 前端：scheduleFormat（shiftTimeText 支援 flexible、startChoices、hoursText、錯誤文字）；ShiftForm／BatchShiftForm 的 flexible 模式（slots、選填上限）；AdminTasks（建立時選類型、FlexibleFields、類型篩選、「時段」用語、摘要）；AdminShiftCard（flexible prop、名單改開始時間、每人 defaultHours、1～8 小時選單保留舊小數值）；VolunteerShifts 重寫（選開始時間登記、我的班表修改開始時間、我的班表卡片／清單與日期篩選，localStorage vfs-mine-layout）；promoText（彈性：合計名額用任務、可自行安排到場時間、值勤至少 N 小時）。
+   - 文件：D-028／D-033 補充、D-046～D-051 狀態改測試通過、D-052 改 Accepted（實作細節與已知限制）、新增 D-053；DATA_MODEL tasks／shifts／registrations；PRD、SECURITY（registration_start_change）、Runbook §25、§26 通過與新增 §27、DEV LOG §28、ROADMAP、README、HANDOFF_PROMPT。
+   - 測試：新增 `claude/tests/r20.test.ts`（41 項，含 10 人在 20% 交易衝突下跨時段搶 4 個合計名額不超賣）；r19 的「explicit hours」改 2；**本機 scheduling.test.ts 另有兩處改動未同步到專案副本**：除了 R19 註記的 IN mock 與預設時數 4，還有「present with 1.5 hours」改為 hours 2（integerValue "2"）、無效時數加 1.5 與 9，以及名單與服務紀錄的 1.5 改為 2。12 組 623 項全過；舊後端跑 r20 會中斷。
+   - headless：/home/claude/scripts/ui_r20.py（1366×900、390×844，無主控台錯誤、手機無橫向捲動）。
+   - 小G回報後：確認 19 個 SHA；`git diff local-r20 origin/phase-3/flexible-slots -- . ':!claude'` 應為空；build＋12 組測試；合併後請使用者照 Runbook §27 實測。
+21. 試營運後：視回饋調整；未做的有相簿瀏覽、Audit Log 查閱介面、LINE 推播（非 V1）。出勤、公告與管理功能。開始前要問使用者出勤狀態與統計口徑（PRD 第 8 節）。
+22. 歷史紀錄：R05～R07 細節見 `claude/prompts/`；PR #5（c75d2c7）、#6（db3d551）、#7（2449c35）皆已合併。殘留小問題：上傳清單取消後重選同檔會有重複 React key（Phase 4 處理）。
+23. 可考慮把模擬測試放進 repo（tests/），讓審查更可重現。
