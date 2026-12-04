@@ -14,19 +14,39 @@ type TaskStatus = "draft" | "published" | "closed";
 type Task = {
   id: string; title: string; description: string; location: string; status: TaskStatus; createdAt: string | null;
   upcomingShifts: number; nextShiftAt: string | null; registeredTotal: number; capacityTotal: number; waitlistTotal: number;
+  // R19
+  shiftCount: number; firstShiftAt: string | null; lastShiftEndAt: string | null; ended: boolean; pendingAttendance: number | null;
 };
+type StatusFilter = "open" | "running" | "ended" | "closed" | "all";
 type FormKind = "add" | "copy" | "edit" | "promo";
 type OpenForm = { taskId: string; kind: FormKind } | null;
 
-const TASK_STATUS: Record<TaskStatus, string> = { draft: "草稿", published: "已發布", closed: "已關閉" };
+const TASK_STATUS: Record<TaskStatus, string> = { draft: "草稿", published: "已發布", closed: "已關閉封存" };
 const TASK_TONE: Record<TaskStatus, "gray" | "green" | "red"> = { draft: "gray", published: "green", closed: "red" };
 const TASK_ORDER: Record<TaskStatus, number> = { published: 0, draft: 1, closed: 2 };
+// R19: "進行中" = not archived and not ended (includes drafts and tasks without shifts)
+const STATUS_FILTERS: Array<[StatusFilter, string]> = [["open", "未封存"], ["running", "進行中"], ["ended", "已結束"], ["closed", "已關閉封存"], ["all", "全部"]];
+const matchesStatus = (task: Task, filter: StatusFilter) =>
+  filter === "all" ? true
+    : filter === "closed" ? task.status === "closed"
+      : task.status === "closed" ? false
+        : filter === "running" ? !task.ended : filter === "ended" ? task.ended : true;
+/** "12/02～12/11" (Taiwan dates of the first shift start and the last shift end) */
+function periodText(task: Task): string {
+  if (!task.firstShiftAt || !task.lastShiftEndAt) return "";
+  const md = (iso: string) => { const d = taipeiParts(iso).date; return `${Number(d.slice(5, 7))}/${d.slice(8, 10)}`; };
+  const from = md(task.firstShiftAt), to = md(new Date(Date.parse(task.lastShiftEndAt) - 1).toISOString());
+  return from === to ? from : `${from}～${to}`;
+}
 
 /** Task list: every management action is on the task card or in its expanded shift list (R13: no separate detail page). */
 export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [tasksLoading, setTasksLoading] = useState(true);
-  const [showClosed, setShowClosed] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("open");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [showPast, setShowPast] = useState<Record<string, boolean>>({});
   const [shiftsByTask, setShiftsByTask] = useState<Record<string, AdminShift[]>>({});
@@ -91,11 +111,21 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
   }
 
   function setTaskStatus(task: Task, status: TaskStatus) {
-    if (status === "closed" && !window.confirm(`關閉「${task.title}」後志工就看不到這個任務，也不能再登記。確定？`)) return;
+    if (status === "closed") {
+      // R19: "關閉封存", with a reminder when people are still signed up or attendance is unconfirmed
+      const notes: string[] = [];
+      if (task.registeredTotal > 0) notes.push(`之後的班次還有 ${task.registeredTotal} 人登記，封存不會取消他們的登記，請另外通知。`);
+      if ((task.pendingAttendance ?? 0) > 0) notes.push(`還有 ${task.pendingAttendance} 人的出勤沒有確認。`);
+      const text = `關閉封存「${task.title}」後，志工就看不到這個任務，也不能再登記；任務會移到「已關閉封存」，之後可以「重新發布」。` +
+        (notes.length ? "\n\n注意：" + notes.join("") : "") + "\n\n確定？";
+      if (!window.confirm(text)) return;
+    }
     if (status === "published" && task.upcomingShifts === 0 && !window.confirm("這個任務沒有即將到來的班次，仍要發布嗎？")) return;
     void run("task-" + task.id, async () => {
       await postJson(`/api/admin/tasks/${task.id}`, csrfToken, { status });
       await loadTasks();
+      // an archived task leaves the default list, so say so above the list
+      if (status === "closed") return { at: "list", text: `已關閉封存「${task.title}」，可在篩選「已關閉封存」找到` };
       return status === "published" ? "已發布，志工現在看得到這個任務" : `任務已改為：${TASK_STATUS[status]}`;
     });
   }
@@ -206,9 +236,29 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
     });
   }
 
+  /** R19: archive every task that has ended and whose attendance is all confirmed */
+  function archiveFinished(list: Task[]) {
+    const names = list.slice(0, 10).map(task => "・" + task.title).join("\n") + (list.length > 10 ? `\n…等 ${list.length} 個` : "");
+    if (!window.confirm(`要把這 ${list.length} 個已結束、出勤都已確認的任務關閉封存嗎？\n\n${names}`)) return;
+    void run("archive-all", async () => {
+      const result = await postJson("/api/admin/tasks/archive", csrfToken, { taskIds: list.slice(0, 50).map(task => task.id) });
+      await loadTasks();
+      const archived = Array.isArray(result.archived) ? result.archived.length : 0;
+      const skipped = Array.isArray(result.skipped) ? result.skipped.length : 0;
+      return `已關閉封存 ${archived} 個任務` + (skipped ? `；${skipped} 個因狀態已變更而略過` : "");
+    });
+  }
+
   function summaryText(task: Task): string {
     const parts: string[] = [];
     if (task.location) parts.push(task.location);
+    if (task.status === "closed" || task.ended) {
+      const period = periodText(task);
+      parts.push(period ? `期間 ${period}` : "沒有班次");
+      if (task.shiftCount) parts.push(`共 ${task.shiftCount} 個班次`);
+      return parts.join("・");
+    }
+    if (task.firstShiftAt) parts.push(`期間 ${periodText(task)}`);
     if (task.nextShiftAt) parts.push(`最近班次 ${formatDate(task.nextShiftAt)} ${formatTime(task.nextShiftAt)}`);
     parts.push(task.upcomingShifts ? `之後共 ${task.upcomingShifts} 個班次` : "沒有即將到來的班次");
     if (task.upcomingShifts) parts.push(`已登記 ${task.registeredTotal}／${task.capacityTotal}`);
@@ -289,10 +339,20 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
     );
   }
 
-  const closedCount = tasks.filter(task => task.status === "closed").length;
-  const shown = tasks
-    .filter(task => showClosed || task.status !== "closed")
-    .sort((a, b) => TASK_ORDER[a.status] - TASK_ORDER[b.status] || (Date.parse(b.createdAt ?? "") || 0) - (Date.parse(a.createdAt ?? "") || 0));
+  // R19 filters: status, date range (tasks whose period overlaps the range), name
+  const keyword = query.trim().toLowerCase();
+  const fromMs = dateFrom ? Date.parse(dateFrom + "T00:00:00+08:00") : null;
+  const toMs = dateTo ? Date.parse(dateTo + "T00:00:00+08:00") + 86400_000 : null;
+  const inRange = (task: Task) => {
+    if (fromMs === null && toMs === null) return true;
+    if (!task.firstShiftAt || !task.lastShiftEndAt) return false;
+    return (toMs === null || Date.parse(task.firstShiftAt) < toMs) && (fromMs === null || Date.parse(task.lastShiftEndAt) > fromMs);
+  };
+  const filtered = (status: StatusFilter) => tasks.filter(task => matchesStatus(task, status) && inRange(task) && (!keyword || task.title.toLowerCase().includes(keyword)));
+  const shown = filtered(statusFilter)
+    .sort((a, b) => TASK_ORDER[a.status] - TASK_ORDER[b.status] || Number(a.ended) - Number(b.ended) || (Date.parse(b.createdAt ?? "") || 0) - (Date.parse(a.createdAt ?? "") || 0));
+  const finished = tasks.filter(task => task.status !== "closed" && task.ended && task.pendingAttendance === 0);
+  const filtering = statusFilter !== "open" || !!dateFrom || !!dateTo || !!keyword;
   const nowMs = Date.now();
 
   return (
@@ -301,9 +361,7 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
         <p className="section-intro">先建立任務，再新增班次（可一次建立多個日期）；按「發布」後志工才看得到。按「展開班次」可看名單、標出勤、代排、編輯與複製班次。</p>
         <div className="actions">
           <button className="btn" type="button" disabled={busy} onClick={openMultiPromo}>{multiPromo ? "收起 LINE 宣傳" : "LINE 宣傳（多個任務）"}</button>
-          {closedCount > 0 ? (
-            <label className="check"><input type="checkbox" checked={showClosed} onChange={event => setShowClosed(event.target.checked)} /><span>顯示已關閉（{closedCount}）</span></label>
-          ) : null}
+          {finished.length > 0 ? <button className="btn" type="button" disabled={busy} onClick={() => archiveFinished(finished)}>一鍵封存已完成的任務（{finished.length}）</button> : null}
           {!creatingTask ? <button className="btn btn-primary" type="button" onClick={() => { fb.clear(); setCreatingTask(true); }}>＋ 新增任務</button> : null}
         </div>
       </div>
@@ -340,8 +398,26 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
       <Feedback state={fb.feedback} at="promo-all" />
       {multiPromo ? <LinePromo options={multiPromo} title="LINE 宣傳訊息（已發布的任務）" onClose={() => setMultiPromo(null)} /> : null}
 
+      <Feedback state={fb.feedback} at="archive-all" />
+
+      <div className="filter-panel" role="search" aria-label="篩選任務">
+        <div className="filter-row" role="group" aria-label="任務狀態">
+          {STATUS_FILTERS.map(([value, label]) => (
+            <button key={value} type="button" className={"btn btn-small" + (statusFilter === value ? " btn-selected" : "")} onClick={() => setStatusFilter(value)}>
+              {label}（{filtered(value).length}）
+            </button>
+          ))}
+        </div>
+        <div className="filter-fields">
+          <label className="field field-inline">從<input className="input" type="date" value={dateFrom} onChange={event => setDateFrom(event.target.value)} /></label>
+          <label className="field field-inline">到<input className="input" type="date" min={dateFrom || undefined} value={dateTo} onChange={event => setDateTo(event.target.value)} /></label>
+          <input className="input filter-search" type="search" placeholder="搜尋任務名稱" maxLength={60} value={query} onChange={event => setQuery(event.target.value)} aria-label="搜尋任務名稱" />
+          {filtering ? <button className="link-button link-small" type="button" onClick={() => { setStatusFilter("open"); setDateFrom(""); setDateTo(""); setQuery(""); }}>清除篩選</button> : null}
+        </div>
+      </div>
+
       <Feedback state={fb.feedback} at="list" />
-      {tasksLoading ? <p className="hint">載入中…</p> : shown.length === 0 ? <p className="empty">還沒有任務</p> : shown.map(task => {
+      {tasksLoading ? <p className="hint">載入中…</p> : shown.length === 0 ? <p className="empty">{tasks.length === 0 ? "還沒有任務" : "沒有符合篩選的任務"}</p> : shown.map(task => {
         const isOpen = !!expanded[task.id];
         const all = shiftsByTask[task.id];
         // shifts that ended within the last 7 days stay in the main list so attendance is easy to mark
@@ -351,10 +427,14 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
         const past = (all ?? []).filter(isPast).reverse();
         const pastOpen = !!showPast[task.id];
         return (
-          <article className={"card task-card task-" + task.status} key={task.id}>
+          <article className={"card task-card task-" + task.status + (task.ended && task.status !== "closed" ? " task-ended" : "")} key={task.id}>
             <div className="card-head">
               <strong className="card-title-lg">{task.title}</strong>
-              <StatusChip tone={TASK_TONE[task.status]}>{TASK_STATUS[task.status]}</StatusChip>
+              <span className="chips">
+                {task.ended && task.status !== "closed" ? <StatusChip tone="gray">已結束</StatusChip> : null}
+                {(task.pendingAttendance ?? 0) > 0 ? <StatusChip tone="amber">待確認出勤 {task.pendingAttendance} 人</StatusChip> : null}
+                <StatusChip tone={TASK_TONE[task.status]}>{TASK_STATUS[task.status]}</StatusChip>
+              </span>
             </div>
             <p className="task-summary">{summaryText(task)}</p>
             {task.description ? <p className="task-description">{task.description}</p> : null}
@@ -365,7 +445,7 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
               <button className="btn" type="button" disabled={busy} onClick={() => void openCopy(task)}>複製任務</button>
               <button className="btn btn-line" type="button" disabled={busy} onClick={() => void openPromo(task)}>LINE 宣傳文</button>
               <button className="btn" type="button" disabled={busy} onClick={() => openEdit(task)}>編輯任務</button>
-              {task.status !== "closed" ? <button className="btn btn-danger" type="button" disabled={busy} onClick={() => setTaskStatus(task, "closed")}>關閉任務</button> : null}
+              {task.status !== "closed" ? <button className="btn btn-danger" type="button" disabled={busy} onClick={() => setTaskStatus(task, "closed")}>關閉封存</button> : null}
               <span className="actions-spacer" />
               <button className="btn" type="button" disabled={busy} onClick={() => void toggleExpand(task)}>{isOpen ? "收起班次 ▲" : `展開班次（${task.upcomingShifts}）▼`}</button>
             </div>
