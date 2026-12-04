@@ -1,4 +1,4 @@
-# Claude 交接：Volunteer Flow Sync 技術審查（2026-12-04 更新：R13＋R14 已發出，同一個 PR）
+# Claude 交接：Volunteer Flow Sync 技術審查（2026-12-04 更新：PR #13＝R13＋R14 程式複查通過，待合併與實測；文件待下一輪修正）
 
 給下一個 Claude 對話：開始時先讀本文件，再到 GitHub 確認最新狀態（不要假設本文件之後狀態未變）。
 
@@ -87,6 +87,8 @@
    - 本機：/home/claude/quinnhung/volunteer 分支 local-r13（R13 commit）→ local-r14（R14 commit），都沒推。
    - 驗證：build／dry-run、8 組 449 項全過；headless 檢查上傳分頁（手機）、管理員紀錄、志工編號編輯。
    - 小G回報後：確認 R13 16 個＋R14 12 個 SHA（R14 沒取代的 7 個維持 R13 值）、文件（R13 部分＋R14：Runbook §21、D-019/D-037 補充、D-038、D-039、DATA_MODEL、PRD 5.5/8、SECURITY、ROADMAP Phase 4、DEV LOG §22、HANDOFF_PROMPT、README）；build＋8 組測試；合併前提醒使用者啟用 Google Sheets API；合併後照 Runbook §20＋§21 實測。
+   - **PR #13（@ efe408c，分支 phase-3/pilot-basics，main 基準 3b6114f）程式複查通過**：19 個程式檔 blob SHA 全部相符（R13 中間 commit 5dee568 的 16 檔也相符）、claude/ 未動；npm 10.9.2 ci／build／dry-run 過；8 組 449 項全過；與 main 無衝突（已是最新）。已請使用者合併並照 Runbook §20＋§21 實測。
+   - **文件未照指示改寫（小G自承），決定先合併、下一輪由 Claude 直接產出修正後的文件檔（小G 只用 SHA 搬）**，同時記錄 §19～§21 實測結果。待修：(1) D-019 仍寫「POC 僅 super_admin 可上傳」，要補 R14 已開放（D-038）；(2) D-032 仍寫「細部管理」，要補 R13 已移除；(3) D-033～D-037 標題格式改成「## D-0xx：標題」＋條列狀態，與前面一致；(4) DATA_MODEL：補充段落併入 3.3 volunteers、3.7 registrations、3.9 announcements、3.10 photoUploads、3.12 driveUploadSessions、新增 googleSheetsExport；§2 概覽與 3.8 attendance 標「不建立（出勤存在 registrations）」；§4 索引刪 attendance、photoUploads 改為 uploadedBy／date 單欄位查詢；刪檔尾兩段補充；(5) PRD 5.4 出勤規則、5.5 照片、§8 待確認刪已決定項目（照片可見範圍／檔案限制、Sheets 報表與同步方式），併入檔尾補充；(6) SECURITY 角色段加志工可上傳照片與看自己的上傳清單，併入補充；(7) ROADMAP 總表「出勤 未開始」、Phase 3／4 勾選項、遠期「GAS / Google Sheets 自動報表」改為 R13 手動同步；(8) README 的 R14 行在 License 後面，要移到功能清單；(9) Runbook §19「細部管理」結果欄改「R13 已移除，不需測試」，§20 報表列「五分頁」改六個；(10) HANDOFF_PROMPT 第六節狀態（仍寫 R12 待實測）整合檔尾兩段。
 11. 試營運後：視回饋調整；未做的有相簿瀏覽、Audit Log 查閱介面、LINE 推播（非 V1）。出勤、公告與管理功能。開始前要問使用者出勤狀態與統計口徑（PRD 第 8 節）。
 12. 歷史紀錄：R05～R07 細節見 `claude/prompts/`；PR #5（c75d2c7）、#6（db3d551）、#7（2449c35）皆已合併。殘留小問題：上傳清單取消後重選同檔會有重複 React key（Phase 4 處理）。
 13. 可考慮把模擬測試放進 repo（tests/），讓審查更可重現。
