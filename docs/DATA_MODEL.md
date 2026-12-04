@@ -115,11 +115,17 @@ super_admin 只能在 Firebase 主控台建立或調整。一般管理員（admi
 | title | string | 任務名稱 |
 | description | string | 任務說明 |
 | location | string | 地點 |
-| status | string | draft / published / closed（draft 志工看不到） |
+| status | string | draft / published / closed（draft 志工看不到；closed 在畫面上稱「已關閉封存」，R19） |
 | publishedAt | timestamp | 發布時間 |
 | createdBy | string | 管理員 LINE sub |
 | copiedFrom | string | 複製來源任務 ID，可選 |
 | createdAt / updatedAt | timestamp | 建立及更新時間 |
+| firstShiftAt | timestamp / null | 第一個未取消班次的開始時間（R19，只在關閉封存時寫入） |
+| lastShiftEndAt | timestamp / null | 最後一個未取消班次的結束時間（R19，只在關閉封存時寫入） |
+| shiftCount | number | 未取消的班次數（R19，只在關閉封存時寫入） |
+| periodStoredAt | timestamp | 上面三個欄位的寫入時間（R19） |
+
+R19 起任務列表顯示任務期間、是否已結束與待確認出勤人數：未封存的任務每次由班次即時計算；關閉封存時把期間存在任務上，之後不再查它的班次（R19 之前已關閉的任務第一次列出時補存）。見 D-051。
 
 ### 3.6 shifts/{shiftId}
 
@@ -337,8 +343,8 @@ R17 起頁尾「問題回報」寫入（D-045），只有超級管理員可讀�
 
 所有查詢都只用單一欄位條件，或不加條件，排序與篩選在 Worker 內完成，Firestore 自動建立的單欄位索引即可，不需要建立複合索引：
 
-- shifts：endAt（大於等於現在，同欄位排序）、taskId
-- registrations：volunteerSub、shiftId、taskId、attendance（= present，名冊累計時數）
+- shifts：endAt（大於等於現在，同欄位排序）、taskId（R19 起任務列表與封存用 taskId IN，每次最多 30 個任務）
+- registrations：volunteerSub、shiftId、taskId（R19 起也用 IN 計算待確認出勤）、attendance（= present，名冊累計時數）
 - volunteers：status、volunteerCode（檢查是否重複）
 - announcements：status（= published）
 - photoUploads：uploadedBy（我上傳的檔案）；管理員清單不加條件（R15 只讀列表需要的欄位，D-041）

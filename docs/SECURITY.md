@@ -140,7 +140,7 @@
 - 問題回報標記已處理／改回未處理（`issue_report_status`，R17）與刪除（`issue_report_delete`，R18，只限超級管理員）。
 - 照片刪除或權限變更（目前沒有這兩個功能）。
 - Google Drive 授權、重新授權及撤銷。
-- 任務、班次建立與修改、複製任務，以及遞補、代排、管理員取消報名，寫入 `auditLogs`（`task_create`、`task_update`、`shift_create`、`shift_batch_create`（R18 批次建立與複製班次，一次最多 60 個）、`shift_update`、`task_copy`、`registration_promote`、`registration_assign`、`registration_admin_cancel`）。
+- 任務、班次建立與修改、複製任務，以及遞補、代排、管理員取消報名，寫入 `auditLogs`（`task_create`、`task_update`、`task_archive`（R19 一鍵封存，一次最多 50 個，伺服器重新檢查已結束與出勤）、`shift_create`、`shift_batch_create`（R18 批次建立與複製班次，一次最多 60 個）、`shift_update`、`task_copy`、`registration_promote`、`registration_assign`、`registration_admin_cancel`）。
 
 ## 9. 隱私與資料生命週期
 
