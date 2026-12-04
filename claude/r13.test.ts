@@ -210,6 +210,20 @@ check("rename invalid (empty / 31 chars / newline) -> INVALID_REAL_NAME", (await
   (await J(post(ADM, `/api/admin/volunteer-roster/${V2}/rename`, { realName: "長".repeat(31) }))).body.error === "INVALID_REAL_NAME" &&
   (await J(post(ADM, `/api/admin/volunteer-roster/${V2}/rename`, { realName: "a\nb" }))).body.error === "INVALID_REAL_NAME");
 check("unknown volunteer -> 404", (await post(ADM, `/api/admin/volunteer-roster/${NON}/suspend`)).status === 404);
+// R14: volunteer numbers used in photo file names
+check("set volunteer number (stored upper-case), audit", (await J(post(ADM, `/api/admin/volunteer-roster/${V2}/code`, { volunteerCode: " v002 " }))).body.volunteerCode === "V002" &&
+  store.get("volunteers/" + V2)?.fields.volunteerCode.stringValue === "V002" && audits("volunteer_code") === 1);
+rl = await J(get(ADM, "/api/admin/volunteer-roster"));
+check("roster shows volunteerCode and autoCode", ro(V2).volunteerCode === "V002" && ro(V2).autoCode === "2222" && ro(V1).volunteerCode === "" && ro(V1).autoCode === "1111", rl.body.items);
+check("invalid numbers -> INVALID_VOLUNTEER_CODE", (await J(post(ADM, `/api/admin/volunteer-roster/${V1}/code`, { volunteerCode: "V 1" }))).body.error === "INVALID_VOLUNTEER_CODE" &&
+  (await J(post(ADM, `/api/admin/volunteer-roster/${V1}/code`, { volunteerCode: "A".repeat(13) }))).body.error === "INVALID_VOLUNTEER_CODE" &&
+  (await J(post(ADM, `/api/admin/volunteer-roster/${V1}/code`, { volunteerCode: 12 }))).body.error === "INVALID_VOLUNTEER_CODE" &&
+  (await J(post(ADM, `/api/admin/volunteer-roster/${V1}/code`, { volunteerCode: "王01" }))).body.error === "INVALID_VOLUNTEER_CODE");
+check("duplicate number -> VOLUNTEER_CODE_TAKEN; same person may re-save", (await J(post(ADM, `/api/admin/volunteer-roster/${V1}/code`, { volunteerCode: "v002" }))).body.error === "VOLUNTEER_CODE_TAKEN" &&
+  (await post(ADM, `/api/admin/volunteer-roster/${V2}/code`, { volunteerCode: "V002" })).status === 200);
+check("admin may set own number; clearing with empty string", (await post(SUPER, `/api/admin/volunteer-roster/${SUPER}/code`, { volunteerCode: "A-01" })).status === 200 &&
+  (await post(SUPER, `/api/admin/volunteer-roster/${SUPER}/code`, { volunteerCode: "" })).status === 200 && store.get("volunteers/" + SUPER)?.fields.volunteerCode.stringValue === "");
+check("volunteer cannot set numbers -> 403", (await post(V1, `/api/admin/volunteer-roster/${V1}/code`, { volunteerCode: "X1" })).status === 403);
 
 // ================================================================ announcements
 check("announcements: non-volunteer -> 403, volunteer -> 200 empty", (await get(NON, "/api/announcements")).status === 403 && (await J(get(V1, "/api/announcements"))).body.items.length === 0);
@@ -244,6 +258,8 @@ check("sync without Drive -> DRIVE_NOT_CONNECTED", (await J(post(ADM, "/api/admi
 set("systemIntegrations/googleDrive", { status: "connected", refreshTokenEncrypted: await encrypt(env, "refresh-1"), folderId: "folder1", folderName: "Volunteer Flow Sync 照片" });
 check("volunteer cannot sync -> 403", (await post(V1, "/api/admin/reports/sheets/sync")).status === 403);
 check("sync needs CSRF", (await call("POST", "/api/admin/reports/sheets/sync", { Cookie: acct[ADM].ck, Origin: ORIGIN })).status === 403);
+set("photoUploads/P1", { fileName: "=IMG_1_V002.jpg", originalFileName: "=IMG_1.jpg", kind: "photo", sizeBytes: 2621440, date: "2026-11-20", uploaderName: "王曉華", uploaderCode: "V002", uploadedBy: V2, uploadedAt: new Date("2026-11-20T03:00:00Z"), status: "completed" });
+set("photoUploads/P2", { fileName: "x.jpg", kind: "photo", sizeBytes: 1, date: "2026-11-21", status: "failed", uploadedAt: new Date() });
 sheetsDisabled = true;
 r = await J(post(ADM, "/api/admin/reports/sheets/sync"));
 check("Sheets API disabled -> SHEETS_API_DISABLED (409)", r.status === 409 && r.body.error === "SHEETS_API_DISABLED", r);
@@ -256,17 +272,20 @@ const book = () => spreadsheets.get(first)!;
 const tab = (t: string) => book().find(s => s.title === t)!;
 check("sync -> 200, spreadsheet created in Drive folder", r.status === 200 && r.body.created === true && driveFiles.get(first)?.parents[0] === "folder1" &&
   driveFiles.get(first)?.mimeType === "application/vnd.google-apps.spreadsheet" && driveFiles.get(first)?.name === "Volunteer Flow Sync 資料", { r, googleLog });
-check("five tabs, default sheet removed, headers frozen", book().map(s => s.title).join() === "說明,志工名冊,登記紀錄,服務時數,任務班次" &&
+check("six tabs, default sheet removed, headers frozen", book().map(s => s.title).join() === "說明,志工名冊,登記紀錄,服務時數,任務班次,照片上傳" &&
   tab("志工名冊").frozen === 1 && tab("說明").frozen === 0, book().map(s => s.title));
 check("志工名冊 rows: header + 3, totals", tab("志工名冊").values.length === 4 && tab("志工名冊").values[0][0] === "姓名" &&
-  JSON.stringify(tab("志工名冊").values.find(v => v[0] === "王曉華")) === JSON.stringify(["王曉華", "小華", "啟用中", "2026-12-03", tab("志工名冊").values.find(v => v[0] === "王曉華")![4], 1, 2.5]), tab("志工名冊").values);
-check("formula injection neutralised (names starting with = + - @)", tab("志工名冊").values.some(v => v[0] === "'=SUM(1,2)") && tab("志工名冊").values.some(v => v[1] === "'=HYPERLINK(\"x\")") &&
+  JSON.stringify(tab("志工名冊").values.find(v => v[0] === "王曉華")) === JSON.stringify(["王曉華", "V002", "小華", "啟用中", "2026-12-03", tab("志工名冊").values.find(v => v[0] === "王曉華")![5], 1, 2.5]) &&
+  tab("志工名冊").values.find(v => v[0] === "'=SUM(1,2)")![1] === "1111", tab("志工名冊").values);
+check("formula injection neutralised (names starting with = + - @)", tab("志工名冊").values.some(v => v[0] === "'=SUM(1,2)") && tab("志工名冊").values.some(v => v[2] === "'=HYPERLINK(\"x\")") &&
   !JSON.stringify(book().map(s => s.values)).match(/"[=+]/), tab("志工名冊").values);
 const regRows = tab("登記紀錄").values;
 check("登記紀錄: 5 registrations, Taipei date/time, month as text, attendance labels", regRows.length === 6 && regRows[1][0] === "2026-11-20" && regRows[1][1] === "09:00" &&
   regRows[1][2] === "'2026-11" && regRows[1][3] === "'+淨灘" && regRows.some(v => v[8] === "王小華" && v[13] === "缺席" && v[14] === "") &&
   regRows.some(v => v[10] === "候補" && v[13] === "") && regRows.some(v => v[10] === "已取消" && v[14] === "") && regRows.some(v => v[6] === 4 && v[14] === 2.5 && v[7] === "北海岸"), regRows);
 check("服務時數: per month per volunteer, present & active only", JSON.stringify(tab("服務時數").values.slice(1)) === JSON.stringify([["'2026-11", "'=SUM(1,2)", "'=HYPERLINK(\"x\")", 1, 3], ["'2026-12", "王曉華", "小華", 1, 2.5]]), tab("服務時數").values);
+check("照片上傳: completed uploads only, name/code/size MB, formula-safe", JSON.stringify(tab("照片上傳").values.slice(1).map(v => v.slice(0, 7))) ===
+  JSON.stringify([["2026-11-20", "'=IMG_1_V002.jpg", "'=IMG_1.jpg", "照片", 2.5, "王曉華", "V002"]]), tab("照片上傳").values);
 check("任務班次: 3 shifts incl. cancelled", tab("任務班次").values.length === 4 && tab("任務班次").values[3][10] === "已取消" && tab("任務班次").values[2][5] === 4);
 check("export doc saved, audit sheets_sync", store.get("systemIntegrations/googleSheetsExport")?.fields.spreadsheetId.stringValue === first && audits("sheets_sync") === 1);
 st = await J(get(ADM, "/api/admin/reports/sheets"));

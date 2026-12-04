@@ -1,0 +1,139 @@
+import type { Env } from "./env";
+import type { FirestoreContext } from "./firestore";
+import { FirestoreError, batchGet, commit, fromFields, getDocument, runQuery, toFields } from "./firestore";
+import { getFirestoreContext } from "./gcp";
+import { auditWrite, checkWrite, cleanText, docName, fail, getCaller, json, readJson } from "./access";
+
+// R13 (2026-12-04): volunteer roster for admins — list all approved volunteers with service totals,
+// suspend / restore, and correct the real name. Any admin (admin or super_admin) may use it.
+// R14: admins may set a volunteer number (volunteerCode, e.g. from their own Excel roster); it is added to the
+// names of photos the volunteer uploads. Without one, the last 4 characters of the LINE ID are used.
+
+const SUB_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+const CODE_PATTERN = /^[A-Z0-9-]{1,12}$/;
+
+function str(value: unknown): string { return typeof value === "string" ? value : ""; }
+
+/** Present-attendance totals per volunteer (count and hours). */
+export async function serviceTotals(ctx: FirestoreContext): Promise<Map<string, { count: number; hours: number }>> {
+  const regs = await runQuery(ctx, "registrations", { filters: [{ field: "attendance", op: "EQUAL", value: "present" }], limit: 20000 });
+  const totals = new Map<string, { count: number; hours: number }>();
+  for (const reg of regs) {
+    const values = fromFields(reg.fields);
+    if (values.status !== "active") continue;
+    const sub = str(values.volunteerSub);
+    const item = totals.get(sub) ?? { count: 0, hours: 0 };
+    item.count += 1;
+    item.hours += typeof values.serviceHours === "number" ? values.serviceHours : 0;
+    totals.set(sub, item);
+  }
+  return totals;
+}
+
+async function listRoster(ctx: FirestoreContext, selfSub: string): Promise<Response> {
+  const [volunteers, totals] = await Promise.all([
+    runQuery(ctx, "volunteers", { limit: 5000 }),
+    serviceTotals(ctx),
+  ]);
+  const userPaths = volunteers.map((doc) => "users/" + doc.id);
+  const users = new Map<string, ReturnType<typeof fromFields>>();
+  for (let i = 0; i < userPaths.length; i += 100) {
+    const docs = await batchGet(ctx, userPaths.slice(i, i + 100));
+    for (const [path, doc] of docs) users.set(path, fromFields(doc.fields));
+  }
+  const items = volunteers.map((doc) => {
+    const v = fromFields(doc.fields);
+    const user = users.get("users/" + doc.id) ?? {};
+    const total = totals.get(doc.id) ?? { count: 0, hours: 0 };
+    return {
+      id: doc.id,
+      realName: str(v.realName),
+      displayName: str(user.displayName) || str(v.displayName),
+      status: v.status === "suspended" ? "suspended" : "active",
+      approvedAt: v.approvedAt ?? null,
+      lastLoginAt: user.lastLoginAt ?? null,
+      volunteerCode: str(v.volunteerCode),
+      autoCode: doc.id.slice(-4).toUpperCase(),
+      presentCount: total.count,
+      serviceHours: total.hours,
+      isSelf: doc.id === selfSub,
+    };
+  });
+  items.sort((a, b) => a.realName.localeCompare(b.realName, "zh-Hant"));
+  return json({ items });
+}
+
+async function changeVolunteer(
+  ctx: FirestoreContext, actorSub: string, sub: string, action: "suspend" | "restore" | "rename" | "code", body: Record<string, unknown>,
+): Promise<Response> {
+  if ((action === "suspend" || action === "restore") && sub === actorSub) return fail("CANNOT_CHANGE_SELF", 409);
+  const path = "volunteers/" + sub;
+  const doc = await getDocument(ctx, path);
+  if (!doc.exists || !doc.updateTime) return fail("NOT_FOUND", 404);
+  const current = fromFields(doc.fields);
+  const now = new Date();
+  let fields: Record<string, string | Date | null>;
+  let auditAction: string;
+  if (action === "rename") {
+    const realName = cleanText(body.realName, 30, true);
+    if (realName === null) return fail("INVALID_REAL_NAME", 400);
+    fields = { realName, updatedAt: now };
+    auditAction = "volunteer_rename";
+  } else if (action === "code") {
+    if (typeof body.volunteerCode !== "string") return fail("INVALID_VOLUNTEER_CODE", 400);
+    const volunteerCode = body.volunteerCode.trim().toUpperCase();
+    if (volunteerCode !== "" && !CODE_PATTERN.test(volunteerCode)) return fail("INVALID_VOLUNTEER_CODE", 400);
+    if (volunteerCode !== "") {
+      const same = await runQuery(ctx, "volunteers", { filters: [{ field: "volunteerCode", op: "EQUAL", value: volunteerCode }], limit: 5 });
+      if (same.some((other) => other.id !== sub)) return fail("VOLUNTEER_CODE_TAKEN", 409);
+    }
+    fields = { volunteerCode, updatedAt: now };
+    auditAction = "volunteer_code";
+  } else if (action === "suspend") {
+    if (current.status !== "active") return fail("NOT_ACTIVE", 409);
+    fields = { status: "suspended", suspendedAt: now, suspendedBy: actorSub, updatedAt: now };
+    auditAction = "volunteer_suspend";
+  } else {
+    if (current.status !== "suspended") return fail("NOT_SUSPENDED", 409);
+    fields = { status: "active", restoredAt: now, restoredBy: actorSub, updatedAt: now };
+    auditAction = "volunteer_restore";
+  }
+  try {
+    await commit(ctx, [
+      {
+        update: { name: docName(ctx, path), fields: toFields(fields) },
+        updateMask: { fieldPaths: Object.keys(fields) },
+        currentDocument: { updateTime: doc.updateTime },
+      },
+      auditWrite(ctx, actorSub, auditAction, path, now),
+    ]);
+  } catch (error) {
+    if (error instanceof FirestoreError && (error.grpcStatus === "FAILED_PRECONDITION" || error.status === 409)) return fail("VOLUNTEER_CHANGED", 409);
+    throw error;
+  }
+  return json({ ok: true, status: action === "suspend" ? "suspended" : action === "restore" ? "active" : current.status, volunteerCode: fields.volunteerCode ?? undefined });
+}
+
+export async function handleRosterRequest(request: Request, env: Env, url: URL): Promise<Response | null> {
+  const path = url.pathname;
+  if (path !== "/api/admin/volunteer-roster" && !path.startsWith("/api/admin/volunteer-roster/")) return null;
+  const isList = path === "/api/admin/volunteer-roster";
+  const match = path.match(/^\/api\/admin\/volunteer-roster\/([^/]+)\/(suspend|restore|rename|code)$/);
+  if (!isList && !match) return fail("NOT_FOUND", 404);
+  if (match && !SUB_PATTERN.test(match[1])) return fail("NOT_FOUND", 404);
+  if (request.method !== (isList ? "GET" : "POST")) return fail("METHOD_NOT_ALLOWED", 405);
+  try {
+    const ctx = await getFirestoreContext(env);
+    const caller = await getCaller(request, env, ctx);
+    if (!caller) return fail("LOGIN_REQUIRED", 401);
+    if (!caller.adminRole) return fail("FORBIDDEN", 403);
+    if (isList) return await listRoster(ctx, caller.userSub);
+    const blocked = await checkWrite(request, env, url, caller);
+    if (blocked) return blocked;
+    const body = await readJson(request);
+    if (!body) return fail("INVALID_JSON", 400);
+    return await changeVolunteer(ctx, caller.userSub, match![1], match![2] as "suspend" | "restore" | "rename" | "code", body);
+  } catch {
+    return fail("ROSTER_INTERNAL_ERROR", 500);
+  }
+}

@@ -22,7 +22,7 @@ const res = (s: number, b: unknown, h: Record<string, string> = {}) => new Respo
 const err = (s: number, st: string) => res(s, { error: { status: st, message: st } });
 let lineClaims: any = {};
 const folders = new Map<string, { name: string; parent: string }>(); let folderSeq = 0; const deletedFolders: string[] = [];
-type Sess = { total: number; got: number; mime: string; name: string; parent: string; dead: boolean; data: Buffer[] };
+type Sess = { total: number; got: number; mime: string; name: string; parent: string; dead: boolean; data: Buffer[]; description?: string };
 const sessions = new Map<string, Sess>(); let sessSeq = 0;
 let driveMode: "ok" | "500" | "404" | "short" | "quota" | "lostFinal" = "ok";
 let initQuota = false;
@@ -50,7 +50,7 @@ let commitHook: (() => Promise<void>) | null = null;
     const meta = JSON.parse(init.body);
     if (!folders.has(meta.parents[0])) return res(404, {});
     const id = "sess-" + (++sessSeq);
-    sessions.set(id, { total: Number(headers.get("X-Upload-Content-Length")), got: 0, mime: headers.get("X-Upload-Content-Type")!, name: meta.name, parent: meta.parents[0], dead: false, data: [] });
+    sessions.set(id, { total: Number(headers.get("X-Upload-Content-Length")), got: 0, mime: headers.get("X-Upload-Content-Type")!, name: meta.name, parent: meta.parents[0], dead: false, data: [], description: meta.description });
     return res(200, {}, { Location: "https://upload.drive.test/upload?upload_id=" + id });
   }
   if (url.startsWith("https://upload.drive.test/upload?upload_id=")) {
@@ -74,6 +74,14 @@ let commitHook: (() => Promise<void>) | null = null;
     return res(308, null, rangeHdr(s.got));
   }
   const body = init.body ? JSON.parse(init.body) : {};
+  if (url === BASE + ":runQuery") {
+    const q = body.structuredQuery; const coll = q.from[0].collectionId;
+    const filters = q.where?.compositeFilter ? q.where.compositeFilter.filters.map((f: any) => f.fieldFilter) : q.where ? [q.where.fieldFilter] : [];
+    const docs = [...store.entries()].filter(([p]) => p.startsWith(coll + "/") && p.split("/").length === 2)
+      .filter(([, d]) => filters.every((f: any) => (d.fields[f.field.fieldPath]?.stringValue ?? d.fields[f.field.fieldPath]?.timestampValue) === (f.value.stringValue ?? f.value.timestampValue)))
+      .slice(0, q.limit ?? 1e9);
+    return res(200, docs.length ? docs.map(([p, d]) => ({ document: { name: PREFIX + p, fields: d.fields }, readTime: "t" })) : [{ readTime: "t" }]);
+  }
   if (url === BASE + ":batchGet") return res(200, body.documents.map((n: string) => { const d = store.get(n.slice(PREFIX.length)); return d ? { found: { name: n, fields: d.fields } } : { missing: n }; }));
   if (url === BASE + ":commit") {
     if (commitHook) { const h = commitHook; commitHook = null; await h(); }
@@ -128,7 +136,10 @@ const sess = (id: string) => store.get("driveUploadSessions/" + id)?.fields;
 
 // ---------- access control & validation ----------
 check("no login -> 401", (await call("POST", "/api/photos/uploads", { Origin: ORIGIN }, "{}")).status === 401);
-check("non-super admin -> 403", (await create("a.jpg", 100, today, ckC, csC)).status === 403);
+check("general admin (not volunteer) may upload (R14) -> 201, name tagged with LINE-ID tail", await (async () => {
+  const r = await create("a.jpg", 100, today, ckC, csC); const b = await r.json() as any;
+  return r.status === 201 && b.fileName === "a_CCCC.jpg" && sess(b.uploadId)?.uploaderCode?.stringValue === "CCCC";
+})());
 check("missing CSRF -> 403", (await create("a.jpg", 100, today, ckA, null)).status === 403);
 check("foreign origin -> 403", (await create("a.jpg", 100, today, ckA, csA, "https://evil.test")).status === 403);
 const errOf = async (r: Response) => (await r.json() as any).error;
@@ -181,7 +192,7 @@ check("chunk 2 -> 512 KiB", body.uploadedBytes === 2 * CH, body);
 r = await put(id, 2 * CH, file.subarray(2 * CH)); body = await r.json() as any;
 const sObj = sessions.get("sess-" + sessSeq)!;
 check("final chunk -> completed with fileId", r.status === 200 && body.status === "completed" && typeof body.fileId === "string", body);
-check("bytes received by Drive identical to file", Buffer.concat([...sessions.values()].find(s => s.got === file.length && s.name === "活動照.JPG")!.data).equals(file));
+check("bytes received by Drive identical to file (name tagged 活動照_AAAA.JPG)", Buffer.concat([...sessions.values()].find(s => s.got === file.length && s.name === "活動照_AAAA.JPG")!.data).equals(file));
 const pu = store.get("photoUploads/" + id)?.fields;
 check("photoUploads written (kind, date, folder, uploader, size)", pu?.kind?.stringValue === "photo" && pu?.date?.stringValue === today && pu?.folderId?.stringValue === dateFolder && pu?.uploadedBy?.stringValue === A && Number(pu?.sizeBytes?.integerValue) === file.length && pu?.status?.stringValue === "completed", pu);
 check("put after completed -> 409 ALREADY_COMPLETED", (await put(id, file.length, file.subarray(0, 10))).status === 409);
@@ -247,4 +258,44 @@ store.get("systemIntegrations/googleDrive")!.fields.status = { stringValue: "con
 // ---------- leaks ----------
 const all = leaks.join("\n");
 check("no session URI / access token / refresh token in any response", !all.includes("upload_id") && !all.includes("ya29.") && !all.includes("1//rt") && !all.includes("v1."));
+
+// ---------- R14: volunteers upload, file-name codes, lists ----------
+driveMode = "ok"; initQuota = false; clockOffset = 0;
+store.get("systemIntegrations/googleDrive")!.fields.status = { stringValue: "connected" };
+const V = "U" + "1234567890abcdef".repeat(2), W = "U" + "f".repeat(28) + "9e8d", N = "U" + "n".repeat(32), Z = "U" + "z".repeat(32);
+const ckV = await login(V), ckW = await login(W), ckN = await login(N), ckZ = await login(Z);
+store.set("volunteers/" + V, { v: 1, fields: { status: { stringValue: "active" }, realName: { stringValue: "王小明" }, volunteerCode: { stringValue: "V012" } } });
+store.set("volunteers/" + W, { v: 1, fields: { status: { stringValue: "active" }, realName: { stringValue: "李小華" } } });
+store.set("volunteers/" + Z, { v: 1, fields: { status: { stringValue: "suspended" }, realName: { stringValue: "停權者" } } });
+const csV = await csrf(ckV), csW = await csrf(ckW), csN = await csrf(ckN), csZ = await csrf(ckZ);
+check("non-volunteer, non-admin cannot upload -> 403", (await create("a.jpg", 100, today, ckN, csN)).status === 403);
+check("suspended volunteer cannot upload -> 403", (await create("a.jpg", 100, today, ckZ, csZ)).status === 403);
+let rv = await create("IMG_0001.JPG", 3 * CH, today, ckV, csV); let bv = await rv.json() as any;
+const sV = [...sessions.values()].at(-1)!;
+check("volunteer upload: name gets volunteer number, description has name + code + original", rv.status === 201 && bv.fileName === "IMG_0001_V012.JPG" &&
+  sV.name === "IMG_0001_V012.JPG" && sV.description === "上傳者：王小明（V012）；原始檔名：IMG_0001.JPG", { bv, d: sV.description });
+const fV = jpeg(3 * CH);
+for (let off = 0; off < fV.length; off += CH) await put(bv.uploadId, off, fV.subarray(off, off + CH), ckV, csV);
+const puV = store.get("photoUploads/" + bv.uploadId)?.fields;
+check("photoUploads records uploader name/code and original name", puV?.uploaderCode?.stringValue === "V012" && puV?.uploaderName?.stringValue === "王小明" &&
+  puV?.originalFileName?.stringValue === "IMG_0001.JPG" && puV?.fileName?.stringValue === "IMG_0001_V012.JPG" && puV?.uploadedBy?.stringValue === V, puV);
+let rw = await create("clip.mov", 6 * 1024 ** 3, today, ckW, csW); let bw = await rw.json() as any;
+check("volunteer without number: LINE-ID tail code (9E8D); large video allowed", rw.status === 201 && bw.fileName === "clip_9E8D.mov", bw);
+check("volunteer photo over 30 MiB still rejected", await errOf(await create("big.jpg", 31457281, today, ckW, csW)) === "PHOTO_TOO_LARGE");
+check("other volunteer cannot touch someone else's upload -> 404", (await get(bv.uploadId, ckW)).status === 404 && (await del(bw.uploadId, ckV, csV)).status === 404);
+const longName = "長".repeat(196) + ".jpg";
+const rl = await create(longName, 100, today, ckV, csV); const bl = await rl.json() as any;
+check("long name trimmed to 200 chars keeping code and extension", rl.status === 201 && Array.from(bl.fileName as string).length === 200 && (bl.fileName as string).endsWith("_V012.jpg"), Array.from(bl.fileName ?? "").length);
+const mineV = await (await call("GET", "/api/photos/mine", { Cookie: ckV })).json() as any;
+check("my list: only own completed uploads, code, Drive ready, no Drive ids", mineV.items.length === 1 && mineV.items[0].fileName === "IMG_0001_V012.JPG" &&
+  mineV.uploaderCode === "V012" && mineV.driveConnected === true && mineV.items[0].fileUrl === undefined && !JSON.stringify(mineV).includes("file-sess"), mineV);
+check("my list for volunteer with nothing done -> empty, code 9E8D", await (async () => { const m = await (await call("GET", "/api/photos/mine", { Cookie: ckW })).json() as any; return m.items.length === 0 && m.uploaderCode === "9E8D"; })());
+check("my list: non-volunteer -> 403, no login -> 401", (await call("GET", "/api/photos/mine", { Cookie: ckN })).status === 403 && (await call("GET", "/api/photos/mine")).status === 401);
+check("admin list: volunteer -> 403", (await call("GET", "/api/admin/photos", { Cookie: ckV })).status === 403);
+const allC = await (await call("GET", "/api/admin/photos", { Cookie: ckC })).json() as any;
+const vRow = allC.items.find((i: any) => i.fileName === "IMG_0001_V012.JPG");
+check("admin list: everyone's uploads with uploader name/code and Drive link", allC.items.length >= 3 && vRow?.uploaderName === "王小明" && vRow?.uploaderCode === "V012" &&
+  vRow?.fileUrl?.startsWith("https://drive.google.com/file/d/") && allC.items.some((i: any) => i.uploaderCode === "AAAA"), allC.items.map((i: any) => [i.fileName, i.uploaderCode]));
+check("admin list date filter", (await (await call("GET", "/api/admin/photos?date=2020-01-01", { Cookie: ckC })).json() as any).items.length === 0);
+check("photo lists: POST -> 405", (await call("POST", "/api/photos/mine", { Cookie: ckV })).status === 405);
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nALL CHECKS PASSED");

@@ -1,0 +1,473 @@
+import type { Env } from "./env";
+import { handleDevRequest } from "./dev-poc";
+import { handleDriveRequest } from "./drive";
+import { handlePhotoRequest } from "./photos";
+import { handleApplicationRequest } from "./applications";
+import { handleAdminAccountsRequest } from "./admins";
+import { handleSchedulingRequest } from "./scheduling";
+import { handleRosterRequest } from "./roster";
+import { handleAnnouncementRequest } from "./announcements";
+import { handleSheetsRequest } from "./sheets";
+import { handleLogout, handleMe } from "./auth-api";
+import { getFirestoreContext } from "./gcp";
+import { batchGet, commit, toFields } from "./firestore";
+import { createSessionWrites, isSessionConfigured, sessionCookie } from "./session";
+
+interface OAuthState {
+  state: string;
+  nonce: string;
+  codeVerifier: string;
+  expiresAt: number;
+}
+
+interface LineTokenResponse {
+  id_token?: string;
+}
+
+interface LineIdTokenClaims {
+  iss?: string;
+  sub?: string;
+  aud?: string;
+  exp?: number;
+  nonce?: string;
+  name?: string;
+  picture?: string;
+}
+
+const STATE_COOKIE = "__Host-vfs_line_oauth";
+const STATE_TTL_SECONDS = 300;
+const LINE_AUTHORIZE_URL = "https://access.line.me/oauth2/v2.1/authorize";
+const LINE_TOKEN_URL = "https://api.line.me/oauth2/v2.1/token";
+const LINE_VERIFY_URL = "https://api.line.me/oauth2/v2.1/verify";
+
+const encoder = new TextEncoder();
+
+function json(data: unknown, status = 200, extraHeaders?: HeadersInit): Response {
+  const headers = new Headers(extraHeaders);
+  headers.set("Content-Type", "application/json; charset=utf-8");
+  headers.set("Cache-Control", "no-store");
+  headers.set("X-Content-Type-Options", "nosniff");
+  return new Response(JSON.stringify(data), { status, headers });
+}
+
+function isLineConfigured(env: Env): boolean {
+  return Boolean(
+    env.LINE_LOGIN_CHANNEL_ID &&
+      env.LINE_LOGIN_CHANNEL_SECRET &&
+      env.LINE_LOGIN_CALLBACK_URL &&
+      env.LINE_OAUTH_STATE_SECRET &&
+      env.LINE_OAUTH_STATE_SECRET.length >= 32,
+  );
+}
+
+function base64UrlEncode(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function base64UrlDecode(value: string): Uint8Array {
+  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
+  const binary = atob(padded);
+  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+}
+
+function randomToken(byteLength = 32): string {
+  const bytes = new Uint8Array(byteLength);
+  crypto.getRandomValues(bytes);
+  return base64UrlEncode(bytes);
+}
+
+async function createPkceChallenge(verifier: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(verifier));
+  return base64UrlEncode(new Uint8Array(digest));
+}
+
+async function importStateKey(secret: string): Promise<CryptoKey> {
+  return crypto.subtle.importKey(
+    "raw",
+    encoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign", "verify"],
+  );
+}
+
+async function signOAuthState(payload: OAuthState, secret: string): Promise<string> {
+  const encodedPayload = base64UrlEncode(encoder.encode(JSON.stringify(payload)));
+  const key = await importStateKey(secret);
+  const signature = await crypto.subtle.sign("HMAC", key, encoder.encode(encodedPayload));
+  return encodedPayload + "." + base64UrlEncode(new Uint8Array(signature));
+}
+
+async function readOAuthStateCookie(
+  request: Request,
+  secret: string,
+): Promise<OAuthState | null> {
+  const cookieHeader = request.headers.get("Cookie") ?? "";
+  const cookie = cookieHeader
+    .split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(STATE_COOKIE + "="));
+
+  if (!cookie) return null;
+
+  const value = cookie.slice(STATE_COOKIE.length + 1);
+  const [encodedPayload, encodedSignature, extra] = value.split(".");
+  if (!encodedPayload || !encodedSignature || extra !== undefined) return null;
+
+  try {
+    const key = await importStateKey(secret);
+    // Copy into a fresh ArrayBuffer so Web Crypto receives BufferSource
+    // with ArrayBuffer backing (not the broader ArrayBufferLike type).
+    const signature = new Uint8Array(base64UrlDecode(encodedSignature)).buffer;
+    const valid = await crypto.subtle.verify(
+      "HMAC",
+      key,
+      signature,
+      encoder.encode(encodedPayload),
+    );
+    if (!valid) return null;
+
+    const payload = JSON.parse(
+      new TextDecoder().decode(base64UrlDecode(encodedPayload)),
+    ) as OAuthState;
+
+    if (
+      typeof payload.state !== "string" ||
+      typeof payload.nonce !== "string" ||
+      typeof payload.codeVerifier !== "string" ||
+      typeof payload.expiresAt !== "number"
+    ) {
+      return null;
+    }
+
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+function stateCookie(value: string, maxAge: number): string {
+  return (
+    STATE_COOKIE +
+    "=" +
+    value +
+    "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=" +
+    maxAge
+  );
+}
+
+function clearStateCookie(): string {
+  return stateCookie("", 0);
+}
+
+function htmlPage(title: string, message: string, status = 200): Response {
+  const safeTitle = title.replace(/[&<>"]/g, "");
+  const safeMessage = message.replace(/[&<>"]/g, "");
+  const body =
+    "<!doctype html><html lang=\"zh-TW\"><meta charset=\"utf-8\">" +
+    "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
+    "<title>" +
+    safeTitle +
+    "</title><body style=\"font-family:system-ui,sans-serif;background:#f4f7f4;color:#203a2b;display:grid;min-height:100vh;place-items:center;margin:0;padding:24px\">" +
+    "<main style=\"max-width:520px;background:white;border:1px solid #e2eae2;border-radius:18px;padding:32px;line-height:1.8\">" +
+    "<h1>" +
+    safeTitle +
+    "</h1><p>" +
+    safeMessage +
+    "</p><p><a href=\"/\">返回 Volunteer Flow Sync</a></p></main></body></html>";
+
+  return new Response(body, {
+    status,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+      "Set-Cookie": clearStateCookie(),
+    },
+  });
+}
+
+async function startLineLogin(request: Request, env: Env): Promise<Response> {
+  if (!isLineConfigured(env)) {
+    return json(
+      {
+        error: "LINE_LOGIN_NOT_CONFIGURED",
+        message: "請先設定 LINE Login Channel 及 OAuth state secret。",
+      },
+      503,
+    );
+  }
+
+  const state: OAuthState = {
+    state: randomToken(),
+    nonce: randomToken(),
+    codeVerifier: randomToken(32),
+    expiresAt: Date.now() + STATE_TTL_SECONDS * 1000,
+  };
+
+  const challenge = await createPkceChallenge(state.codeVerifier);
+  const signedState = await signOAuthState(state, env.LINE_OAUTH_STATE_SECRET!);
+
+  const authorizeUrl = new URL(LINE_AUTHORIZE_URL);
+  authorizeUrl.searchParams.set("response_type", "code");
+  authorizeUrl.searchParams.set("client_id", env.LINE_LOGIN_CHANNEL_ID!);
+  authorizeUrl.searchParams.set("redirect_uri", env.LINE_LOGIN_CALLBACK_URL!);
+  authorizeUrl.searchParams.set("state", state.state);
+  authorizeUrl.searchParams.set("scope", "openid profile");
+  authorizeUrl.searchParams.set("nonce", state.nonce);
+  authorizeUrl.searchParams.set("code_challenge", challenge);
+  authorizeUrl.searchParams.set("code_challenge_method", "S256");
+
+  return new Response(null, {
+    status: 302,
+    headers: {
+      Location: authorizeUrl.toString(),
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
+      "Set-Cookie": stateCookie(signedState, STATE_TTL_SECONDS),
+    },
+  });
+}
+
+async function completeLineLogin(request: Request, env: Env): Promise<Response> {
+  if (!isLineConfigured(env)) {
+    return htmlPage("尚未設定 LINE Login", "目前缺少必要的環境設定。", 503);
+  }
+
+  const url = new URL(request.url);
+  const stateParam = url.searchParams.get("state");
+  const code = url.searchParams.get("code");
+  const lineError = url.searchParams.get("error");
+
+  if (lineError) {
+    return htmlPage("LINE 登入未完成", "使用者取消授權，或 LINE 未完成登入程序。", 400);
+  }
+
+  if (!stateParam || !code) {
+    return htmlPage("登入驗證失敗", "Callback 缺少必要的授權參數。", 400);
+  }
+
+  const savedState = await readOAuthStateCookie(
+    request,
+    env.LINE_OAUTH_STATE_SECRET!,
+  );
+
+  if (
+    !savedState ||
+    savedState.state !== stateParam ||
+    savedState.expiresAt < Date.now()
+  ) {
+    return htmlPage("登入驗證失敗", "登入狀態不符或已逾時，請重新開始。", 400);
+  }
+
+  try {
+    const tokenBody = new URLSearchParams({
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: env.LINE_LOGIN_CALLBACK_URL!,
+      client_id: env.LINE_LOGIN_CHANNEL_ID!,
+      client_secret: env.LINE_LOGIN_CHANNEL_SECRET!,
+      code_verifier: savedState.codeVerifier,
+    });
+
+    const tokenResponse = await fetch(LINE_TOKEN_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: tokenBody,
+    });
+
+    if (!tokenResponse.ok) {
+      return htmlPage("LINE Token 交換失敗", "授權碼交換未成功，請重新登入。", 502);
+    }
+
+    const tokenData = (await tokenResponse.json()) as LineTokenResponse;
+    if (!tokenData.id_token) {
+      return htmlPage("LINE Token 驗證失敗", "LINE 未回傳 ID Token。", 502);
+    }
+
+    const verifyBody = new URLSearchParams({
+      id_token: tokenData.id_token,
+      client_id: env.LINE_LOGIN_CHANNEL_ID!,
+      nonce: savedState.nonce,
+    });
+
+    const verifyResponse = await fetch(LINE_VERIFY_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: verifyBody,
+    });
+
+    if (!verifyResponse.ok) {
+      return htmlPage("LINE 身分驗證失敗", "ID Token 未通過 LINE 官方驗證。", 401);
+    }
+
+    const claims = (await verifyResponse.json()) as LineIdTokenClaims;
+    const claimsValid =
+      claims.iss === "https://access.line.me" &&
+      claims.aud === env.LINE_LOGIN_CHANNEL_ID &&
+      claims.nonce === savedState.nonce &&
+      typeof claims.sub === "string" &&
+      typeof claims.exp === "number" &&
+      claims.exp > Math.floor(Date.now() / 1000);
+
+    if (!claimsValid) {
+      return htmlPage("LINE 身分驗證失敗", "ID Token 欄位檢查未通過。", 401);
+    }
+
+    if (!isSessionConfigured(env)) {
+      return htmlPage("登入服務尚未設定完成", "網站 Session 設定尚未完成，請聯絡管理員。", 503);
+    }
+
+    try {
+      const ctx = await getFirestoreContext(env);
+      const userSub = claims.sub!;
+      const displayName = typeof claims.name === "string"
+        ? Array.from(claims.name.trim()).slice(0, 100).join("")
+        : "";
+      const pictureUrl = typeof claims.picture === "string" &&
+        claims.picture.startsWith("https://")
+        ? claims.picture
+        : "";
+      const userPath = "users/" + userSub;
+      const userDocs = await batchGet(ctx, [userPath]);
+      const existingUser = userDocs.get(userPath);
+      const now = new Date();
+
+      const userWrite: Record<string, unknown> = existingUser?.exists
+        ? {
+            update: {
+              name: "projects/" + ctx.projectId +
+                "/databases/(default)/documents/" + userPath,
+              fields: toFields({ displayName, pictureUrl, lastLoginAt: now }),
+            },
+            updateMask: { fieldPaths: ["displayName", "pictureUrl", "lastLoginAt"] },
+          }
+        : {
+            update: {
+              name: "projects/" + ctx.projectId +
+                "/databases/(default)/documents/" + userPath,
+              fields: toFields({
+                lineSub: userSub,
+                displayName,
+                pictureUrl,
+                createdAt: now,
+                lastLoginAt: now,
+              }),
+            },
+            currentDocument: { exists: false },
+          };
+
+      const session = await createSessionWrites(env, ctx, userSub);
+      await commit(ctx, [userWrite, session.write]);
+
+      const headers = new Headers({
+        Location: "/",
+        "Cache-Control": "no-store",
+      });
+      headers.append("Set-Cookie", sessionCookie(session.sessionId));
+      headers.append("Set-Cookie", clearStateCookie());
+      return new Response(null, { status: 302, headers });
+    } catch {
+      return htmlPage("登入服務暫時無法使用", "連線處理發生錯誤，請稍後重新嘗試。", 502);
+    }
+  } catch {
+    return htmlPage("登入服務暫時無法使用", "連線處理發生錯誤，請稍後重新嘗試。", 502);
+  }
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+
+    if (url.pathname === "/api/health" && request.method === "GET") {
+      return json({ status: "ok", service: "volunteer-flow-sync-api" });
+    }
+
+    if (url.pathname === "/api/auth/line/config" && request.method === "GET") {
+      return json({ configured: isLineConfigured(env) });
+    }
+
+    if (url.pathname === "/api/auth/line/diagnostics" && request.method === "GET") {
+      return json({
+        channelIdPresent: Boolean(env.LINE_LOGIN_CHANNEL_ID?.trim()),
+        channelSecretPresent: Boolean(env.LINE_LOGIN_CHANNEL_SECRET?.trim()),
+        callbackUrlPresent: Boolean(env.LINE_LOGIN_CALLBACK_URL?.trim()),
+        stateSecretPresent: Boolean(env.LINE_OAUTH_STATE_SECRET),
+        stateSecretLengthValid: (env.LINE_OAUTH_STATE_SECRET?.length ?? 0) >= 32,
+        configured: isLineConfigured(env),
+      });
+    }
+
+    if (url.pathname === "/api/auth/line/start" && request.method === "GET") {
+      return startLineLogin(request, env);
+    }
+
+    if (url.pathname === "/api/auth/line/callback" && request.method === "GET") {
+      return completeLineLogin(request, env);
+    }
+
+    if (url.pathname === "/api/me" && request.method === "GET") {
+      return handleMe(request, env);
+    }
+
+    if (url.pathname === "/api/auth/logout" && request.method === "POST") {
+      return handleLogout(request, env, url);
+    }
+
+    if (url.pathname.startsWith("/api/shifts") || url.pathname.startsWith("/api/admin/tasks") ||
+      url.pathname.startsWith("/api/admin/shifts/") || url.pathname === "/api/admin/volunteers") {
+      const schedulingResponse = await handleSchedulingRequest(request, env, url);
+      if (schedulingResponse) return schedulingResponse;
+    }
+
+    // R13: volunteer roster, announcements, Google Sheets export
+    if (url.pathname.startsWith("/api/admin/volunteer-roster")) {
+      const rosterResponse = await handleRosterRequest(request, env, url);
+      if (rosterResponse) return rosterResponse;
+    }
+    if (url.pathname === "/api/announcements" || url.pathname.startsWith("/api/admin/announcements")) {
+      const announcementResponse = await handleAnnouncementRequest(request, env, url);
+      if (announcementResponse) return announcementResponse;
+    }
+    if (url.pathname.startsWith("/api/admin/reports/")) {
+      const sheetsResponse = await handleSheetsRequest(request, env, url);
+      if (sheetsResponse) return sheetsResponse;
+    }
+
+    if (url.pathname.startsWith("/api/admin/accounts")) {
+      const accountsResponse = await handleAdminAccountsRequest(request, env, url);
+      if (accountsResponse) return accountsResponse;
+    }
+
+    if (url.pathname.startsWith("/api/applications") || url.pathname.startsWith("/api/admin/applications")) {
+      const applicationResponse = await handleApplicationRequest(request, env, url);
+      if (applicationResponse) return applicationResponse;
+    }
+
+    if (url.pathname.startsWith("/api/admin/drive/")) {
+      const driveResponse = await handleDriveRequest(request, env, url);
+      if (driveResponse) return driveResponse;
+    }
+
+    if (url.pathname.startsWith("/api/photos/") || url.pathname === "/api/admin/photos") {
+      const photoResponse = await handlePhotoRequest(request, env, url);
+      if (photoResponse) return photoResponse;
+    }
+
+    if (url.pathname.startsWith("/api/dev/")) {
+      const devResponse = await handleDevRequest(request, env, url);
+      if (devResponse) return devResponse;
+    }
+
+    if (url.pathname.startsWith("/api/")) {
+      return json({ error: "NOT_FOUND" }, 404);
+    }
+
+    return new Response("Not Found", { status: 404 });
+  },
+};
