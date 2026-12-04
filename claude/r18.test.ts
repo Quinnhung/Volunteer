@@ -28,6 +28,7 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const val = (v: any) => v?.stringValue ?? v?.timestampValue ?? (v?.integerValue !== undefined ? Number(v.integerValue) : v?.booleanValue ?? null);
 function matches(fields: any, f: any): boolean {
   const left = fields?.[f.field.fieldPath]; if (!left) return false;
+  if (f.op === "IN") return f.value.arrayValue.values.some((x: any) => x.stringValue === left.stringValue);
   const rv = f.value.timestampValue ?? f.value.stringValue;
   const lv = left.timestampValue ?? left.stringValue;
   if (f.op === "EQUAL") return lv === rv;

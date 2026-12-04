@@ -1,4 +1,4 @@
-# Claude 交接：Volunteer Flow Sync 技術審查（2026-12-04 更新：R15～R17 已合併並測試通過；R18 已發出，待小G開 PR）
+# Claude 交接：Volunteer Flow Sync 技術審查（2026-12-05 更新：R18 已合併待實測 Runbook §25；R19（構想討論第一輪）已發出，待小G開 PR）
 
 給下一個 Claude 對話：開始時先讀本文件，再到 GitHub 確認最新狀態（不要假設本文件之後狀態未變）。
 
@@ -119,6 +119,20 @@
    - 文件：D-035／D-042 補充、D-040～D-045 改為測試通過、新增 D-046～D-050；Runbook §22～§24 結果改「通過」、新增 §25；DEV LOG §26；DATA_MODEL（applications revoked、revokedAt/By；volunteers 註銷刪文件；issueReports 可刪除）、PRD、SECURITY、ROADMAP、README、HANDOFF_PROMPT。
    - 驗證：npm 10.9.2 ci／build／dry-run；10 組 563 項全過；headless（/home/claude/scripts/ui_r18.py）1366×900、390×844：批次預覽與 POST 內容、上限停用、複製帶入值、LINE 文字（單一／多任務、剪貼簿）、名冊按鈕與確認、刪除回報與取消、#open 登入後回來、無主控台錯誤。
    - 小G回報後：確認 24 個 SHA、3 個新檔、其他檔案與 main 相同；`git diff local-r18 origin/phase-3/roster-batch-promo -- . ':!claude'` 應為空；build＋10 組測試；合併後請使用者照 Runbook §25 實測。
-16. 試營運後：視回饋調整；未做的有相簿瀏覽、Audit Log 查閱介面、LINE 推播（非 V1）。出勤、公告與管理功能。開始前要問使用者出勤狀態與統計口徑（PRD 第 8 節）。
-17. 歷史紀錄：R05～R07 細節見 `claude/prompts/`；PR #5（c75d2c7）、#6（db3d551）、#7（2449c35）皆已合併。殘留小問題：上傳清單取消後重選同檔會有重複 React key（Phase 4 處理）。
-18. 可考慮把模擬測試放進 repo（tests/），讓審查更可重現。
+   - **PR #17（@ 0f4463e，分支 phase-3/roster-batch-promo，main 基準 5b253bc）複查通過**：5b253bc 是 a3846a0 之後使用者上傳 claude/ 的 commit（只有 claude/ 變動）；分支除 claude/ 外與本機 local-r18 完全相同、claude/ 未動；npm 10.9.2 ci／build／dry-run 過；10 組 563 項全過；舊後端跑 r18 有 19 項失敗（新檢查有效）。已請使用者合併並照 Runbook §25 實測；下一輪記錄結果。
+16. **PR #17 已合併（merge a86ace3）**；R18 Runbook §25 尚未回報實測結果。
+17. **構想討論對話**（同專案另一個對話，只討論不改檔；專案文件 `claude/PRODUCT_BRIEF.md` 是給它的濃縮簡介）：結論以【討論結論】格式貼回開發對話，由 Claude 實作。2026-12-05 第一份結論：可登記班次清單檢視、任務類型（固定班次／彈性時段）、任務管理列表整理，分兩輪；第二輪（彈性時段）記在 docs D-052（Proposed，含已確認細節、待確認事項與風險），開始前要再跟使用者確認待確認事項。
+18. **R19 已發出**（`claude/prompts/R19.md`，新分支 phase-3/task-archive-list，以 main a86ace3 為基準；本機 local-r19，未推）＝構想討論第一輪。
+   - 15 個檔案（6 程式＋9 文件，完整 SHA 見 R19.md）：
+     - worker/firestore.ts：QueryFilter 加 op "IN"（value string[] → arrayValue），單欄位、每次最多 30 個值。
+     - worker/scheduling.ts：listTasks 改寫——未封存任務用 `taskId IN`（30 個一批，select 欄位）即時算 firstShiftAt／lastShiftEndAt／shiftCount（不含 cancelled）、ended、upcoming 摘要（同舊邏輯），再用 registrations `taskId IN` 算 pendingAttendance（active、attendance 非 present/absent、班次已開始且未取消）；closed 任務用存在任務上的 firstShiftAt／lastShiftEndAt／shiftCount／periodStoredAt（關閉封存時寫；R19 前已關閉的第一次列出時補存，一個 commit，失敗略過）；封存任務 upcoming 一律 0、pendingAttendance null。updateTask status closed 時一起寫期間。新增 POST /api/admin/tasks/archive {taskIds ≤50}（伺服器重查 NOT_FOUND／ALREADY_ARCHIVED／NOT_ENDED／ATTENDANCE_PENDING，回 archived＋skipped；audit task_archive；路由放在 tasks/{id} 前）。defaultServiceHours＝durationMaxHours ?? durationHours（markAttendance 與名單 defaultHours）。
+     - worker/sheets.ts：TASK_STATUS closed →「已關閉封存」。
+     - src/VolunteerShifts.tsx：可登記班次「卡片（依任務）／清單（依日期）」（localStorage vfs-open-layout）、日期區間篩選；清單 .day-group／.shift-row。
+     - src/AdminTasks.tsx：狀態篩選 未封存（預設）／進行中／已結束／已關閉封存／全部（含筆數）、日期區間（與期間重疊）、名稱搜尋、清除篩選；期間文字；「已結束」「待確認出勤 N 人」標籤；關閉任務→關閉封存（確認文字提醒之後班次的登記人數與未確認出勤，成功訊息放在清單上方）；「一鍵封存已完成的任務（N）」；移除「顯示已關閉」勾選。任務類型篩選等第二輪。
+   - 文件：D-033 改為區間取上限、新增 D-051（本輪）與 D-052（第二輪 Proposed）；DATA_MODEL 3.5 tasks 新欄位與 §4 IN 查詢；PRD 5.1／5.2／5.3／5.4；SECURITY audit task_archive；Runbook §26；DEV LOG §27；ROADMAP、README、HANDOFF_PROMPT。
+   - 測試：新增 `claude/tests/r19.test.ts`（19 項）；r18.test.ts 的 mock matches 加 IN。**本機 /home/claude/tests/scheduling.test.ts 也改了但專案副本沒更新**：(1) mock `matches` 第一行後加 `if (f.op === "IN") return f.value.arrayValue.values.some((x: any) => x.stringValue === left.stringValue);`（關閉任務會用 IN 查詢）；(2)「present with default hours」改為預期 4（3～4 小時取上限）、「roster shows attendance…」的 serviceHours 與 defaultHours 也改 4。其他測試的 mock 若會呼叫任務列表或關閉任務，也要加同一行。11 組 582 項全過；舊後端跑 r19 有 14 項失敗。
+   - headless：/home/claude/scripts/ui_r19.py（1366×900、390×844，無主控台錯誤、手機無橫向捲動）。
+   - 小G回報後：確認 15 個 SHA、其他檔案與 main 相同；`git diff local-r19 origin/phase-3/task-archive-list -- . ':!claude'` 應為空；build＋11 組測試；合併後請使用者照 Runbook §26（可與 §25 一起）實測。
+19. 試營運後：視回饋調整；未做的有相簿瀏覽、Audit Log 查閱介面、LINE 推播（非 V1）。出勤、公告與管理功能。開始前要問使用者出勤狀態與統計口徑（PRD 第 8 節）。
+20. 歷史紀錄：R05～R07 細節見 `claude/prompts/`；PR #5（c75d2c7）、#6（db3d551）、#7（2449c35）皆已合併。殘留小問題：上傳清單取消後重選同檔會有重複 React key（Phase 4 處理）。
+21. 可考慮把模擬測試放進 repo（tests/），讓審查更可重現。
