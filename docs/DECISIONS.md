@@ -275,4 +275,10 @@ Accepted（R13 待測）：管理員查看已核准與累計出席／時數、�
 ## D-036 公告
 Accepted（R13 待測）：管理員新增編輯發布／下架置頂刪除；標題60字、內容2000字可換行；已核准志工與管理員讀已發布、置頂優先最新在前最多50；pending／suspended 禁讀；auditLogs announcement_create/update/delete；無 LINE 推播。
 ## D-037 Google Sheets 報表
-Accepted（R13 待測）：管理員手動立即同步，Drive drive.file 建／更新試算表；覆寫說明、志工名冊、登記紀錄、服務時數、任務班次五分頁，其他分頁不動；需啟用 Sheets API，垃圾桶後重建；USER_ENTERED 文字 = + - @ 前綴加單引號；台灣時間；管理員可同步、super_admin Drive 並手動共用；auditLogs sheets_sync，狀態 systemIntegrations/googleSheetsExport。
+Accepted（R13 待測）：管理員手動立即同步，Drive drive.file 建／更新試算表；覆寫六個分頁（R14 加入「照片上傳」，「志工名冊」加入「識別碼」欄），其他分頁不動；需啟用 Sheets API，垃圾桶後重建；USER_ENTERED 文字 = + - @ 前綴加單引號；台灣時間；管理員可同步、super_admin Drive 並手動共用；auditLogs sheets_sync，狀態 systemIntegrations/googleSheetsExport。
+
+
+## D-038：志工與管理員上傳照片
+Accepted（2026-12-04，R14 實作待實測）：已核准志工與所有管理員可上傳照片／影片，pending、未申請、suspended 不可；Worker 以 super_admin Drive OAuth 代理，按活動日期分資料夾。檔名原檔名_識別碼.副檔名（原檔名超過 200 字截短），識別碼為志工編號或 LINE sub 末 4 碼大寫；Drive description 記上傳者姓名、識別碼、原始檔名；Firestore photoUploads 記上傳者 sub、姓名、識別碼、原始檔名。照片每張 30 MiB，影片無上限；志工只看自己的列表，管理員看全部與日期篩選；續傳／取消限 session 建立者；相簿後續再做。
+## D-039：志工編號
+Accepted（2026-12-04，R14 實作待實測）：管理員設定 volunteerCode，大寫英數與減號最多 12 字，自動大寫、可清空且不可重複；供檔名與報表，auditLogs volunteer_code。

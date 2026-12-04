@@ -310,3 +310,7 @@ Drive Session URI 視為敏感資料，只能由 Worker 存取，禁止回傳前
 
 ## R13 資料模型補充
 registrations 出勤欄位 attendance（present／absent／null）、serviceHours（doubleValue；非出席 null）、attendanceBy、attendanceAt；取消登記清除。attendance 集合不建立。volunteers 加 suspendedAt/suspendedBy/restoredAt/restoredBy。announcements 欄位 title（60字）、body（2000字可換行）、status、pinned、publishedAt、createdBy、createdAt/updatedAt。systemIntegrations/googleSheetsExport 含 spreadsheetId/url/lastSyncedAt/lastSyncedBy。
+
+
+## R14 資料模型補充
+volunteers.volunteerCode：選填編號，管理員設定，大寫英數與減號最多 12 字且不重複。photoUploads：driveFileId、fileName（含識別碼）、originalFileName、mimeType、kind（photo/video）、sizeBytes、date（YYYY-MM-DD）、folderId、uploadedBy（LINE sub）、uploaderName、uploaderCode、uploadedAt、status（completed）；taskId、shiftId、visibility 未使用，按日期分資料夾。driveUploadSessions 新增 originalFileName、uploaderCode、uploaderName；fileName 為含識別碼雲端檔名。
