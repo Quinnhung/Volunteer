@@ -1,7 +1,7 @@
 # 安全與權限規範（SECURITY）
 
 - 版本：V1.0 規劃
-- 更新日期：2026-12-02
+- 更新日期：2026-12-04（R15）
 - 狀態：開發前規範；需隨實作及測試更新
 
 ## 1. 安全原則
@@ -36,15 +36,18 @@
 - 不可讀取完整志工名冊、任務內部管理資訊、排班名單、出勤資料、照片資料或公告管理 API。
 
 ### 已核准志工
-- 可讀取公開給已核准志工的任務、班次及公告。
+- 可讀取公開給已核准志工的任務、班次及已發布公告。
 - 只能讀取自己的報名、班表、出勤及個人資料。
-- 僅可上傳到允許的任務／活動。
+- 可上傳照片與影片（R14），只能讀取自己上傳的清單；清單不含 Drive 檔案連結或任何 LINE 帳號識別碼。
+- 已停權志工（suspended）不能登記班次、讀公告或上傳；既有登記不自動取消。
 - 不得修改自己的審核狀態或管理員角色。
 
 ### 管理員
 - `admins` 文件由可信任的初始化程序或已授權管理員維護。
 - 任何建立／撤銷管理員權限的行為均須驗證操作者角色並寫入 Audit Log。
 - 不能因為使用者是第一位登入者、申請者或具有特定 LINE 名稱而自動成為管理員。
+- 志工名冊、公告管理、報表同步、全部上傳紀錄等管理 API 限 admin 或 super_admin；所有 POST 需 Session、Origin 與 CSRF。
+- 全部上傳紀錄顯示上傳者姓名與識別碼，不回傳 LINE 帳號識別碼（uploadedBy）。
 
 ### 超級管理員初始化
 - 第一位 super_admin 於 2026-12-03 由專案擁有者透過 Firebase 主控台手動建立。
@@ -77,6 +80,7 @@
 - 不接受前端指定的 `role`、`isAdmin`、`approved`、`registeredCount` 等敏感值。
 - 限制查詢筆數、分頁大小及 API Rate Limit。
 - 避免錯誤訊息洩露帳號是否存在、資料庫路徑、Token 或內部設定。
+- 列表 API 的查詢參數（如上傳清單的 q、date、kind、uploader、limit）以格式白名單檢查，不合格的值直接忽略；每次最多回傳 500 筆（R15）。
 - 排班 API（`/api/shifts`、`/api/admin/tasks`、`/api/admin/shifts`、`/api/admin/volunteers`、`/api/admin/tasks/{id}/copy`）：志工端只限 active 志工報名或取消本人的報名；管理端限 admin 或 super_admin；所有 POST 需 Session、Origin 與 CSRF；ID 以格式白名單檢查；名額相關寫入一律在 transaction 中完成。
 
 ## 6. Google Drive OAuth
@@ -94,6 +98,8 @@
 - 上傳前檢查檔案大小、MIME type、副檔名及所屬活動權限；不能只相信瀏覽器提供的 MIME type。
 - R07 上傳以檔頭檢查實際格式；上傳工作階段只有建立者本人可存取。
 - Drive Session URI 以 AES-256-GCM 加密保存，並與 Refresh Token 使用不同的 Additional Authenticated Data（AAD）。
+- R14 起已核准志工與所有管理員可上傳，Worker 以超級管理員的 Drive 授權代為上傳；Drive 權杖只在 Worker 使用，前端不會取得。檔名加上傳者識別碼，Drive 檔案說明記錄上傳者姓名、識別碼與原始檔名，不寫 LINE 帳號識別碼。
+- R13 起同一個 Drive 連線也用於 Google Sheets API（`drive.file` 只能存取本系統建立的檔案）。寫入試算表使用 USER_ENTERED，以 `=`、`+`、`-`、`@` 開頭的文字前面加單引號，避免被當成公式執行。試算表放在超級管理員的雲端硬碟，其他人需由超級管理員手動共用。
 
 ## 7. 環境變數與機密
 
@@ -123,9 +129,12 @@
 - 管理員指定、停用與職稱設定只限 `super_admin`，需 Session、Origin 與 CSRF；不能變更自己或其他 `super_admin`；寫入 `admin_grant`／`admin_revoke`／`admin_title`。職稱只影響顯示，不作為權限判斷依據。
 - 任務及班次建立、修改、取消。
 - 管理員代排、取消或修改志工報名。
-- 出勤新增及修改。
-- 公告發布及下架。
-- 照片刪除或權限變更。
+- 出勤標記（`attendance_mark`）。
+- 公告新增、修改、刪除（`announcement_create`、`announcement_update`、`announcement_delete`）。
+- 刪除任務與班次（`task_delete`、`shift_delete`）。
+- 志工名冊改姓名、停權、恢復、設定志工編號（`volunteer_rename`、`volunteer_suspend`、`volunteer_restore`、`volunteer_code`）。
+- 報表同步到 Google 試算表（`sheets_sync`）。
+- 照片刪除或權限變更（目前沒有這兩個功能）。
 - Google Drive 授權、重新授權及撤銷。
 - 任務、班次建立與修改、複製任務，以及遞補、代排、管理員取消報名，寫入 `auditLogs`（`task_create`、`task_update`、`shift_create`、`shift_update`、`task_copy`、`registration_promote`、`registration_assign`、`registration_admin_cancel`）。
 
@@ -154,11 +163,3 @@
 - [ ] Repository 無任何真實 Secret 或私鑰。
 - [ ] 靜態頁面安全標頭（`public/_headers`，R09）。
 - [ ] 登入速率限制：暫不實作，理由見 D-023。
-
-
-## R13 安全規範補充
-志工名冊／公告管理／報表 API 限 admin 或 super_admin；公告閱讀限已核准志工與管理員，POST 需 Session、Origin、CSRF。Drive 連線也供 Sheets API（drive.file 限本系統檔案）；公式防護 = + - @ 加單引號；試算表在 super_admin Drive，需手動共用。auditLogs 包含 attendance_mark、task_delete、shift_delete、volunteer_suspend/restore/rename、announcement_create/update/delete、sheets_sync。
-
-
-## R14 安全規範補充
-已核准志工與所有管理員可上傳；Drive 權杖僅 Worker 使用，前端不取得。每個上傳 session 只允建立者操作；檔名附識別碼，Drive description 記上傳者姓名與識別碼，不寫 LINE sub。auditLogs 增 volunteer_code。

@@ -24,15 +24,15 @@
 | `admins` | 管理員身分與管理權限 |
 | `tasks` | 活動或志工任務 |
 | `shifts` | 任務中的日期／時段／名額 |
-| `registrations` | 志工班次報名及取消紀錄 |
-| `attendance` | 實際出勤紀錄 |
+| `registrations` | 志工班次登記、取消、候補與出勤紀錄 |
+| `attendance` | 不建立；出勤記在 `registrations`（見 3.7、3.8、D-033） |
 | `announcements` | 網站公告 |
 | `photoUploads` | Google Drive 照片與影片索引 |
 | `driveFolders` | Google Drive 日期子資料夾對照 |
 | `sessions` | 後端網站 Session |
 | `system` | 系統初始化及全域狀態文件 |
 | `driveUploadSessions` | 後端管理的 Drive Resumable Upload 工作階段 |
-| `systemIntegrations` | 加密的外部服務授權資料 |
+| `systemIntegrations` | 加密的外部服務授權資料（googleDrive）與試算表匯出狀態（googleSheetsExport） |
 | `auditLogs` | 管理及敏感操作紀錄 |
 
 ## 3. 文件建議欄位
@@ -76,10 +76,14 @@
 | lineSub | string | LINE 身分鍵 |
 | realName | string | 志工真實姓名 |
 | displayName | string | LINE 顯示名稱 |
-| volunteerCode | string | 未使用（名冊保存在外部 Excel） |
+| volunteerCode | string | 志工編號（選填，R14）：管理員在志工名冊設定，英文大寫、數字與減號最多 12 字，不可重複；空字串或沒有欄位表示未設定，照片檔名改用 LINE sub 末 4 碼 |
 | status | string | active / suspended |
 | approvedAt | timestamp | 核准時間 |
 | approvedBy | string | 核准管理員 |
+| suspendedAt | timestamp | 停權時間（R13，可選） |
+| suspendedBy | string | 停權的管理員 LINE sub（R13，可選） |
+| restoredAt | timestamp | 恢復時間（R13，可選） |
+| restoredBy | string | 恢復的管理員 LINE sub（R13，可選） |
 | updatedAt | timestamp | 最近更新時間 |
 
 僅核准後建立或啟用此文件。待審核申請不能當作有效志工。
@@ -153,48 +157,51 @@ R11 之前建立的班次沒有 durationHours／durationMaxHours，由 startAt �
 | cancelledBy | string | 取消者 LINE sub，可選 |
 | updatedAt | timestamp | 更新時間 |
 | managedBy | string | 遞補、代排或取消的管理員 LINE sub（可選） |
+| attendance | string | 出勤（R13）：present / absent；null 或沒有欄位表示未確認 |
+| serviceHours | number | 服務時數（R13）：只有 present 才有值，0.5～24、0.5 為單位，可為小數（Firestore doubleValue）；其他情況為 null |
+| attendanceBy | string | 標記出勤的管理員 LINE sub（R13） |
+| attendanceAt | timestamp | 標記出勤時間（R13） |
 
-### 3.8 attendance/{shiftId}__{lineSub}
+出勤只能在班次開始後標記；登記被取消或改為候補時，attendance、serviceHours、attendanceBy、attendanceAt 一起清為 null（D-033）。
 
-| 欄位 | 型別 | 說明 |
-|---|---|---|
-| shiftId | string | 班次 ID |
-| volunteerSub | string | 志工 LINE sub |
-| status | string | 出勤狀態；枚舉值待確認 |
-| note | string | 備註 |
-| recordedBy | string | 登記管理員 |
-| recordedAt | timestamp | 登記時間 |
-| updatedAt | timestamp | 更新時間 |
-| updatedBy | string | 最後修改管理員 |
+### 3.8 attendance（不建立）
 
-出勤記錄由管理員人工建立，不因報名成功而自動視為出勤。
+原規劃的 attendance 集合不建立。R13 起出勤與服務時數直接記在 registrations 文件（見 3.7、D-033），由管理員在班次開始後人工標記，不因登記成功而自動視為出勤。
 
 ### 3.9 announcements/{announcementId}
 
 | 欄位 | 型別 | 說明 |
 |---|---|---|
-| title | string | 標題 |
-| content | string | 內容 |
-| status | string | draft / published / archived |
-| audience | string | V1 預設 approved_volunteers |
-| publishedAt | timestamp | 發布時間 |
-| createdBy | string | 管理員 LINE sub |
+| title | string | 標題，最多 60 字 |
+| body | string | 內容，最多 2000 字，可換行 |
+| status | string | draft（草稿或已下架）/ published |
+| pinned | boolean | 是否置頂 |
+| publishedAt | timestamp | 第一次發布時間；草稿為 null |
+| createdBy | string | 建立的管理員 LINE sub |
+| createdAt | timestamp | 建立時間 |
 | updatedAt | timestamp | 更新時間 |
+
+已核准志工與管理員可讀 published 公告（置頂在前、其餘最新在前，最多 50 則）；刪除為直接刪除文件（D-036）。
 
 ### 3.10 photoUploads/{photoId}
 
 | 欄位 | 型別 | 說明 |
 |---|---|---|
 | driveFileId | string | Google Drive File ID |
-| fileName | string | 檔名 |
+| fileName | string | Drive 上的檔名（已加識別碼，例如 IMG_1234_V012.JPG，D-038） |
+| originalFileName | string | 上傳者電腦或手機上的原始檔名（R14） |
 | mimeType | string | MIME type |
+| kind | string | photo / video |
 | sizeBytes | number | 檔案大小 |
-| taskId | string | 所屬任務 |
-| shiftId | string | 可選，所屬班次 |
-| uploadedBy | string | 志工 LINE sub |
-| uploadedAt | timestamp | 上傳時間 |
-| status | string | uploading / completed / failed / deleted |
-| visibility | string | V1 由後端決定的可見範圍 |
+| date | string | 活動日期 YYYY-MM-DD（決定日期資料夾） |
+| folderId | string | 日期資料夾的 Drive ID |
+| uploadedBy | string | 上傳者 LINE sub（不回傳給前端） |
+| uploaderName | string | 上傳當下的姓名（R14） |
+| uploaderCode | string | 上傳當下的識別碼：志工編號或 LINE sub 末 4 碼（R14） |
+| uploadedAt | timestamp | 上傳完成時間 |
+| status | string | completed（上傳完成才建立此文件） |
+
+文件 ID 與 driveUploadSessions 的 uploadId 相同。原規劃的 taskId、shiftId、visibility 未使用；照片只依活動日期分資料夾。上傳清單的搜尋與篩選在 Worker 處理（D-041）。
 
 不得將 Google OAuth Access Token、Refresh Token 或未受控的公開下載連結寫入此文件。
 
@@ -215,13 +222,24 @@ R11 之前建立的班次沒有 durationHours／durationMaxHours，由 startAt �
 
 | 欄位 | 型別 | 說明 |
 |---|---|---|
-| ownerSub | string | 上傳者 LINE sub |
+| ownerSub | string | 上傳者 LINE sub；續傳與取消只限本人 |
 | driveSessionUriEncrypted | string | 加密保存的 Drive Session URI |
-| fileName | string | 檔名 |
+| fileName | string | Drive 上的檔名（已加識別碼） |
+| originalFileName | string | 原始檔名（R14） |
+| uploaderCode | string | 識別碼（R14） |
+| uploaderName | string | 上傳者姓名（R14） |
+| mimeType | string | MIME type |
+| kind | string | photo / video |
+| date | string | 活動日期 YYYY-MM-DD |
+| folderId | string | 日期資料夾的 Drive ID |
 | totalBytes | number | 總大小 |
 | uploadedBytes | number | 已確認上傳位置 |
-| expiresAt | timestamp | 工作階段到期時間 |
-| status | string | active / completed / expired / failed |
+| driveFileId | string | 完成後的 Drive File ID |
+| createdAt | timestamp | 建立時間 |
+| updatedAt | timestamp | 更新時間 |
+| completedAt | timestamp | 完成時間 |
+| expiresAt | timestamp | 工作階段到期時間（建立後 6 天） |
+| status | string | active / completed / cancelled / expired / failed |
 
 Drive Session URI 視為敏感資料，只能由 Worker 存取，禁止回傳前端或寫入一般 Log。
 
@@ -270,16 +288,29 @@ Drive Session URI 視為敏感資料，只能由 Worker 存取，禁止回傳前
 | parentFolderId | string | 主資料夾 ID |
 | createdAt | timestamp | 建立時間 |
 
+### 3.17 systemIntegrations/googleSheetsExport
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| spreadsheetId | string | 匯出試算表的 Drive File ID |
+| url | string | 試算表網址 |
+| lastSyncedAt | timestamp | 最近同步時間 |
+| lastSyncedBy | string | 最近同步的管理員 LINE sub |
+
+R13 起「報表」的同步狀態（D-037）。試算表在超級管理員連線的 Drive 資料夾；被移到垃圾桶時下次同步會重新建立並更新此文件。
+
 ## 4. 查詢與索引
 
-目前所有查詢都只用單一欄位條件（shifts.endAt、shifts.taskId、registrations.volunteerSub、registrations.shiftId、volunteers.status），排序在 Worker 內完成，Firestore 自動建立的單欄位索引即可，不需要建立複合索引。日後若改用多欄位條件或排序，再依 Firestore 錯誤訊息建立複合索引。
+所有查詢都只用單一欄位條件，或不加條件，排序與篩選在 Worker 內完成，Firestore 自動建立的單欄位索引即可，不需要建立複合索引：
 
-以下索引項目待各功能實作時確認：
+- shifts：endAt（大於等於現在，同欄位排序）、taskId
+- registrations：volunteerSub、shiftId、taskId、attendance（= present，名冊累計時數）
+- volunteers：status、volunteerCode（檢查是否重複）
+- announcements：status（= published）
+- photoUploads：uploadedBy（我上傳的檔案）；管理員清單不加條件（R15 只讀列表需要的欄位，D-041）
+- 報表同步與名冊會讀整個 tasks、shifts、registrations、volunteers、photoUploads 集合
 
-- attendance：volunteerSub + recordedAt
-- photoUploads：taskId + uploadedAt
-- announcements：status + publishedAt
-- volunteerApplications：status + appliedAt
+日後若改用多欄位條件或排序，再依 Firestore 錯誤訊息建立複合索引。資料量變大時（例如 photoUploads 超過 5,000 筆），改為依月份等條件分段查詢。
 
 ## 5. 交易與一致性要求
 
@@ -304,13 +335,3 @@ Drive Session URI 視為敏感資料，只能由 Worker 存取，禁止回傳前
 ## 6. 個資與保存期限
 
 申請資料、聯絡資訊、出勤紀錄及照片皆可能包含個人資料。正式上線前需決定資料保存期限、刪除或匿名化流程、管理員可見範圍及使用者個資告知內容。
-
-
-
-
-## R13 資料模型補充
-registrations 出勤欄位 attendance（present／absent／null）、serviceHours（doubleValue；非出席 null）、attendanceBy、attendanceAt；取消登記清除。attendance 集合不建立。volunteers 加 suspendedAt/suspendedBy/restoredAt/restoredBy。announcements 欄位 title（60字）、body（2000字可換行）、status、pinned、publishedAt、createdBy、createdAt/updatedAt。systemIntegrations/googleSheetsExport 含 spreadsheetId/url/lastSyncedAt/lastSyncedBy。
-
-
-## R14 資料模型補充
-volunteers.volunteerCode：選填編號，管理員設定，大寫英數與減號最多 12 字且不重複。photoUploads：driveFileId、fileName（含識別碼）、originalFileName、mimeType、kind（photo/video）、sizeBytes、date（YYYY-MM-DD）、folderId、uploadedBy（LINE sub）、uploaderName、uploaderCode、uploadedAt、status（completed）；taskId、shiftId、visibility 未使用，按日期分資料夾。driveUploadSessions 新增 originalFileName、uploaderCode、uploaderName；fileName 為含識別碼雲端檔名。

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import AdminAccounts from "./AdminAccounts";
 import AdminTasks from "./AdminTasks";
 import Announcements from "./Announcements";
@@ -61,6 +61,13 @@ const TAB_LABEL: Record<TabKey, string> = {
   drive: "雲端硬碟",
 };
 
+// R15: menu groups (side menu on desktop; one scrolling strip on mobile).
+const TAB_GROUPS: { label: string; keys: TabKey[] }[] = [
+  { label: "志工服務", keys: ["mine", "open", "photos", "news", "apply"] },
+  { label: "管理", keys: ["tasks", "roster", "review", "reports"] },
+  { label: "系統設定", keys: ["accounts", "drive"] },
+];
+
 function identityLabel(account: SignedIn): string {
   const parts: string[] = [];
   if (account.roles.admin === "super_admin") parts.push("超級管理員");
@@ -102,6 +109,7 @@ export default function App() {
   const [applicationConsent, setApplicationConsent] = useState(false);
   const [applicationSubmitting, setApplicationSubmitting] = useState(false);
   const fb = useFeedback();
+  const navRef = useRef<HTMLElement | null>(null);
 
   const refreshMe = useCallback(async () => {
     try {
@@ -241,57 +249,41 @@ export default function App() {
     }
   }
 
+  // keep the active item visible in the mobile scrolling strip (horizontal only, never scrolls the page)
+  useEffect(() => {
+    const nav = navRef.current;
+    if (!nav || nav.scrollWidth <= nav.clientWidth) return;
+    const item = nav.querySelector<HTMLElement>(".nav-item-active");
+    if (!item) return;
+    const left = item.offsetLeft - nav.offsetLeft;
+    if (left < nav.scrollLeft || left + item.offsetWidth > nav.scrollLeft + nav.clientWidth) nav.scrollLeft = Math.max(0, left - 16);
+  }, [tab, meState]);
+
   function chooseTab(key: TabKey) {
     setTab(key);
     window.history.replaceState({}, "", window.location.pathname + window.location.search + "#" + key);
   }
 
-  const connectionLabel =
-    connection === "checking"
-      ? "檢查系統連線中"
-      : connection === "online"
-        ? "系統 API 已連線"
-        : "目前無法連線至 API";
+  const offlineBanner = connection === "offline" ? (
+    <p className="notice-bar" role="alert">目前無法連線到系統，部分功能可能無法使用，請稍後重新整理。</p>
+  ) : null;
 
-  const showLoginButton = () => (
-    lineConfigured ? (
-      <a className="line-button" href="/api/auth/line/start">
-        <span className="line-icon" aria-hidden="true">LINE</span>
-        <span>使用 LINE 登入</span>
-        <span className="button-arrow" aria-hidden="true">→</span>
-      </a>
-    ) : (
-      <button className="line-button line-button-disabled" disabled>
+  const loginArea = meState === "checking" ? (
+    <p className="login-placeholder" aria-live="polite">確認登入狀態中…</p>
+  ) : lineConfigured ? (
+    <a className="line-button" href="/api/auth/line/start">
+      <span className="line-icon" aria-hidden="true">LINE</span>
+      <span>使用 LINE 登入</span>
+    </a>
+  ) : (
+    <>
+      <button className="line-button line-button-disabled" type="button" disabled>
         <span className="line-icon" aria-hidden="true">LINE</span>
         <span>LINE 登入尚待設定</span>
-        <span className="button-arrow" aria-hidden="true">→</span>
       </button>
-    )
+      <p className="hint">目前需先設定 LINE Login 才能登入。</p>
+    </>
   );
-
-  const header = (
-    <header className="site-header">
-      <a className="brand" href="/" aria-label="Volunteer Flow Sync 首頁">
-        <span className="brand-mark" aria-hidden="true">V</span>
-        <span className="brand-copy">
-          <strong>Volunteer Flow Sync</strong>
-          <small>志工服務與管理平台</small>
-        </span>
-      </a>
-      <div className="header-status" aria-live="polite">
-        <span className={`status-dot status-${connection}`} />
-        {connectionLabel}
-      </div>
-    </header>
-  );
-
-  const footer = (
-    <footer className="site-footer">
-      <span>© Volunteer Flow Sync</span>
-      <span>V1 · 試營運</span>
-    </footer>
-  );
-
   function applicationTab(signedIn: SignedIn) {
     return (
       <div className="stack">
@@ -329,39 +321,49 @@ export default function App() {
     );
   }
 
-  // ------------------------------------------------------------ signed in: workspace with tabs
+  // ------------------------------------------------------------ signed in: compact header, side menu (desktop) or scrolling tabs (mobile)
   if (meState === "ready" && account?.authenticated) {
     const tabs = tabsFor(account);
     const active: TabKey | null = tabs.includes(tab as TabKey) ? tab as TabKey : tabs[0] ?? null;
+    const groups = TAB_GROUPS.map(group => ({ label: group.label, keys: group.keys.filter(key => tabs.includes(key)) })).filter(group => group.keys.length > 0);
     return (
-      <main className="page-shell">
-        {header}
-        <section className="workspace">
-          <div className="workspace-bar">
-            <div>
-              <p className="panel-kicker">WELCOME</p>
-              <h1 className="workspace-title">{account.displayName ? account.displayName + "，你好" : "你好"}</h1>
-              <p className="panel-description">{identityLabel(account)}</p>
-            </div>
-            <div className="workspace-user">
+      <div className="app">
+        <header className="app-header">
+          <div className="app-header-inner">
+            <a className="app-brand" href="/" aria-label="志工服務平台首頁">
+              <span className="brand-mark" aria-hidden="true">V</span>
+              <span className="app-brand-name">志工服務平台</span>
+            </a>
+            <div className="app-user">
+              <span className="app-user-text">
+                <strong>{account.displayName || "已登入"}</strong>
+                <small>{identityLabel(account)}</small>
+              </span>
               <button className="btn btn-small" type="button" onClick={logout}>登出</button>
-              {logoutError ? <p className="feedback feedback-error" role="alert">{logoutError}</p> : null}
             </div>
           </div>
-          {driveNotice ? <p className="feedback feedback-ok" role="status">{driveNotice}</p> : null}
-
+        </header>
+        {offlineBanner}
+        {logoutError ? <p className="notice-bar" role="alert">{logoutError}</p> : null}
+        <div className={"app-body" + (tabs.length > 1 ? "" : " app-body-single")}>
           {tabs.length > 1 ? (
-            <nav className="tab-bar" role="tablist" aria-label="功能">
-              {tabs.map(key => (
-                <button key={key} type="button" role="tab" aria-selected={active === key}
-                  className={"tab" + (active === key ? " tab-active" : "")} onClick={() => chooseTab(key)}>
-                  {TAB_LABEL[key]}
-                </button>
+            <nav className="app-nav" aria-label="功能選單" ref={navRef}>
+              {groups.map(group => (
+                <div className="nav-group" key={group.label}>
+                  {groups.length > 1 ? <p className="nav-label">{group.label}</p> : null}
+                  {group.keys.map(key => (
+                    <button key={key} type="button" data-tab={key} aria-current={active === key ? "page" : undefined}
+                      className={"nav-item" + (active === key ? " nav-item-active" : "")} onClick={() => chooseTab(key)}>
+                      {TAB_LABEL[key]}
+                    </button>
+                  ))}
+                </div>
               ))}
+              <p className="nav-version">V1 · 試營運</p>
             </nav>
           ) : null}
-
-          <div className="tab-panel" role="tabpanel">
+          <main className="app-main">
+            {driveNotice ? <p className="feedback feedback-ok" role="status">{driveNotice}</p> : null}
             {active === null ? (
               <article className="card">
                 <div className="card-head"><strong>志工資格已停權</strong></div>
@@ -369,7 +371,7 @@ export default function App() {
               </article>
             ) : (
               <>
-                <h2 className="tab-title">{TAB_LABEL[active]}</h2>
+                <h1 className="page-title">{TAB_LABEL[active]}</h1>
                 {active === "mine" ? <VolunteerShifts key="mine" csrfToken={account.csrfToken} view="mine" /> : null}
                 {active === "open" ? <VolunteerShifts key="open" csrfToken={account.csrfToken} view="open" /> : null}
                 {active === "photos" ? <PhotoUpload csrfToken={account.csrfToken} isAdmin={account.roles.admin !== null} /> : null}
@@ -383,102 +385,42 @@ export default function App() {
                 {active === "drive" ? <DrivePanel csrfToken={account.csrfToken} /> : null}
               </>
             )}
-          </div>
-        </section>
-        {footer}
-      </main>
+          </main>
+        </div>
+      </div>
     );
   }
 
-  // ------------------------------------------------------------ signed out / checking
+  // ------------------------------------------------------------ signed out / checking: one compact card with the login button
   return (
-    <main className="page-shell">
-      {header}
-
-      <section className="hero-grid">
-        <div className="hero-copy">
-          <p className="eyebrow">VOLUNTEER SERVICE PLATFORM</p>
-          <h1>
-            讓每一次
-            <br />
-            志願服務，都更有條理。
-          </h1>
-          <p className="hero-description">
-            集中管理志工申請、活動任務、排班與出勤紀錄。
-            志工與管理員使用同一個網站，以 LINE 帳號安全登入。
-          </p>
-
-          <div className="feature-list">
-            <div className="feature-item">
-              <span className="feature-icon" aria-hidden="true">01</span>
-              <span>
-                <strong>申請與審核</strong>
-                <small>志工自行申請，管理員核准後啟用</small>
-              </span>
-            </div>
-            <div className="feature-item">
-              <span className="feature-icon" aria-hidden="true">02</span>
-              <span>
-                <strong>任務與排班</strong>
-                <small>清楚掌握活動資訊及可登記名額</small>
-              </span>
-            </div>
-            <div className="feature-item">
-              <span className="feature-icon" aria-hidden="true">03</span>
-              <span>
-                <strong>出勤與活動紀錄</strong>
-                <small>統一保存服務紀錄及活動照片</small>
-              </span>
-            </div>
-          </div>
+    <div className="landing">
+      {offlineBanner}
+      <main className="landing-card" aria-labelledby="landing-title">
+        <div className="landing-brand">
+          <span className="brand-mark" aria-hidden="true">V</span>
+          <span>Volunteer Flow Sync</span>
         </div>
-
-        <aside className="login-panel">
-          <div className="panel-symbol" aria-hidden="true">
-            <span />
-            <span />
-            <span />
-          </div>
-          <p className="panel-kicker">WELCOME</p>
-
-          {meState === "checking" ? (
-            <>
-              <h2>確認登入狀態中…</h2>
-              <p className="panel-description">正在確認目前的網站登入狀態。</p>
-            </>
-          ) : meState === "error" ? (
-            <>
-              <h2>暫時無法確認登入狀態</h2>
-              <p className="panel-description">請稍後重新整理頁面。</p>
-              {showLoginButton()}
-            </>
-          ) : (
-            <>
-              <h2>歡迎使用志工平台</h2>
-              <p className="panel-description">
-                使用 LINE 帳號登入，開始管理或參與志工服務。
-              </p>
-              {showLoginButton()}
-            </>
-          )}
-
-          <div className={`setup-note ${lineConfigured ? "setup-note-ready" : ""}`}>
-            <span className="note-indicator" />
-            <span>
-              {lineConfigured
-                ? "LINE 登入已啟用。"
-                : "目前需先設定 LINE Login Channel 才能登入。"}
-            </span>
-          </div>
-
-          <div className="panel-divider" />
-          <p className="privacy-note">
-            系統依後端資料判斷志工資格及管理員權限。
-          </p>
-        </aside>
-      </section>
-
-      {footer}
-    </main>
+        <h1 id="landing-title">志工服務平台</h1>
+        <p className="landing-lead">登記志工班次、查看公告與服務時數，也能上傳活動照片。</p>
+        {meState === "error" ? <p className="hint">暫時無法確認登入狀態，可以直接登入或稍後重新整理。</p> : null}
+        {loginArea}
+        <p className="landing-first">第一次使用？用 LINE 登入後填寫真實姓名送出申請，管理員核准後就能登記班次。</p>
+        <ul className="landing-features">
+          <li>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2.5" /><path d="M3.5 10h17M8 3v4M16 3v4" /></svg>
+            <span><strong>登記班次</strong><small>看可參加的活動，直接登記</small></span>
+          </li>
+          <li>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></svg>
+            <span><strong>服務紀錄</strong><small>出席與服務時數一目了然</small></span>
+          </li>
+          <li>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.8l1.4-2h4.6l1.4 2h1.8A2.5 2.5 0 0 1 20 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5z" /><circle cx="12" cy="13" r="3.5" /></svg>
+            <span><strong>活動照片</strong><small>用手機上傳原始照片、影片</small></span>
+          </li>
+        </ul>
+      </main>
+      <footer className="landing-footer">V1 · 試營運</footer>
+    </div>
   );
 }
