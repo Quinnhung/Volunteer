@@ -81,6 +81,9 @@
 - 限制查詢筆數、分頁大小及 API Rate Limit。
 - 避免錯誤訊息洩露帳號是否存在、資料庫路徑、Token 或內部設定。
 - 列表 API 的查詢參數（如上傳清單的 q、date、kind、uploader、limit）以格式白名單檢查，不合格的值直接忽略；每次最多回傳 500 筆（R15）。
+- 不需登入的 API 只有兩個（R17）：`GET /api/public/announcements` 只回傳已發布且對外公開的公告（最多 10 則，不含管理欄位）；`POST /api/issue-reports` 問題回報，檢查 Origin、隱藏誘捕欄位、長度與類型白名單，同一網路位址每小時最多 5 筆、全站每天最多 200 筆，網路位址只以 HMAC 雜湊保存在計數文件。
+- 公告內容的 HTML 以白名單清理（只留基本排版標籤與 http／https／mailto 連結，移除所有其他標籤屬性與 script、style、iframe 等內容），存檔與讀取時各清理一次；前端只顯示清理後的 HTML。靜態頁的 CSP 不允許行內 script 與 style，作為第二層防護（D-044）。
+- 問題回報清單與狀態變更只限 `super_admin`；回報者的 LINE sub 不回傳給前端（D-045）。
 - 排班 API（`/api/shifts`、`/api/admin/tasks`、`/api/admin/shifts`、`/api/admin/volunteers`、`/api/admin/tasks/{id}/copy`）：志工端只限 active 志工報名或取消本人的報名；管理端限 admin 或 super_admin；所有 POST 需 Session、Origin 與 CSRF；ID 以格式白名單檢查；名額相關寫入一律在 transaction 中完成。
 
 ## 6. Google Drive OAuth
@@ -134,6 +137,7 @@
 - 刪除任務與班次（`task_delete`、`shift_delete`）。
 - 志工名冊改姓名、停權、恢復、設定志工編號（`volunteer_rename`、`volunteer_suspend`、`volunteer_restore`、`volunteer_code`）。
 - 報表同步到 Google 試算表（`sheets_sync`）。
+- 問題回報標記已處理／改回未處理（`issue_report_status`，R17）。
 - 照片刪除或權限變更（目前沒有這兩個功能）。
 - Google Drive 授權、重新授權及撤銷。
 - 任務、班次建立與修改、複製任務，以及遞補、代排、管理員取消報名，寫入 `auditLogs`（`task_create`、`task_update`、`shift_create`、`shift_update`、`task_copy`、`registration_promote`、`registration_assign`、`registration_admin_cancel`）。
