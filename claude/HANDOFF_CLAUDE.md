@@ -1,4 +1,4 @@
-# Claude 交接：Volunteer Flow Sync 技術審查（2026-12-04 更新：R10 Phase 2 排班已發出）
+# Claude 交接：Volunteer Flow Sync 技術審查（2026-12-04 更新：PR #10 R10 複查通過，待合併與實測）
 
 給下一個 Claude 對話：開始時先讀本文件，再到 GitHub 確認最新狀態（不要假設本文件之後狀態未變）。
 
@@ -58,6 +58,7 @@
    - API：GET /api/shifts；POST /api/shifts/{id}/register {allowWaitlist}、/cancel；admin：GET/POST /api/admin/tasks、POST /api/admin/tasks/{id}、GET/POST /api/admin/tasks/{id}/shifts、POST /api/admin/shifts/{id}、GET /api/admin/shifts/{id}/registrations、POST …/registrations/{sub}/promote|cancel、POST /api/admin/shifts/{id}/assign、GET /api/admin/volunteers。全部 transaction（inTransaction 重試 4 次 → 503 BUSY_TRY_AGAIN）；查詢都只用單欄位條件，不需複合索引。
    - 驗證：build／dry-run、7 組 305 項測試全過、headless Chrome 以 mock API 檢查兩個新畫面（無主控台錯誤、POST 內容正確、datetime-local 轉 +08:00）。
    - 小G回報後：確認 7 個 SHA、其他程式未動、文件（Runbook §17、D-024～D-027、DATA_MODEL、PRD、ROADMAP、DEV LOG §18、README）正確；build＋7 組測試；合併後請使用者照 Runbook §17 a～j 實測（自己帳號可先申請志工再自己核准）。
+   - **PR #10（@ a6645be，分支 phase-2/scheduling，main 基準 5883cd7）複查通過**：7 個 blob SHA 全部相符、claude/ 未動、其他程式未動；9 個文件逐條對照 R10.md 正確；npm 10.9.2 ci／build／dry-run 過；7 組 305 項測試全過；與 main 試合併無衝突。已請使用者合併並照 Runbook §17 實測。下一輪 R 要請小G記錄 §17 結果、D-024 改實測通過、ROADMAP Phase 2 打勾、README。
    - 已知小限制：管理員畫面改名額／報名時間用瀏覽器 prompt 輸入（格式 2026-12-20T20:00）；名單內按鈕在手機上較寬。可在實測回饋後改善。
 4. 之後 Phase 3：出勤、公告與管理功能。開始前要問使用者出勤狀態與統計口徑（PRD 第 8 節）。
 5. 歷史紀錄：R05～R07 細節見 `claude/prompts/`；PR #5（c75d2c7）、#6（db3d551）、#7（2449c35）皆已合併。殘留小問題：上傳清單取消後重選同檔會有重複 React key（Phase 4 處理）。
