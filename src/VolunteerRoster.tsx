@@ -8,7 +8,7 @@ import { errorOf, getJson, postJson } from "./scheduleFormat";
 type Member = {
   id: string; realName: string; displayName: string; status: "active" | "suspended";
   approvedAt: string | null; lastLoginAt: string | null; presentCount: number; serviceHours: number; isSelf: boolean;
-  volunteerCode: string; autoCode: string;
+  volunteerCode: string; autoCode: string; isSuperAdmin?: boolean;
 };
 type Application = {
   id: string; realName: string; displayName: string; status: "pending" | "approved" | "rejected";
@@ -19,7 +19,9 @@ type Row = { key: string; id: string; status: Status; name: string; displayName:
 type Filter = Status | "all";
 type Editing = { key: string; field: "name" | "code"; value: string };
 
-const FILTERS: Array<[Filter, string]> = [["pending", "待審核"], ["active", "啟用中"], ["suspended", "已停權"], ["rejected", "未通過"], ["all", "全部"]];
+// R18: "停權" was replaced by "註銷志工資格" (the person leaves the roster). The "已停權" filter only appears while
+// older suspended records still exist, so they can be restored or revoked.
+const FILTERS: Array<[Filter, string]> = [["pending", "待審核"], ["active", "啟用中"], ["rejected", "未通過"], ["suspended", "已停權（舊）"], ["all", "全部"]];
 const day = (value: string | null) => value ? new Date(value).toLocaleDateString("zh-TW", { timeZone: "Asia/Taipei" }) : "—";
 
 /** Roster + applications for admins. `onChanged` refreshes the page (roles, pending count) after a review. */
@@ -101,9 +103,14 @@ export default function VolunteerRoster({ csrfToken, onChanged }: { csrfToken: s
       if (event.key === "Escape") setEditing(null);
     };
   }
-  function suspend(row: Row) {
-    if (!window.confirm(`確定要停權「${row.name}」？停權後對方不能登記班次，已登記的班次不會自動取消。`)) return;
-    void run(row, rosterUrl(row, "suspend"), {}, "已停權");
+  function revoke(row: Row) {
+    const self = row.member?.isSelf;
+    const question = self
+      ? "確定要取消您自己的志工資格？\n\n取消後您不會出現在志工名冊，也不能登記班次；管理員權限不受影響。之後可以重新申請成為志工。"
+      : `確定要註銷「${row.name}」的志工資格？\n\n註銷後他不會出現在志工名冊，也不能再登記班次；已登記的班次不會自動取消，請另外處理。之後他可以重新申請。`;
+    if (!window.confirm(question)) return;
+    // refresh the whole page afterwards: the row disappears, and revoking yourself removes your volunteer tabs
+    void run(row, rosterUrl(row, "revoke"), {}, self ? "已取消您的志工資格" : `已註銷「${row.name}」的志工資格`, true);
   }
   function restore(row: Row) {
     if (!window.confirm(`確定要恢復「${row.name}」的志工資格？`)) return;
@@ -142,7 +149,7 @@ export default function VolunteerRoster({ csrfToken, onChanged }: { csrfToken: s
       <p className="section-intro">志工申請與已核准的志工都在這裡。<span className="legend-edit">綠色虛線底線</span>的欄位點一下就能修改（姓名、志工編號），按 Enter 儲存；<span className="cell-fixed">深藍粗體</span>是系統資料，不能修改。志工編號會加在他上傳的照片檔名後面，沒填就用自動碼。要匯出請到「報表」。</p>
       <div className="toolbar">
         <div className="filter-row" role="group" aria-label="狀態">
-          {FILTERS.map(([value, label]) => (
+          {FILTERS.filter(([value]) => value !== "suspended" || count("suspended") > 0).map(([value, label]) => (
             <button key={value} className={"btn btn-small" + (active === value ? " btn-selected" : "") + (value === "pending" && count("pending") > 0 ? " btn-attention" : "")}
               type="button" onClick={() => { setFilter(value); setEditing(null); setRejecting(null); }}>{label}（{count(value)}）</button>
           ))}
@@ -206,8 +213,10 @@ export default function VolunteerRoster({ csrfToken, onChanged }: { csrfToken: s
                         )
                       ) : m ? (
                         <span className="roster-actions">
-                          {!m.isSelf && row.status === "active" ? <button className="btn btn-small btn-danger" type="button" disabled={busy} onClick={() => suspend(row)}>停權</button> : null}
                           {row.status === "suspended" ? <button className="btn btn-small" type="button" disabled={busy} onClick={() => restore(row)}>恢復</button> : null}
+                          {m.isSelf || !m.isSuperAdmin ? (
+                            <button className="btn btn-small btn-danger" type="button" disabled={busy} onClick={() => revoke(row)}>{m.isSelf ? "取消我的志工資格" : "註銷志工資格"}</button>
+                          ) : <span className="hint">超級管理員</span>}
                         </span>
                       ) : <span className="hint">可自行重新申請</span>}
                       <Feedback state={fb.feedback} at={row.key} />

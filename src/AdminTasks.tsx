@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import AdminShiftCard from "./AdminShiftCard";
 import type { AdminShift, Ctl } from "./AdminShiftCard";
+import BatchShiftForm from "./BatchShiftForm";
+import type { BatchPayload } from "./BatchShiftForm";
 import { Feedback, StatusChip, useFeedback } from "./Feedback";
+import LinePromo from "./LinePromo";
+import type { PromoOption } from "./LinePromo";
 import ShiftForm from "./ShiftForm";
 import type { ShiftPayload } from "./ShiftForm";
 import { addDays, errorOf, formatDate, formatTime, getJson, postJson, taipeiParts, todayTaipei } from "./scheduleFormat";
@@ -11,7 +15,8 @@ type Task = {
   id: string; title: string; description: string; location: string; status: TaskStatus; createdAt: string | null;
   upcomingShifts: number; nextShiftAt: string | null; registeredTotal: number; capacityTotal: number; waitlistTotal: number;
 };
-type OpenForm = { taskId: string; kind: "add" | "copy" | "edit" } | null;
+type FormKind = "add" | "copy" | "edit" | "promo";
+type OpenForm = { taskId: string; kind: FormKind } | null;
 
 const TASK_STATUS: Record<TaskStatus, string> = { draft: "草稿", published: "已發布", closed: "已關閉" };
 const TASK_TONE: Record<TaskStatus, "gray" | "green" | "red"> = { draft: "gray", published: "green", closed: "red" };
@@ -26,6 +31,8 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
   const [showPast, setShowPast] = useState<Record<string, boolean>>({});
   const [shiftsByTask, setShiftsByTask] = useState<Record<string, AdminShift[]>>({});
   const [openForm, setOpenForm] = useState<OpenForm>(null);
+  const [addMode, setAddMode] = useState<"single" | "batch">("single");
+  const [multiPromo, setMultiPromo] = useState<PromoOption[] | null>(null);
   const [copyForm, setCopyForm] = useState({ title: "", date: "", firstDate: "" });
   const [taskEdit, setTaskEdit] = useState({ title: "", description: "", location: "" });
   const [creatingTask, setCreatingTask] = useState(false);
@@ -98,7 +105,7 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
     return list.length ? taipeiParts(list[list.length - 1].startAt).date : todayTaipei();
   }
 
-  function toggleForm(task: Task, kind: "add" | "copy" | "edit") {
+  function toggleForm(task: Task, kind: FormKind) {
     fb.clear();
     if (openForm?.taskId === task.id && openForm.kind === kind) { setOpenForm(null); return true; }
     return false;
@@ -107,7 +114,29 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
   async function openAdd(task: Task) {
     if (toggleForm(task, "add")) return;
     try { if (!shiftsByTask[task.id]) await loadShifts(task.id); } catch { /* default date falls back to today */ }
+    setAddMode("single");
     setOpenForm({ taskId: task.id, kind: "add" });
+  }
+
+  const promoItem = (task: Task, shifts: AdminShift[]): PromoOption => ({ id: task.id, item: { task, shifts } });
+
+  async function openPromo(task: Task) {
+    if (toggleForm(task, "promo")) return;
+    try { await loadShifts(task.id); } catch (caught) { fb.error("task-" + task.id, errorOf(caught)); return; }
+    setOpenForm({ taskId: task.id, kind: "promo" });
+  }
+
+  /** One message for several tasks: every published task that still has shifts coming up. */
+  function openMultiPromo() {
+    fb.clear();
+    if (multiPromo) { setMultiPromo(null); return; }
+    const list = tasks.filter(task => task.status === "published" && task.upcomingShifts > 0);
+    if (list.length === 0) { fb.error("promo-all", "目前沒有已發布、而且有即將到來班次的任務"); return; }
+    setBusy(true);
+    void Promise.all(list.map(task => loadShifts(task.id)))
+      .then(shifts => setMultiPromo(list.map((task, index) => promoItem(task, shifts[index]))))
+      .catch(caught => fb.error("promo-all", errorOf(caught)))
+      .finally(() => setBusy(false));
   }
 
   async function openCopy(task: Task) {
@@ -134,6 +163,16 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
       setExpanded(old => ({ ...old, [task.id]: true }));
       await Promise.all([loadShifts(task.id), loadTasks()]);
       return { at: "task-" + task.id, text: "已新增班次" };
+    });
+  }
+
+  function addShifts(task: Task, payload: BatchPayload) {
+    void run("add-" + task.id, async () => {
+      const result = await postJson(`/api/admin/tasks/${task.id}/shifts/batch`, csrfToken, payload);
+      setOpenForm(null);
+      setExpanded(old => ({ ...old, [task.id]: true }));
+      await Promise.all([loadShifts(task.id), loadTasks()]);
+      return { at: "task-" + task.id, text: `已新增 ${Number(result.created)} 個班次` };
     });
   }
 
@@ -181,10 +220,25 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
     if (openForm?.taskId !== task.id) return null;
     if (openForm.kind === "add") {
       return (
-        <ShiftForm key={"add-" + task.id} initial={null} defaultDate={lastShiftDate(task.id)} submitLabel="新增班次" busy={busy}
-          onSubmit={payload => addShift(task, payload)} onCancel={() => setOpenForm(null)}
-          feedback={<Feedback state={fb.feedback} at={"add-" + task.id} />} />
+        <div className="stack-tight">
+          <div className="segmented" role="group" aria-label="新增方式">
+            <button type="button" aria-pressed={addMode === "single"} className={addMode === "single" ? "segmented-on" : undefined} onClick={() => { fb.clear(); setAddMode("single"); }}>一個班次</button>
+            <button type="button" aria-pressed={addMode === "batch"} className={addMode === "batch" ? "segmented-on" : undefined} onClick={() => { fb.clear(); setAddMode("batch"); }}>多個日期／時段（批次）</button>
+          </div>
+          {addMode === "single" ? (
+            <ShiftForm key={"add-" + task.id} initial={null} defaultDate={lastShiftDate(task.id)} submitLabel="新增班次" busy={busy}
+              onSubmit={payload => addShift(task, payload)} onCancel={() => setOpenForm(null)}
+              feedback={<Feedback state={fb.feedback} at={"add-" + task.id} />} />
+          ) : (
+            <BatchShiftForm key={"batch-" + task.id} initial={null} defaultDate={lastShiftDate(task.id)} title="一次建立多個班次" busy={busy}
+              onSubmit={payload => addShifts(task, payload)} onCancel={() => setOpenForm(null)}
+              feedback={<Feedback state={fb.feedback} at={"add-" + task.id} />} />
+          )}
+        </div>
       );
+    }
+    if (openForm.kind === "promo") {
+      return <LinePromo key={"promo-" + task.id} options={[promoItem(task, shiftsByTask[task.id] ?? [])]} title="LINE 宣傳訊息" onClose={() => setOpenForm(null)} />;
     }
     if (openForm.kind === "edit") {
       return (
@@ -244,8 +298,9 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
   return (
     <div className="stack">
       <div className="toolbar">
-        <p className="section-intro">先建立任務，再新增班次；按「發布」後志工才看得到。按「展開班次」可看名單、標出勤、代排與編輯班次。</p>
+        <p className="section-intro">先建立任務，再新增班次（可一次建立多個日期）；按「發布」後志工才看得到。按「展開班次」可看名單、標出勤、代排、編輯與複製班次。</p>
         <div className="actions">
+          <button className="btn" type="button" disabled={busy} onClick={openMultiPromo}>{multiPromo ? "收起 LINE 宣傳" : "LINE 宣傳（多個任務）"}</button>
           {closedCount > 0 ? (
             <label className="check"><input type="checkbox" checked={showClosed} onChange={event => setShowClosed(event.target.checked)} /><span>顯示已關閉（{closedCount}）</span></label>
           ) : null}
@@ -282,6 +337,9 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
         </div>
       ) : null}
 
+      <Feedback state={fb.feedback} at="promo-all" />
+      {multiPromo ? <LinePromo options={multiPromo} title="LINE 宣傳訊息（已發布的任務）" onClose={() => setMultiPromo(null)} /> : null}
+
       <Feedback state={fb.feedback} at="list" />
       {tasksLoading ? <p className="hint">載入中…</p> : shown.length === 0 ? <p className="empty">還沒有任務</p> : shown.map(task => {
         const isOpen = !!expanded[task.id];
@@ -293,7 +351,7 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
         const past = (all ?? []).filter(isPast).reverse();
         const pastOpen = !!showPast[task.id];
         return (
-          <article className="card task-card" key={task.id}>
+          <article className={"card task-card task-" + task.status} key={task.id}>
             <div className="card-head">
               <strong className="card-title-lg">{task.title}</strong>
               <StatusChip tone={TASK_TONE[task.status]}>{TASK_STATUS[task.status]}</StatusChip>
@@ -305,6 +363,7 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
               {task.status === "published" ? <button className="btn" type="button" disabled={busy} onClick={() => setTaskStatus(task, "draft")}>改回草稿</button> : null}
               {task.status !== "closed" ? <button className="btn" type="button" disabled={busy} onClick={() => void openAdd(task)}>＋ 新增班次</button> : null}
               <button className="btn" type="button" disabled={busy} onClick={() => void openCopy(task)}>複製任務</button>
+              <button className="btn btn-line" type="button" disabled={busy} onClick={() => void openPromo(task)}>LINE 宣傳文</button>
               <button className="btn" type="button" disabled={busy} onClick={() => openEdit(task)}>編輯任務</button>
               {task.status !== "closed" ? <button className="btn btn-danger" type="button" disabled={busy} onClick={() => setTaskStatus(task, "closed")}>關閉任務</button> : null}
               <span className="actions-spacer" />
@@ -315,7 +374,7 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
             {isOpen ? (
               <div className="task-shifts">
                 {!all ? <p className="hint">載入班次中…</p> : upcoming.length === 0 ? <p className="hint">沒有即將到來或最近 7 天內的班次</p> : upcoming.map(shift => (
-                  <AdminShiftCard key={shift.id} shift={shift} ctl={ctl} defaultDate={lastShiftDate(task.id)} afterChange={afterShiftChange(task.id)} />
+                  <AdminShiftCard key={shift.id} taskId={task.id} shift={shift} ctl={ctl} defaultDate={lastShiftDate(task.id)} afterChange={afterShiftChange(task.id)} />
                 ))}
                 {past.length > 0 ? (
                   <button className="link-button" type="button" onClick={() => setShowPast(old => ({ ...old, [task.id]: !pastOpen }))}>
@@ -323,7 +382,7 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
                   </button>
                 ) : null}
                 {pastOpen ? past.map(shift => (
-                  <AdminShiftCard key={shift.id} shift={shift} ctl={ctl} defaultDate={lastShiftDate(task.id)} afterChange={afterShiftChange(task.id)} />
+                  <AdminShiftCard key={shift.id} taskId={task.id} shift={shift} ctl={ctl} defaultDate={lastShiftDate(task.id)} afterChange={afterShiftChange(task.id)} />
                 )) : null}
               </div>
             ) : null}

@@ -566,6 +566,52 @@ function taipeiDate(ms: number): string {
 }
 
 /** Copies a task and its non-cancelled shifts as a new draft, moving all shifts so the earliest falls on startDate. */
+// R18 (2026-12-04): create many similar shifts at once (same time length, places and notes; different dates and start
+// times), e.g. every working day 12/02～12/11 at 08:30 and 15:00. Also used by "複製班次". One commit, so either all
+// shifts are created or none. All shifts share one optional sign-up opening time; there is no closing time (each shift can
+// be edited later).
+const MAX_BATCH_SHIFTS = 60;
+async function createShiftBatch(ctx: FirestoreContext, who: Who, taskId: string, body: Record<string, unknown>): Promise<Response> {
+  const starts = body.startAts;
+  if (!Array.isArray(starts) || starts.length === 0) return fail("INVALID_STARTAT", 400);
+  if (starts.length > MAX_BATCH_SHIFTS) return fail("TOO_MANY_SHIFTS", 400, { max: MAX_BATCH_SHIFTS });
+  const common = shiftInput({ ...body, startAt: starts[0], signupClosesAt: null, status: undefined }, false);
+  if (common instanceof Response) return common;
+  const seen = new Set<number>();
+  const times: Date[] = [];
+  for (const raw of starts) {
+    const value = parseTime(raw);
+    if (!value || !onHalfHour(value)) return fail("INVALID_STARTAT", 400);
+    if (seen.has(value.getTime())) return fail("DUPLICATE_STARTAT", 400);
+    seen.add(value.getTime());
+    times.push(value);
+  }
+  const durationMaxHours = common.durationMaxHours ?? null;
+  const signupOpensAt = common.signupOpensAt ?? null;
+  for (const startAt of times) {
+    const timeError = checkTimes({ startAt, durationHours: common.durationHours!, durationMaxHours, signupOpensAt, signupClosesAt: null });
+    if (timeError) return timeError;
+  }
+  const task = await getDocument(ctx, "tasks/" + taskId);
+  if (!task.exists) return fail("NOT_FOUND", 404);
+  const now = new Date();
+  const writes: Array<Record<string, unknown>> = times.sort((a, b) => a.getTime() - b.getTime()).map((startAt) => ({
+    update: {
+      name: docName(ctx, "shifts/" + randomId()),
+      fields: toFields({
+        taskId, startAt, endAt: endOf({ startAt, durationHours: common.durationHours!, durationMaxHours }),
+        durationHours: common.durationHours!, durationMaxHours, capacity: common.capacity!, registeredCount: 0, waitlistCount: 0,
+        status: "open", location: common.location ?? "", note: common.note ?? "", signupOpensAt, signupClosesAt: null,
+        createdBy: who.userSub, createdAt: now, updatedAt: now,
+      }),
+    },
+    currentDocument: { exists: false },
+  }));
+  writes.push(audit(ctx, who.userSub, "shift_batch_create", "tasks/" + taskId, now));
+  await commit(ctx, writes);
+  return json({ created: times.length }, 201);
+}
+
 async function copyTask(ctx: FirestoreContext, who: Who, taskId: string, body: Record<string, unknown>): Promise<Response> {
   const source = await getDocument(ctx, "tasks/" + taskId);
   if (!source.exists) return fail("NOT_FOUND", 404);
@@ -910,6 +956,7 @@ export async function handleSchedulingRequest(request: Request, env: Env, url: U
   on(/^\/api\/admin\/shifts\/([^/]+)\/delete$/, "POST", "shift_delete");
   on(/^\/api\/admin\/tasks\/([^/]+)\/shifts$/, "GET", "shift_list");
   on(/^\/api\/admin\/tasks\/([^/]+)\/shifts$/, "POST", "shift_create");
+  on(/^\/api\/admin\/tasks\/([^/]+)\/shifts\/batch$/, "POST", "shift_batch");
   on(/^\/api\/admin\/shifts\/([^/]+)$/, "POST", "shift_update");
   on(/^\/api\/admin\/shifts\/([^/]+)\/registrations$/, "GET", "reg_list");
   on(/^\/api\/admin\/shifts\/([^/]+)\/registrations\/([^/]+)\/(promote|cancel)$/, "POST", "reg_action");
@@ -951,6 +998,7 @@ export async function handleSchedulingRequest(request: Request, env: Env, url: U
       case "task_copy": return await copyTask(ctx, who, params[0], body);
       case "shift_list": return await listTaskShifts(ctx, params[0]);
       case "shift_create": return await createShift(ctx, who, params[0], body);
+      case "shift_batch": return await createShiftBatch(ctx, who, params[0], body);
       case "shift_update": return await updateShift(ctx, who, params[0], body);
       case "reg_list": return await listShiftRegistrations(ctx, params[0]);
       case "reg_action": return await adminRegistrationAction(ctx, who, params[0], params[1], params[2] as "promote" | "cancel");

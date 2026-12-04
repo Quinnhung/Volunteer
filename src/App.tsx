@@ -25,7 +25,7 @@ type ConnectionState = "checking" | "online" | "offline";
 type MeState = "checking" | "ready" | "error";
 
 type ApplicationMe = {
-  status: "none" | "pending" | "approved" | "rejected";
+  status: "none" | "pending" | "approved" | "rejected" | "revoked";
   realName: string | null;
   appliedAt: string | null;
   rejectedCount: number;
@@ -64,11 +64,21 @@ const TAB_LABEL: Record<TabKey, string> = {
 const TAB_ALIAS: Record<string, TabKey> = { review: "roster", accounts: "system", drive: "system" };
 
 // R15: menu groups (side menu on desktop; one scrolling strip on mobile). R16: grouped by who can use them.
-const TAB_GROUPS: { label: string; keys: TabKey[] }[] = [
-  { label: "志工操作", keys: ["mine", "open", "photos", "apply"] },
-  { label: "管理員", keys: ["tasks", "roster", "news", "reports"] },
-  { label: "超級管理員", keys: ["system"] },
+// R18: each group has its own colour (nav, panel background and heading), so it is clear which part of the
+// page you are in, especially on phones where everything is one long page.
+const TAB_GROUPS: { label: string; tone: "volunteer" | "admin" | "super"; keys: TabKey[] }[] = [
+  { label: "志工操作", tone: "volunteer", keys: ["mine", "open", "photos", "apply"] },
+  { label: "管理員", tone: "admin", keys: ["tasks", "roster", "news", "reports"] },
+  { label: "超級管理員", tone: "super", keys: ["system"] },
 ];
+const groupOf = (key: TabKey) => TAB_GROUPS.find(group => group.keys.includes(key)) ?? TAB_GROUPS[0];
+
+// R18: the LINE promotion link points at "/#open". Logging in goes through LINE and comes back to "/", which loses
+// the "#open", so remember it for this browser tab and go there after login.
+const AFTER_LOGIN = "vfs-after-login";
+function rememberTarget() {
+  try { if (window.location.hash.length > 1) sessionStorage.setItem(AFTER_LOGIN, window.location.hash.slice(1)); } catch { /* storage unavailable */ }
+}
 
 function identityLabel(account: SignedIn): string {
   const parts: string[] = [];
@@ -183,7 +193,7 @@ export default function App() {
       if (!response.ok) throw new Error(result.error ?? "APPLICATION_STATUS_FAILED");
       setApplicationInfo(result);
       if (result.status === "rejected") setApplicationName(result.realName ?? "");
-      else if (result.status === "none") setApplicationName("");
+      else if (result.status === "none" || result.status === "revoked") setApplicationName("");
       setApplicationConsent(false);
     } catch (error) {
       fb.error("apply-load", errorOf(error, "APPLICATION_STATUS_FAILED"));
@@ -241,6 +251,16 @@ export default function App() {
       active = false;
     };
   }, [refreshMe]);
+
+  useEffect(() => {
+    if (account?.authenticated !== true) return;
+    let saved = "";
+    try { saved = sessionStorage.getItem(AFTER_LOGIN) ?? ""; sessionStorage.removeItem(AFTER_LOGIN); } catch { /* storage unavailable */ }
+    if (saved && !window.location.hash && /^[a-z]+$/.test(saved)) {
+      setTab(TAB_ALIAS[saved] ?? saved);
+      window.history.replaceState({}, "", window.location.pathname + window.location.search + "#" + saved);
+    }
+  }, [account?.authenticated]);
 
   useEffect(() => {
     const onHash = () => setTab(tabFromHash());
@@ -308,7 +328,7 @@ export default function App() {
   const loginArea = meState === "checking" ? (
     <p className="login-placeholder" aria-live="polite">確認登入狀態中…</p>
   ) : lineConfigured ? (
-    <a className="line-button" href="/api/auth/line/start">
+    <a className="line-button" href="/api/auth/line/start" onClick={rememberTarget}>
       <span className="line-icon" aria-hidden="true">LINE</span>
       <span>使用 LINE 登入</span>
     </a>
@@ -333,7 +353,7 @@ export default function App() {
             <p className="hint">送出時間：{applicationInfo.appliedAt ? new Date(applicationInfo.appliedAt).toLocaleString("zh-TW", { timeZone: "Asia/Taipei" }) : "—"}</p>
           </article>
         ) : null}
-        {applicationInfo && (applicationInfo.status === "none" || applicationInfo.status === "rejected") ? (
+        {applicationInfo && (applicationInfo.status === "none" || applicationInfo.status === "rejected" || applicationInfo.status === "revoked") ? (
           <article className="card">
             <div className="card-head"><strong>申請成為志工</strong></div>
             {applicationInfo.status === "rejected" ? <p className="feedback feedback-error">您先前的申請未通過，可以修改後重新送出。</p> : null}
@@ -362,7 +382,7 @@ export default function App() {
   if (meState === "ready" && account?.authenticated) {
     const tabs = tabsFor(account);
     const active: TabKey | null = tabs.includes(tab as TabKey) ? tab as TabKey : tabs[0] ?? null;
-    const groups = TAB_GROUPS.map(group => ({ label: group.label, keys: group.keys.filter(key => tabs.includes(key)) })).filter(group => group.keys.length > 0);
+    const groups = TAB_GROUPS.map(group => ({ ...group, keys: group.keys.filter(key => tabs.includes(key)) })).filter(group => group.keys.length > 0);
     return (
       <div className="app">
         <header className="app-header">
@@ -386,7 +406,7 @@ export default function App() {
           {tabs.length > 1 ? (
             <nav className="app-nav" aria-label="功能選單" ref={navRef}>
               {groups.map(group => (
-                <div className="nav-group" key={group.label}>
+                <div className={"nav-group nav-group-" + group.tone} key={group.label}>
                   {groups.length > 1 ? <p className="nav-label">{group.label}</p> : null}
                   {group.keys.map(key => (
                     <button key={key} type="button" data-tab={key} aria-current={active === key ? "page" : undefined}
@@ -409,8 +429,11 @@ export default function App() {
                 <p className="hint">目前無法登記班次，如有疑問請聯絡管理員。</p>
               </article>
             ) : (
-              <>
-                <h1 className="page-title">{TAB_LABEL[active]}</h1>
+              <section className={"tab-panel tab-panel-" + groupOf(active).tone} aria-labelledby="page-title">
+                <div className="tab-panel-head">
+                  {groups.length > 1 ? <span className="tab-panel-group">{groupOf(active).label}</span> : null}
+                  <h1 className="page-title" id="page-title">{TAB_LABEL[active]}</h1>
+                </div>
                 {active === "mine" ? <VolunteerShifts key="mine" csrfToken={account.csrfToken} view="mine" /> : null}
                 {active === "open" ? <VolunteerShifts key="open" csrfToken={account.csrfToken} view="open" /> : null}
                 {active === "photos" ? <PhotoUpload csrfToken={account.csrfToken} isAdmin={account.roles.admin !== null} /> : null}
@@ -435,7 +458,7 @@ export default function App() {
                     </section>
                   </>
                 ) : null}
-              </>
+              </section>
             )}
           </main>
         </div>

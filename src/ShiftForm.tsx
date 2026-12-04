@@ -53,6 +53,37 @@ function draftFrom(shift: ShiftLike | null, defaultDate: string): Draft {
 
 const HOURS = Array.from({ length: MAX_DURATION_HOURS }, (_, i) => i + 1);
 
+type Duration = { hours: number; range: boolean; maxHours: number };
+
+/** Time length of a shift: fixed ("3 小時") or a range ("2～3 小時"). R18: shared with the batch form. */
+export function DurationFields({ hours, range, maxHours, onChange }: Duration & { onChange: (patch: Partial<Duration>) => void }) {
+  return (
+    <fieldset className="field-group">
+      <legend>時間長度</legend>
+      <div className="inline-fields">
+        <select className="input input-short" aria-label="時間長度（小時）" value={hours}
+          onChange={event => { const next = Number(event.target.value); onChange({ hours: next, maxHours: Math.max(maxHours, Math.min(MAX_DURATION_HOURS, next + 1)) }); }}>
+          {HOURS.map(h => <option key={h} value={h}>{h}</option>)}
+        </select>
+        {range ? (
+          <>
+            <span>～</span>
+            <select className="input input-short" aria-label="時間長度上限（小時）" value={maxHours} onChange={event => onChange({ maxHours: Number(event.target.value) })}>
+              {HOURS.filter(h => h > hours).map(h => <option key={h} value={h}>{h}</option>)}
+            </select>
+          </>
+        ) : null}
+        <span>小時</span>
+      </div>
+      <label className="check">
+        <input type="checkbox" checked={range} disabled={hours >= MAX_DURATION_HOURS}
+          onChange={event => onChange({ range: event.target.checked, maxHours: Math.max(maxHours, hours + 1) })} />
+        <span>時間不固定，填一個區間（例如 2～3 小時）</span>
+      </label>
+    </fieldset>
+  );
+}
+
 export default function ShiftForm(props: {
   initial: ShiftLike | null;
   defaultDate: string;
@@ -92,29 +123,7 @@ export default function ShiftForm(props: {
         </label>
       </div>
 
-      <fieldset className="field-group">
-        <legend>時間長度</legend>
-        <div className="inline-fields">
-          <select className="input input-short" aria-label="時間長度（小時）" value={d.hours}
-            onChange={event => { const hours = Number(event.target.value); set({ hours, maxHours: Math.max(d.maxHours, Math.min(MAX_DURATION_HOURS, hours + 1)) }); }}>
-            {HOURS.map(h => <option key={h} value={h}>{h}</option>)}
-          </select>
-          {d.range ? (
-            <>
-              <span>～</span>
-              <select className="input input-short" aria-label="時間長度上限（小時）" value={d.maxHours} onChange={event => set({ maxHours: Number(event.target.value) })}>
-                {HOURS.filter(h => h > d.hours).map(h => <option key={h} value={h}>{h}</option>)}
-              </select>
-            </>
-          ) : null}
-          <span>小時</span>
-        </div>
-        <label className="check">
-          <input type="checkbox" checked={d.range} disabled={d.hours >= MAX_DURATION_HOURS}
-            onChange={event => set({ range: event.target.checked, maxHours: Math.max(d.maxHours, d.hours + 1) })} />
-          <span>時間不固定，填一個區間（例如 2～3 小時）</span>
-        </label>
-      </fieldset>
+      <DurationFields hours={d.hours} range={d.range} maxHours={d.maxHours} onChange={set} />
 
       <div className="form-grid">
         <label className="field">名額

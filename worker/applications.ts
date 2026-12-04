@@ -120,7 +120,8 @@ async function submitApplication(
   const oldValues = fromFields(application.fields);
   if (application.exists && oldValues.status === "pending") return json({ error: "ALREADY_PENDING" }, 409);
   if (application.exists && oldValues.status === "approved") return json({ error: "ALREADY_VOLUNTEER" }, 409);
-  if (application.exists && oldValues.status !== "rejected") return json({ error: "APPLICATION_CHANGED" }, 409);
+  // R18: a revoked volunteer ("註銷志工資格") may apply again, like a rejected applicant
+  if (application.exists && oldValues.status !== "rejected" && oldValues.status !== "revoked") return json({ error: "APPLICATION_CHANGED" }, 409);
 
   const user = await getDocument(ctx, "users/" + userSub);
   const userValues = fromFields(user.fields);
@@ -128,9 +129,11 @@ async function submitApplication(
   const rejectedCount = application.exists && typeof oldValues.rejectedCount === "number"
     ? oldValues.rejectedCount
     : 0;
-  const lastRejectedAt = application.exists
-    ? (typeof oldValues.reviewedAt === "string" ? new Date(oldValues.reviewedAt) : null)
-    : null;
+  // R18: after "註銷志工資格" the old review was an approval, so keep the previous rejection date instead
+  const lastRejectedAt = !application.exists ? null
+    : oldValues.status === "revoked"
+      ? (typeof oldValues.lastRejectedAt === "string" ? new Date(oldValues.lastRejectedAt) : null)
+      : (typeof oldValues.reviewedAt === "string" ? new Date(oldValues.reviewedAt) : null);
   const writes: Array<Record<string, unknown>> = [
     {
       update: {

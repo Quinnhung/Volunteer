@@ -122,6 +122,24 @@ async function setStatus(ctx: FirestoreContext, actor: string, id: string, body:
   return json({ ok: true });
 }
 
+// R18: delete a report for good (the super admin confirms once in the browser first)
+async function removeReport(ctx: FirestoreContext, actor: string, id: string): Promise<Response> {
+  const path = "issueReports/" + id;
+  const doc = await getDocument(ctx, path);
+  if (!doc.exists || !doc.updateTime) return fail("NOT_FOUND", 404);
+  const now = new Date();
+  try {
+    await commit(ctx, [
+      { delete: docName(ctx, path), currentDocument: { updateTime: doc.updateTime } },
+      auditWrite(ctx, actor, "issue_report_delete", path, now),
+    ]);
+  } catch (error) {
+    if (error instanceof FirestoreError && (error.grpcStatus === "FAILED_PRECONDITION" || error.status === 409)) return fail("ISSUE_REPORT_CHANGED", 409);
+    throw error;
+  }
+  return json({ ok: true });
+}
+
 export async function handleIssueRequest(request: Request, env: Env, url: URL): Promise<Response | null> {
   const path = url.pathname;
   if (path === "/api/issue-reports") {
@@ -129,7 +147,7 @@ export async function handleIssueRequest(request: Request, env: Env, url: URL): 
     try { return await submit(request, env, url); } catch { return fail("ISSUE_INTERNAL_ERROR", 500); }
   }
   if (path !== "/api/admin/issue-reports" && !path.startsWith("/api/admin/issue-reports/")) return null;
-  const match = path.match(/^\/api\/admin\/issue-reports\/([^/]+)$/);
+  const match = path.match(/^\/api\/admin\/issue-reports\/([^/]+?)(\/delete)?$/);
   if (path !== "/api/admin/issue-reports" && (!match || !ID_PATTERN.test(match[1]))) return fail("NOT_FOUND", 404);
   if (!match && request.method !== "GET") return fail("METHOD_NOT_ALLOWED", 405);
   if (match && request.method !== "POST") return fail("METHOD_NOT_ALLOWED", 405);
@@ -141,6 +159,7 @@ export async function handleIssueRequest(request: Request, env: Env, url: URL): 
     if (!match) return await list(ctx, url);
     const blocked = await checkWrite(request, env, url, caller);
     if (blocked) return blocked;
+    if (match[2]) return await removeReport(ctx, caller.userSub, match[1]);
     const body = await readJson(request);
     if (!body) return fail("INVALID_JSON", 400);
     return await setStatus(ctx, caller.userSub, match[1], body);

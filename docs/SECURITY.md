@@ -39,7 +39,7 @@
 - 可讀取公開給已核准志工的任務、班次及已發布公告。
 - 只能讀取自己的報名、班表、出勤及個人資料。
 - 可上傳照片與影片（R14），只能讀取自己上傳的清單；清單不含 Drive 檔案連結或任何 LINE 帳號識別碼。
-- 已停權志工（suspended）不能登記班次、讀公告或上傳；既有登記不自動取消。
+- 已停權志工（suspended，R13～R17 的舊資料）與被註銷志工資格的人（R18，volunteers 文件已刪除）不能登記班次、讀志工限定公告或上傳；既有登記不自動取消。
 - 不得修改自己的審核狀態或管理員角色。
 
 ### 管理員
@@ -135,12 +135,12 @@
 - 出勤標記（`attendance_mark`）。
 - 公告新增、修改、刪除（`announcement_create`、`announcement_update`、`announcement_delete`）。
 - 刪除任務與班次（`task_delete`、`shift_delete`）。
-- 志工名冊改姓名、停權、恢復、設定志工編號（`volunteer_rename`、`volunteer_suspend`、`volunteer_restore`、`volunteer_code`）。
+- 志工名冊改姓名、停權、恢復、設定志工編號、註銷志工資格（`volunteer_rename`、`volunteer_suspend`、`volunteer_restore`、`volunteer_code`、`volunteer_revoke`）。註銷只限管理員，任何人可註銷自己，不能註銷其他超級管理員（R18）。
 - 報表同步到 Google 試算表（`sheets_sync`）。
-- 問題回報標記已處理／改回未處理（`issue_report_status`，R17）。
+- 問題回報標記已處理／改回未處理（`issue_report_status`，R17）與刪除（`issue_report_delete`，R18，只限超級管理員）。
 - 照片刪除或權限變更（目前沒有這兩個功能）。
 - Google Drive 授權、重新授權及撤銷。
-- 任務、班次建立與修改、複製任務，以及遞補、代排、管理員取消報名，寫入 `auditLogs`（`task_create`、`task_update`、`shift_create`、`shift_update`、`task_copy`、`registration_promote`、`registration_assign`、`registration_admin_cancel`）。
+- 任務、班次建立與修改、複製任務，以及遞補、代排、管理員取消報名，寫入 `auditLogs`（`task_create`、`task_update`、`shift_create`、`shift_batch_create`（R18 批次建立與複製班次，一次最多 60 個）、`shift_update`、`task_copy`、`registration_promote`、`registration_assign`、`registration_admin_cancel`）。
 
 ## 9. 隱私與資料生命週期
 

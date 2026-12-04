@@ -59,7 +59,7 @@
 | lineSub | string | 申請者 LINE 身分鍵 |
 | displayName | string | LINE 顯示名稱 |
 | realName | string | 申請者真實姓名 |
-| status | string | pending / approved / rejected |
+| status | string | pending / approved / rejected / revoked（R18：志工資格被註銷） |
 | appliedAt | timestamp | 申請時間 |
 | consentVersion | string | 個資告知同意版本 |
 | consentedAt | timestamp | 勾選同意時間 |
@@ -68,8 +68,10 @@
 | reviewedAt | timestamp | 最近審核時間（審核後） |
 | reviewedBy | string | 審核管理員 LINE sub（僅管理用途） |
 | reviewNote | string | 審核備註（注意個資） |
+| revokedAt | timestamp | 志工資格被註銷的時間（R18，可選） |
+| revokedBy | string | 註銷的管理員 LINE sub，自己取消時是本人（R18，可選） |
 
-每個 LINE 身分保留一份申請文件；被拒後可重新申請，覆寫為新的 pending 申請並保留 rejectedCount。
+每個 LINE 身分保留一份申請文件；被拒後可重新申請，覆寫為新的 pending 申請並保留 rejectedCount。R18 起志工資格被註銷時改為 revoked，也可以重新申請（D-046）。
 
 ### 3.3 volunteers/{lineSub}
 
@@ -88,7 +90,7 @@
 | restoredBy | string | 恢復的管理員 LINE sub（R13，可選） |
 | updatedAt | timestamp | 最近更新時間 |
 
-僅核准後建立或啟用此文件。待審核申請不能當作有效志工。
+僅核准後建立或啟用此文件。待審核申請不能當作有效志工。R18 起「註銷志工資格」會刪除此文件（志工編號一併刪除），該人不再列在志工名冊；suspended 只剩 R13～R17 的舊資料（D-046）。
 
 ### 3.4 admins/{lineSub}
 
@@ -319,7 +321,7 @@ R13 起「報表」的同步狀態（D-037）。
 | handledAt | timestamp | 標記已處理的時間（可選） |
 | handledBy | string | 標記已處理的超級管理員 LINE sub（可選） |
 
-R17 起頁尾「問題回報」寫入（D-045），只有超級管理員可讀與改狀態；不保存網路位址。
+R17 起頁尾「問題回報」寫入（D-045），只有超級管理員可讀與改狀態，R18 起也可刪除（D-050）；不保存網路位址。
 
 ### 3.19 issueReportLimits/{key}
 
