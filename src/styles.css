@@ -500,3 +500,8 @@ textarea.input { min-height: 84px; resize: vertical; }
   .field-inline { flex: 1 1 140px; }
   .field-inline .input { flex: 1 1 auto; width: 100%; }
 }
+
+/* ---------------------------------------------------------------- R20: flexible-time slots */
+.tag-inline { margin-left: 8px; vertical-align: middle; font-size: 12px; font-weight: 700; }
+.shift-row-mine { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: #2d5f40; font-size: 13px; }
+.roster-main .input-short { min-height: 34px; padding: 4px 8px; font-size: 12px; }

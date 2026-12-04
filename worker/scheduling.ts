@@ -23,7 +23,9 @@ import { readSession, verifyCsrf } from "./session";
 
 export const CANCEL_HOURS = 24;
 const MAX_CAPACITY = 500;
-const MAX_DURATION_HOURS = 24;
+// R20 (2026-12-05): shift lengths, hour ranges and service hours are whole hours 1～8 (專案擁有者: 8 小時就很多了)
+const MAX_DURATION_HOURS = 8;
+const LEGACY_MAX_HOURS = 24; // shifts from before R11 derive their length from endAt
 const MAX_COPY_SHIFTS = 100;
 const HOUR_MS = 3600_000;
 const DAY_MS = 86400_000;
@@ -145,7 +147,7 @@ function setShiftCounts(ctx: FirestoreContext, shiftId: string, registeredCount:
 function writeRegistration(ctx: FirestoreContext, id: string, values: Record<string, string | number | boolean | Date | null>) {
   return { update: { name: docName(ctx, "registrations/" + id), fields: toFields(values) } };
 }
-const REG_TIME_KEYS = new Set(["registeredAt", "waitlistedAt", "cancelledAt", "updatedAt", "attendanceAt"]);
+const REG_TIME_KEYS = new Set(["registeredAt", "waitlistedAt", "cancelledAt", "updatedAt", "attendanceAt", "startAt"]);
 /**
  * Existing registration values with timestamp strings turned back into Dates, plus overrides.
  * Leaving the "active" status clears attendance, so a cancelled registration never counts as service.
@@ -172,21 +174,85 @@ function durations(shift: Values): { durationHours: number; durationMaxHours: nu
   }
   const start = timeMs(shift.startAt) ?? 0;
   const end = timeMs(shift.endAt) ?? start;
-  return { durationHours: Math.min(MAX_DURATION_HOURS, Math.max(1, Math.round((end - start) / HOUR_MS))), durationMaxHours: null };
+  return { durationHours: Math.min(LEGACY_MAX_HOURS, Math.max(1, Math.round((end - start) / HOUR_MS))), durationMaxHours: null };
 }
 
-/** R19: service hours filled in when marking present — the longest length of the shift (e.g. 3 for "1～3 小時"). */
-function defaultServiceHours(shift: Values): number {
+// ---------------------------------------------------------------- R20: flexible-time tasks (彈性時段)
+// A flexible task has a total number of places for its whole period (people × days, D-052), a range of hours each
+// volunteer serves (minHours～maxHours) and time slots ("earliest arrival ～ end") with an optional per-slot limit.
+// Each slot is a shift (flexible: true, startAt = earliest arrival, endAt = end, capacity = slot limit or null,
+// durationHours / durationMaxHours = the task's hour range). Volunteers choose their own start time inside the slot.
+// The task total is checked inside the sign-up transaction by reading every shift of the task (their registeredCount),
+// so there is no separate counter to keep in step; concurrent sign-ups on other slots of the same task conflict and
+// are retried.
+const MAX_TOTAL_CAPACITY = 5000;
+const MAX_WINDOW_HOURS = 12;
+const MAX_TASK_SLOTS = 300;
+const isFlexibleTask = (task: Values) => task.kind === "flexible";
+const isFlexibleShift = (shift: Values) => shift.flexible === true;
+/** per-slot limit; null = no limit (only the task total applies) */
+function slotLimit(shift: Values): number | null { return typeof shift.capacity === "number" ? shift.capacity : null; }
+function slotFull(shift: Values): boolean { const limit = slotLimit(shift); return limit !== null && num(shift.registeredCount) >= limit; }
+/** latest start a volunteer may choose: end of the slot minus the minimum hours */
+function latestStartMs(shift: Values): number { return (timeMs(shift.endAt) ?? 0) - durations(shift).durationHours * HOUR_MS; }
+function chosenStart(shift: Values, value: unknown): Date | Response {
+  if (value === undefined || value === null) return new Date(timeMs(shift.startAt) ?? 0);
+  const date = parseTime(value);
+  if (!date || !onHalfHour(date)) return fail("INVALID_START_TIME", 400);
+  const ms = date.getTime();
+  if (ms < (timeMs(shift.startAt) ?? 0) || ms > latestStartMs(shift)) return fail("START_OUTSIDE_SLOT", 400);
+  return date;
+}
+/** ids of every shift of a task (to read them inside a transaction) */
+async function taskShiftPaths(ctx: FirestoreContext, taskId: string): Promise<string[]> {
+  const shifts = await runQuery(ctx, "shifts", { filters: [{ field: "taskId", op: "EQUAL", value: taskId }], select: ["status"], limit: MAX_TASK_SLOTS + 50 });
+  return shifts.map((shift) => "shifts/" + shift.id);
+}
+/** active registrations (人次) on the non-cancelled shifts read in the transaction */
+function taskActiveTotal(docs: Map<string, Doc>, paths: string[]): number {
+  let total = 0;
+  for (const path of new Set(paths)) {
+    const doc = docs.get(path);
+    if (!doc?.exists) continue;
+    const values = fromFields(doc.fields);
+    if (values.status !== "cancelled") total += num(values.registeredCount);
+  }
+  return total;
+}
+
+/**
+ * R19: service hours filled in when marking present — the longest length of the shift (e.g. 3 for "1～3 小時").
+ * R20: never more than 8; for a flexible slot also not more than the whole hours left between the volunteer's own
+ * start time and the end of the slot (e.g. 11:00 start, 12:00 end -> 1).
+ */
+function defaultServiceHours(shift: Values, reg?: Values | null): number {
   const { durationHours, durationMaxHours } = durations(shift);
-  return durationMaxHours ?? durationHours;
+  let hours = durationMaxHours ?? durationHours;
+  if (isFlexibleShift(shift) && reg) {
+    const start = timeMs(reg.startAt) ?? timeMs(shift.startAt);
+    const end = timeMs(shift.endAt);
+    if (start !== null && end !== null) hours = Math.min(hours, Math.floor((end - start) / HOUR_MS));
+  }
+  return Math.max(1, Math.min(MAX_SERVICE_HOURS, hours));
 }
 
-function shiftView(id: string, shift: Values, task: Values, myStatus: string | null, nowMs: number) {
+type TaskTotals = { capacity: number; active: number };
+function shiftView(id: string, shift: Values, task: Values, myStatus: string | null, nowMs: number,
+  extra: { totals?: TaskTotals; myStartAt?: string | null } = {}) {
   const startMs = timeMs(shift.startAt) ?? 0;
   const opensMs = timeMs(shift.signupOpensAt);
   const closesMs = timeMs(shift.signupClosesAt);
-  const capacity = num(shift.capacity);
+  const flexible = isFlexibleShift(shift);
+  const limit = slotLimit(shift);
+  const capacity = flexible ? limit : num(shift.capacity);
   const registeredCount = num(shift.registeredCount);
+  // R20: a flexible slot has room when both the slot (if limited) and the task total have room
+  const taskRemaining = flexible && extra.totals ? Math.max(0, extra.totals.capacity - extra.totals.active) : null;
+  const slotRemaining = capacity === null ? null : Math.max(0, capacity - registeredCount);
+  const remaining = flexible
+    ? Math.min(slotRemaining ?? Number.MAX_SAFE_INTEGER, taskRemaining ?? Number.MAX_SAFE_INTEGER)
+    : slotRemaining ?? 0;
+  const ownStartMs = timeMs(extra.myStartAt ?? null) ?? startMs;
   let signupState = "open";
   if (str(task.status) !== "published" || str(shift.status) === "cancelled") signupState = "unavailable";
   else if (str(shift.status) === "closed") signupState = "closed";
@@ -205,15 +271,34 @@ function shiftView(id: string, shift: Values, task: Values, myStatus: string | n
     ...durations(shift),
     capacity,
     registeredCount,
-    remaining: Math.max(0, capacity - registeredCount),
+    remaining: remaining === Number.MAX_SAFE_INTEGER ? null : remaining,
     waitlistCount: num(shift.waitlistCount),
+    kind: flexible ? "flexible" : "fixed",
+    taskCapacity: flexible && extra.totals ? extra.totals.capacity : null,
+    taskRemaining,
+    latestStartAt: flexible ? new Date(latestStartMs(shift)).toISOString() : null,
+    myStartAt: extra.myStartAt ?? null,
     status: str(shift.status),
     signupOpensAt: shift.signupOpensAt ?? null,
     signupClosesAt: shift.signupClosesAt ?? null,
     signupState,
     myStatus,
-    cancelDeadline: new Date(startMs - CANCEL_HOURS * 3600_000).toISOString(),
+    cancelDeadline: new Date(ownStartMs - CANCEL_HOURS * 3600_000).toISOString(),
   };
+}
+
+/** R20: total places and active registrations (人次) of flexible tasks, from all their non-cancelled shifts */
+async function flexibleTotals(ctx: FirestoreContext, taskIds: string[], tasks: Map<string, Doc>): Promise<Map<string, TaskTotals>> {
+  const out = new Map<string, TaskTotals>();
+  if (taskIds.length === 0) return out;
+  for (const id of taskIds) out.set(id, { capacity: num(fromFields(tasks.get("tasks/" + id)?.fields).totalCapacity), active: 0 });
+  const shifts = await queryByTaskIds(ctx, "shifts", taskIds, ["taskId", "status", "registeredCount"]);
+  for (const shift of shifts) {
+    const values = fromFields(shift.fields);
+    const item = out.get(str(values.taskId));
+    if (item && values.status !== "cancelled") item.active += num(values.registeredCount);
+  }
+  return out;
 }
 
 async function listVolunteerShifts(ctx: FirestoreContext, who: Who): Promise<Response> {
@@ -223,12 +308,17 @@ async function listVolunteerShifts(ctx: FirestoreContext, who: Who): Promise<Res
     runQuery(ctx, "registrations", { filters: [{ field: "volunteerSub", op: "EQUAL", value: who.userSub }], limit: 500 }),
   ]);
   const myStatus = new Map<string, string>();
+  const myStart = new Map<string, string | null>();
   for (const reg of mine) {
     const values = fromFields(reg.fields);
     myStatus.set(str(values.shiftId), str(values.status));
+    myStart.set(str(values.shiftId), typeof values.startAt === "string" ? values.startAt : null);
   }
   const taskIds = [...new Set(shifts.map((shift) => str(fromFields(shift.fields).taskId)).filter((id) => ID_PATTERN.test(id)))];
   const tasks = taskIds.length ? await batchGet(ctx, taskIds.map((id) => "tasks/" + id)) : new Map<string, Doc>();
+  // R20: totals of flexible tasks (all their shifts, also past ones)
+  const flexibleIds = taskIds.filter((id) => { const doc = tasks.get("tasks/" + id); return doc?.exists && isFlexibleTask(fromFields(doc.fields)); });
+  const totals = await flexibleTotals(ctx, flexibleIds, tasks);
   const items = [];
   for (const shift of shifts) {
     const values = fromFields(shift.fields);
@@ -239,7 +329,9 @@ async function listVolunteerShifts(ctx: FirestoreContext, who: Who): Promise<Res
     if (!taskValues) continue;
     const visible = taskValues.status === "published" && values.status !== "cancelled";
     if (!visible && !mineActive) continue;
-    items.push(shiftView(shift.id, values, taskValues, status === "cancelled" ? null : status, now.getTime()));
+    const mineNow = status === "cancelled" ? null : status;
+    items.push(shiftView(shift.id, values, taskValues, mineNow, now.getTime(),
+      { totals: totals.get(str(values.taskId)), myStartAt: mineNow ? myStart.get(shift.id) ?? null : null }));
   }
   items.sort((a, b) => (timeMs(a.startAt) ?? 0) - (timeMs(b.startAt) ?? 0));
   return json({ items, cancelHours: CANCEL_HOURS });
@@ -252,10 +344,13 @@ async function register(ctx: FirestoreContext, who: Who, shiftId: string, body: 
   const shiftPath = "shifts/" + shiftId;
   const shiftSnap = await getDocument(ctx, shiftPath);
   if (!shiftSnap.exists) return fail("NOT_FOUND", 404);
-  const taskId = str(fromFields(shiftSnap.fields).taskId);
+  const before = fromFields(shiftSnap.fields);
+  const taskId = str(before.taskId);
   if (!ID_PATTERN.test(taskId)) return fail("NOT_FOUND", 404);
   const rid = regId(shiftId, who.userSub);
-  const paths = [shiftPath, "tasks/" + taskId, "registrations/" + rid, "volunteers/" + who.userSub];
+  // R20: a flexible slot also reads every shift of the task, to check the task total in the same transaction
+  const slots = isFlexibleShift(before) ? await taskShiftPaths(ctx, taskId) : [];
+  const paths = [shiftPath, "tasks/" + taskId, "registrations/" + rid, "volunteers/" + who.userSub, ...slots.filter((path) => path !== shiftPath)];
   return inTransaction(ctx, paths, (docs, now) => {
     const shiftDoc = docs.get(paths[0]);
     const taskDoc = docs.get(paths[1]);
@@ -275,21 +370,29 @@ async function register(ctx: FirestoreContext, who: Who, shiftId: string, body: 
     const existing = docs.get(paths[2]);
     const existingStatus = existing?.exists ? fromFields(existing.fields).status : null;
     if (existingStatus === "active" || existingStatus === "waitlisted") return fail("ALREADY_REGISTERED", 409, { myStatus: existingStatus });
-    const capacity = num(shift.capacity);
+    const flexible = isFlexibleShift(shift);
+    let startAt: Date | null = null;
+    if (flexible) {
+      const chosen = chosenStart(shift, body.startAt);
+      if (chosen instanceof Response) return chosen;
+      startAt = chosen;
+    }
     const registered = num(shift.registeredCount);
     const waitlisted = num(shift.waitlistCount);
-    const hasSeat = registered < capacity;
-    if (!hasSeat && !allowWaitlist) return fail("SHIFT_FULL", 409, { canWaitlist: true });
+    const taskFull = flexible && taskActiveTotal(docs, [paths[0], ...slots]) >= num(task.totalCapacity);
+    const hasSeat = flexible ? !slotFull(shift) && !taskFull : registered < num(shift.capacity);
+    if (!hasSeat && !allowWaitlist) return fail("SHIFT_FULL", 409, { canWaitlist: true, taskFull });
     const status = hasSeat ? "active" : "waitlisted";
     return {
       writes: [
         writeRegistration(ctx, rid, {
           shiftId, taskId, volunteerSub: who.userSub, realName: str(volunteer.realName), status, source: "volunteer",
           registeredAt: hasSeat ? now : null, waitlistedAt: hasSeat ? null : now, cancelledAt: null, managedBy: null, updatedAt: now,
+          ...(flexible ? { startAt } : {}),
         }),
         setShiftCounts(ctx, shiftId, hasSeat ? registered + 1 : registered, hasSeat ? waitlisted : waitlisted + 1, now),
       ],
-      response: json({ status }, 201),
+      response: json({ status, startAt }, 201),
     };
   });
 }
@@ -305,9 +408,10 @@ async function cancelOwn(ctx: FirestoreContext, who: Who, shiftId: string): Prom
     if (!regDoc?.exists || (reg.status !== "active" && reg.status !== "waitlisted")) return fail("NOT_REGISTERED", 409);
     const shift = fromFields(shiftDoc.fields);
     const startMs = timeMs(shift.startAt) ?? 0;
+    const ownStartMs = timeMs(reg.startAt) ?? startMs; // R20: flexible slots use the volunteer's own start time
     const nowMs = now.getTime();
     if (nowMs >= startMs) return fail("SHIFT_STARTED", 409);
-    if (reg.status === "active" && nowMs > startMs - CANCEL_HOURS * 3600_000) {
+    if (reg.status === "active" && nowMs > ownStartMs - CANCEL_HOURS * 3600_000) {
       return fail("CANCEL_DEADLINE_PASSED", 409, { cancelHours: CANCEL_HOURS });
     }
     const wasActive = reg.status === "active";
@@ -342,6 +446,30 @@ function taskInput(body: Record<string, unknown>, partial: boolean): Record<stri
   return out;
 }
 
+/** R20: kind and, for flexible tasks, total places and the hour range (whole hours 1～8). */
+type FlexTaskInput = { kind?: "fixed" | "flexible"; totalCapacity?: number; minHours?: number; maxHours?: number };
+function flexTaskInput(body: Record<string, unknown>, current: Values | null): FlexTaskInput | Response {
+  const out: FlexTaskInput = {};
+  const kind = current ? (isFlexibleTask(current) ? "flexible" : "fixed") : body.kind === undefined ? "fixed" : body.kind;
+  if (kind !== "fixed" && kind !== "flexible") return fail("INVALID_KIND", 400);
+  if (current && body.kind !== undefined && body.kind !== kind) return fail("KIND_LOCKED", 409);
+  if (!current) out.kind = kind;
+  if (kind === "fixed") return out;
+  if (!current || body.totalCapacity !== undefined) {
+    const total = body.totalCapacity;
+    if (typeof total !== "number" || !Number.isInteger(total) || total < 1 || total > MAX_TOTAL_CAPACITY) return fail("INVALID_TOTAL_CAPACITY", 400);
+    out.totalCapacity = total;
+  }
+  if (!current || body.minHours !== undefined || body.maxHours !== undefined) {
+    const min = wholeHours(body.minHours ?? (current ? current.minHours : undefined));
+    const max = wholeHours(body.maxHours ?? (current ? current.maxHours : undefined));
+    if (min === null || max === null || max < min) return fail("INVALID_HOURS", 400);
+    out.minHours = min;
+    out.maxHours = max;
+  }
+  return out;
+}
+
 // R19 (2026-12-05): task list with each task's period (first shift start ～ last shift end), whether it has ended
 // (it has shifts and all non-cancelled shifts are over) and how many attendances are still unconfirmed.
 // Open tasks are computed from their shifts (taskId IN …, 30 ids per query). Archived ("關閉封存", status closed) tasks
@@ -361,7 +489,7 @@ async function queryByTaskIds(ctx: FirestoreContext, collection: string, taskIds
 type TaskFacts = {
   firstStartMs: number | null; lastEndMs: number | null; shiftCount: number;
   upcoming: number; nextMs: number | null; registered: number; capacity: number; waitlist: number;
-  started: Set<string>;
+  started: Set<string>; active: number;
 };
 
 function taskFacts(shifts: Array<{ id: string; fields: Record<string, FsValue> | undefined }>, nowMs: number): Map<string, TaskFacts> {
@@ -370,10 +498,11 @@ function taskFacts(shifts: Array<{ id: string; fields: Record<string, FsValue> |
     const values = fromFields(shift.fields);
     if (values.status === "cancelled") continue;
     const taskId = str(values.taskId);
-    const item = facts.get(taskId) ?? { firstStartMs: null, lastEndMs: null, shiftCount: 0, upcoming: 0, nextMs: null, registered: 0, capacity: 0, waitlist: 0, started: new Set<string>() };
+    const item = facts.get(taskId) ?? { firstStartMs: null, lastEndMs: null, shiftCount: 0, upcoming: 0, nextMs: null, registered: 0, capacity: 0, waitlist: 0, started: new Set<string>(), active: 0 };
     const startMs = timeMs(values.startAt);
     const endMs = timeMs(values.endAt) ?? startMs;
     item.shiftCount += 1;
+    item.active += num(values.registeredCount);
     if (startMs !== null && (item.firstStartMs === null || startMs < item.firstStartMs)) item.firstStartMs = startMs;
     if (endMs !== null && (item.lastEndMs === null || endMs > item.lastEndMs)) item.lastEndMs = endMs;
     if (startMs !== null && startMs <= nowMs) item.started.add(shift.id);
@@ -447,6 +576,12 @@ async function listTasks(ctx: FirestoreContext): Promise<Response> {
       lastShiftEndAt: lastMs !== null ? new Date(lastMs).toISOString() : null,
       ended: shiftCount > 0 && lastMs !== null && lastMs < nowMs,
       pendingAttendance: archived ? null : pending.get(task.id) ?? 0,
+      // R20
+      kind: isFlexibleTask(v) ? "flexible" : "fixed",
+      totalCapacity: isFlexibleTask(v) ? num(v.totalCapacity) : null,
+      minHours: isFlexibleTask(v) ? num(v.minHours) : null,
+      maxHours: isFlexibleTask(v) ? num(v.maxHours) : null,
+      activeTotal: archived ? null : f?.active ?? 0,
     };
   });
   items.sort((a, b) => (timeMs(b.createdAt) ?? 0) - (timeMs(a.createdAt) ?? 0));
@@ -507,13 +642,15 @@ async function archiveTasks(ctx: FirestoreContext, who: Who, body: Record<string
 async function createTask(ctx: FirestoreContext, who: Who, body: Record<string, unknown>): Promise<Response> {
   const input = taskInput(body, false);
   if (input instanceof Response) return input;
+  const flex = flexTaskInput(body, null);
+  if (flex instanceof Response) return flex;
   const id = randomId();
   const now = new Date();
   await commit(ctx, [
     {
       update: {
         name: docName(ctx, "tasks/" + id),
-        fields: toFields({ ...input, createdBy: who.userSub, createdAt: now, updatedAt: now, publishedAt: input.status === "published" ? now : null }),
+        fields: toFields({ ...input, ...flex, createdBy: who.userSub, createdAt: now, updatedAt: now, publishedAt: input.status === "published" ? now : null }),
       },
       currentDocument: { exists: false },
     },
@@ -525,19 +662,54 @@ async function createTask(ctx: FirestoreContext, who: Who, body: Record<string, 
 async function updateTask(ctx: FirestoreContext, who: Who, taskId: string, body: Record<string, unknown>): Promise<Response> {
   const input = taskInput(body, true);
   if (input instanceof Response) return input;
-  if (Object.keys(input).length === 0) return fail("NOTHING_TO_UPDATE", 400);
   const current = await getDocument(ctx, "tasks/" + taskId);
   if (!current.exists) return fail("NOT_FOUND", 404);
+  const currentValues = fromFields(current.fields);
+  const flex = flexTaskInput(body, currentValues);
+  if (flex instanceof Response) return flex;
+  if (Object.keys(input).length === 0 && Object.keys(flex).length === 0) return fail("NOTHING_TO_UPDATE", 400);
   const now = new Date();
-  const values: Record<string, string | Date> = { ...input, updatedAt: now };
-  if (input.status === "published" && !fromFields(current.fields).publishedAt) values.publishedAt = now;
-  const writes: Array<Record<string, unknown>> = [
-    {
-      update: { name: docName(ctx, "tasks/" + taskId), fields: toFields(values) },
-      updateMask: { fieldPaths: Object.keys(values) },
-      currentDocument: { exists: true },
-    },
-  ];
+  const values: Record<string, string | number | Date> = { ...input, ...flex, updatedAt: now };
+  if (input.status === "published" && !currentValues.publishedAt) values.publishedAt = now;
+  const writes: Array<Record<string, unknown>> = [];
+  // R20: a flexible task's total may not drop below the people already signed up; a new hour range is copied to every
+  // slot, and every slot must stay long enough and every chosen start time must stay valid
+  if (flex.totalCapacity !== undefined || flex.minHours !== undefined) {
+    const [shifts, regs] = await Promise.all([
+      runQuery(ctx, "shifts", { filters: [{ field: "taskId", op: "EQUAL", value: taskId }], limit: MAX_TASK_SLOTS + 50 }),
+      flex.minHours !== undefined ? runQuery(ctx, "registrations", { filters: [{ field: "taskId", op: "EQUAL", value: taskId }], select: ["shiftId", "status", "startAt"], limit: 5000 }) : Promise.resolve([]),
+    ]);
+    if (flex.totalCapacity !== undefined) {
+      const active = shifts.reduce((sum, shift) => { const v = fromFields(shift.fields); return v.status === "cancelled" ? sum : sum + num(v.registeredCount); }, 0);
+      if (flex.totalCapacity < active) return fail("TOTAL_BELOW_REGISTERED", 409, { registered: active });
+    }
+    if (flex.minHours !== undefined) {
+      const ends = new Map<string, number>();
+      for (const shift of shifts) {
+        const v = fromFields(shift.fields);
+        const startMs = timeMs(v.startAt) ?? 0;
+        const endMs = timeMs(v.endAt) ?? 0;
+        ends.set(shift.id, endMs);
+        if (v.status !== "cancelled" && endMs - startMs < flex.minHours * HOUR_MS) return fail("SLOT_TOO_SHORT", 409);
+      }
+      for (const reg of regs) {
+        const v = fromFields(reg.fields);
+        if (v.status !== "active" && v.status !== "waitlisted") continue;
+        const startMs = timeMs(v.startAt);
+        const endMs = ends.get(str(v.shiftId));
+        if (startMs !== null && endMs !== undefined && startMs > endMs - flex.minHours * HOUR_MS) return fail("REGISTRATIONS_OUT_OF_RANGE", 409);
+      }
+      const hours = { durationHours: flex.minHours, durationMaxHours: flex.maxHours! > flex.minHours ? flex.maxHours! : null, updatedAt: now };
+      for (const shift of shifts) {
+        writes.push({ update: { name: docName(ctx, "shifts/" + shift.id), fields: toFields(hours) }, updateMask: { fieldPaths: Object.keys(hours) }, currentDocument: { exists: true } });
+      }
+    }
+  }
+  writes.unshift({
+    update: { name: docName(ctx, "tasks/" + taskId), fields: toFields(values) },
+    updateMask: { fieldPaths: Object.keys(values) },
+    currentDocument: { exists: true },
+  });
   // R19: "關閉封存" stores the task period (see listTasks)
   if (input.status === "closed") {
     const facts = taskFacts(await queryByTaskIds(ctx, "shifts", [taskId], SHIFT_SUMMARY_FIELDS), now.getTime());
@@ -627,7 +799,83 @@ function endOf(times: { startAt: Date; durationHours: number; durationMaxHours: 
   return new Date(times.startAt.getTime() + (times.durationMaxHours ?? times.durationHours) * HOUR_MS);
 }
 
+/**
+ * R20: a slot of a flexible task — earliest arrival (startAt) ～ end (endAt), both on the half hour, at least the
+ * task's minimum hours and at most 12 hours long; capacity is the optional per-slot limit (null = none).
+ */
+type FlexSlotInput = {
+  startAt?: Date; endAt?: Date; capacity?: number | null; status?: string; location?: string; note?: string;
+  signupOpensAt?: Date | null; signupClosesAt?: Date | null;
+};
+function flexSlotInput(body: Record<string, unknown>, partial: boolean): FlexSlotInput | Response {
+  const out: FlexSlotInput = {};
+  for (const key of ["startAt", "endAt"] as const) {
+    if (partial && body[key] === undefined) continue;
+    const value = parseTime(body[key]);
+    if (!value || !onHalfHour(value)) return fail(key === "startAt" ? "INVALID_STARTAT" : "INVALID_ENDAT", 400);
+    out[key] = value;
+  }
+  if (!partial || body.capacity !== undefined) {
+    const capacity = body.capacity ?? null;
+    if (capacity !== null && (typeof capacity !== "number" || !Number.isInteger(capacity) || capacity < 1 || capacity > MAX_CAPACITY)) return fail("INVALID_CAPACITY", 400);
+    out.capacity = capacity as number | null;
+  }
+  const common = shiftInput({ ...body, startAt: undefined, durationHours: undefined, durationMaxHours: undefined, capacity: undefined }, true);
+  if (common instanceof Response) return common;
+  for (const key of ["status", "location", "note", "signupOpensAt", "signupClosesAt"] as const) {
+    if (common[key] !== undefined) (out as Record<string, unknown>)[key] = common[key];
+    else if (!partial && (key === "location" || key === "note")) (out as Record<string, unknown>)[key] = "";
+    else if (!partial && (key === "signupOpensAt" || key === "signupClosesAt")) (out as Record<string, unknown>)[key] = null;
+  }
+  return out;
+}
+function checkSlot(startAt: Date, endAt: Date, minHours: number, signupOpensAt: Date | null, signupClosesAt: Date | null): Response | null {
+  const length = endAt.getTime() - startAt.getTime();
+  if (length < minHours * HOUR_MS || length > MAX_WINDOW_HOURS * HOUR_MS) return fail("INVALID_SLOT", 400, { minHours, maxHours: MAX_WINDOW_HOURS });
+  return checkTimes({ startAt, durationHours: minHours, durationMaxHours: null, signupOpensAt, signupClosesAt });
+}
+function flexSlotFields(task: Values, slot: { startAt: Date; endAt: Date; capacity: number | null }) {
+  const min = num(task.minHours) || 1;
+  const max = num(task.maxHours) || min;
+  return {
+    flexible: true, startAt: slot.startAt, endAt: slot.endAt, durationHours: min, durationMaxHours: max > min ? max : null, capacity: slot.capacity,
+  };
+}
+async function slotRoom(ctx: FirestoreContext, taskId: string, adding: number): Promise<Response | null> {
+  const existing = (await taskShiftPaths(ctx, taskId)).length;
+  return existing + adding > MAX_TASK_SLOTS ? fail("TOO_MANY_SHIFTS", 400, { max: MAX_TASK_SLOTS }) : null;
+}
+
 async function createShift(ctx: FirestoreContext, who: Who, taskId: string, body: Record<string, unknown>): Promise<Response> {
+  // R20: slots of a flexible task
+  const taskDoc = await getDocument(ctx, "tasks/" + taskId);
+  if (!taskDoc.exists) return fail("NOT_FOUND", 404);
+  const taskValues = fromFields(taskDoc.fields);
+  if (isFlexibleTask(taskValues)) {
+    const slot = flexSlotInput(body, false);
+    if (slot instanceof Response) return slot;
+    const slotError = checkSlot(slot.startAt!, slot.endAt!, num(taskValues.minHours) || 1, slot.signupOpensAt ?? null, slot.signupClosesAt ?? null);
+    if (slotError) return slotError;
+    const full = await slotRoom(ctx, taskId, 1);
+    if (full) return full;
+    const id = randomId();
+    const now = new Date();
+    await commit(ctx, [
+      {
+        update: {
+          name: docName(ctx, "shifts/" + id),
+          fields: toFields({
+            taskId, ...flexSlotFields(taskValues, { startAt: slot.startAt!, endAt: slot.endAt!, capacity: slot.capacity ?? null }),
+            registeredCount: 0, waitlistCount: 0, status: slot.status ?? "open", location: slot.location ?? "", note: slot.note ?? "",
+            signupOpensAt: slot.signupOpensAt ?? null, signupClosesAt: slot.signupClosesAt ?? null, createdBy: who.userSub, createdAt: now, updatedAt: now,
+          }),
+        },
+        currentDocument: { exists: false },
+      },
+      audit(ctx, who.userSub, "shift_create", "shifts/" + id, now),
+    ]);
+    return json({ id }, 201);
+  }
   const input = shiftInput(body, false);
   if (input instanceof Response) return input;
   const times: ShiftTimes = {
@@ -636,8 +884,6 @@ async function createShift(ctx: FirestoreContext, who: Who, taskId: string, body
   };
   const timeError = checkTimes(times);
   if (timeError) return timeError;
-  const task = await getDocument(ctx, "tasks/" + taskId);
-  if (!task.exists) return fail("NOT_FOUND", 404);
   const id = randomId();
   const now = new Date();
   await commit(ctx, [
@@ -659,7 +905,56 @@ async function createShift(ctx: FirestoreContext, who: Who, taskId: string, body
   return json({ id }, 201);
 }
 
+/** R20: edit a slot of a flexible task (window, limit, places, notes, sign-up times, status). */
+async function updateSlot(ctx: FirestoreContext, who: Who, shiftId: string, body: Record<string, unknown>): Promise<Response> {
+  const input = flexSlotInput(body, true);
+  if (input instanceof Response) return input;
+  if (Object.keys(input).length === 0) return fail("NOTHING_TO_UPDATE", 400);
+  const windowChange = input.startAt !== undefined || input.endAt !== undefined;
+  // chosen start times must stay inside the new window (read before the transaction; a sign-up at the same moment is rare)
+  const regs = windowChange
+    ? await runQuery(ctx, "registrations", { filters: [{ field: "shiftId", op: "EQUAL", value: shiftId }], select: ["status", "startAt"], limit: 1000 })
+    : [];
+  const path = "shifts/" + shiftId;
+  return inTransaction(ctx, [path], (docs, now) => {
+    const doc = docs.get(path);
+    if (!doc?.exists) return fail("NOT_FOUND", 404);
+    const current = fromFields(doc.fields);
+    if (!isFlexibleShift(current)) return fail("NOT_FLEXIBLE", 409);
+    const asDate = (value: unknown): Date | null => (timeMs(value) === null ? null : new Date(timeMs(value)!));
+    const startAt = input.startAt ?? asDate(current.startAt)!;
+    const endAt = input.endAt ?? asDate(current.endAt)!;
+    const minHours = durations(current).durationHours;
+    const opens = input.signupOpensAt !== undefined ? input.signupOpensAt : asDate(current.signupOpensAt);
+    const closes = input.signupClosesAt !== undefined ? input.signupClosesAt : asDate(current.signupClosesAt);
+    const slotError = checkSlot(startAt, endAt, minHours, opens, closes);
+    if (slotError) return slotError;
+    if (input.capacity !== undefined && input.capacity !== null && input.capacity < num(current.registeredCount)) {
+      return fail("CAPACITY_BELOW_REGISTERED", 409, { registeredCount: num(current.registeredCount) });
+    }
+    for (const reg of regs) {
+      const v = fromFields(reg.fields);
+      const ms = timeMs(v.startAt);
+      if ((v.status === "active" || v.status === "waitlisted") && ms !== null && (ms < startAt.getTime() || ms > endAt.getTime() - minHours * HOUR_MS)) {
+        return fail("REGISTRATIONS_OUT_OF_RANGE", 409);
+      }
+    }
+    const values: Record<string, string | number | Date | null> = { updatedAt: now };
+    for (const [key, value] of Object.entries(input)) values[key] = value as string | number | Date | null;
+    return {
+      writes: [
+        { update: { name: docName(ctx, path), fields: toFields(values) }, updateMask: { fieldPaths: Object.keys(values) }, currentDocument: { exists: true } },
+        audit(ctx, who.userSub, "shift_update", path, now),
+      ],
+      response: json({ id: shiftId }),
+    };
+  });
+}
+
 async function updateShift(ctx: FirestoreContext, who: Who, shiftId: string, body: Record<string, unknown>): Promise<Response> {
+  const before = await getDocument(ctx, "shifts/" + shiftId);
+  if (!before.exists) return fail("NOT_FOUND", 404);
+  if (isFlexibleShift(fromFields(before.fields))) return await updateSlot(ctx, who, shiftId, body);
   const input = shiftInput(body, true);
   if (input instanceof Response) return input;
   if (Object.keys(input).length === 0) return fail("NOTHING_TO_UPDATE", 400);
@@ -710,6 +1005,9 @@ function taipeiDate(ms: number): string {
 // be edited later).
 const MAX_BATCH_SHIFTS = 60;
 async function createShiftBatch(ctx: FirestoreContext, who: Who, taskId: string, body: Record<string, unknown>): Promise<Response> {
+  const task = await getDocument(ctx, "tasks/" + taskId);
+  if (!task.exists) return fail("NOT_FOUND", 404);
+  if (isFlexibleTask(fromFields(task.fields))) return await createSlotBatch(ctx, who, taskId, fromFields(task.fields), body);
   const starts = body.startAts;
   if (!Array.isArray(starts) || starts.length === 0) return fail("INVALID_STARTAT", 400);
   if (starts.length > MAX_BATCH_SHIFTS) return fail("TOO_MANY_SHIFTS", 400, { max: MAX_BATCH_SHIFTS });
@@ -730,8 +1028,6 @@ async function createShiftBatch(ctx: FirestoreContext, who: Who, taskId: string,
     const timeError = checkTimes({ startAt, durationHours: common.durationHours!, durationMaxHours, signupOpensAt, signupClosesAt: null });
     if (timeError) return timeError;
   }
-  const task = await getDocument(ctx, "tasks/" + taskId);
-  if (!task.exists) return fail("NOT_FOUND", 404);
   const now = new Date();
   const writes: Array<Record<string, unknown>> = times.sort((a, b) => a.getTime() - b.getTime()).map((startAt) => ({
     update: {
@@ -748,6 +1044,46 @@ async function createShiftBatch(ctx: FirestoreContext, who: Who, taskId: string,
   writes.push(audit(ctx, who.userSub, "shift_batch_create", "tasks/" + taskId, now));
   await commit(ctx, writes);
   return json({ created: times.length }, 201);
+}
+
+/** R20: many slots of a flexible task at once — slots [{startAt, endAt}] with the same limit, places, notes and opening time. */
+async function createSlotBatch(ctx: FirestoreContext, who: Who, taskId: string, task: Values, body: Record<string, unknown>): Promise<Response> {
+  const slots = body.slots;
+  if (!Array.isArray(slots) || slots.length === 0) return fail("INVALID_SLOTS", 400);
+  if (slots.length > MAX_BATCH_SHIFTS) return fail("TOO_MANY_SHIFTS", 400, { max: MAX_BATCH_SHIFTS });
+  const common = flexSlotInput({ ...body, startAt: undefined, endAt: undefined, signupClosesAt: undefined, status: undefined }, true);
+  if (common instanceof Response) return common;
+  const capacity = common.capacity ?? null;
+  const signupOpensAt = common.signupOpensAt ?? null;
+  const seen = new Set<number>();
+  const parsed: Array<{ startAt: Date; endAt: Date }> = [];
+  for (const raw of slots) {
+    if (!raw || typeof raw !== "object") return fail("INVALID_SLOTS", 400);
+    const one = flexSlotInput({ startAt: (raw as Record<string, unknown>).startAt, endAt: (raw as Record<string, unknown>).endAt }, true);
+    if (one instanceof Response) return one;
+    if (!one.startAt || !one.endAt) return fail("INVALID_SLOTS", 400);
+    if (seen.has(one.startAt.getTime())) return fail("DUPLICATE_STARTAT", 400);
+    seen.add(one.startAt.getTime());
+    const slotError = checkSlot(one.startAt, one.endAt, num(task.minHours) || 1, signupOpensAt, null);
+    if (slotError) return slotError;
+    parsed.push({ startAt: one.startAt, endAt: one.endAt });
+  }
+  const full = await slotRoom(ctx, taskId, parsed.length);
+  if (full) return full;
+  const now = new Date();
+  const writes: Array<Record<string, unknown>> = parsed.sort((a, b) => a.startAt.getTime() - b.startAt.getTime()).map((slot) => ({
+    update: {
+      name: docName(ctx, "shifts/" + randomId()),
+      fields: toFields({
+        taskId, ...flexSlotFields(task, { ...slot, capacity }), registeredCount: 0, waitlistCount: 0, status: "open",
+        location: common.location ?? "", note: common.note ?? "", signupOpensAt, signupClosesAt: null, createdBy: who.userSub, createdAt: now, updatedAt: now,
+      }),
+    },
+    currentDocument: { exists: false },
+  }));
+  writes.push(audit(ctx, who.userSub, "shift_batch_create", "tasks/" + taskId, now));
+  await commit(ctx, writes);
+  return json({ created: parsed.length }, 201);
 }
 
 async function copyTask(ctx: FirestoreContext, who: Who, taskId: string, body: Record<string, unknown>): Promise<Response> {
@@ -778,6 +1114,7 @@ async function copyTask(ctx: FirestoreContext, who: Who, taskId: string, body: R
       fields: toFields({
         title, description: str(task.description), location: str(task.location), status: "draft", copiedFrom: taskId,
         createdBy: who.userSub, createdAt: now, updatedAt: now, publishedAt: null,
+        ...(isFlexibleTask(task) ? { kind: "flexible", totalCapacity: num(task.totalCapacity), minHours: num(task.minHours), maxHours: num(task.maxHours) } : { kind: "fixed" }),
       }),
     },
     currentDocument: { exists: false },
@@ -790,7 +1127,8 @@ async function copyTask(ctx: FirestoreContext, who: Who, taskId: string, body: R
         name: docName(ctx, "shifts/" + randomId()),
         fields: toFields({
           taskId: newTaskId, startAt, endAt: move(shift.endAt) ?? endOf({ startAt, durationHours, durationMaxHours }),
-          durationHours, durationMaxHours, capacity: num(shift.capacity), registeredCount: 0, waitlistCount: 0, status: "open",
+          durationHours, durationMaxHours, capacity: isFlexibleShift(shift) ? slotLimit(shift) : num(shift.capacity), registeredCount: 0, waitlistCount: 0, status: "open",
+          ...(isFlexibleShift(shift) ? { flexible: true } : {}),
           location: str(shift.location), note: str(shift.note), signupOpensAt: move(shift.signupOpensAt), signupClosesAt: move(shift.signupClosesAt),
           createdBy: who.userSub, createdAt: now, updatedAt: now,
         }),
@@ -809,7 +1147,12 @@ async function listTaskShifts(ctx: FirestoreContext, taskId: string): Promise<Re
   const taskValues = fromFields(task.fields);
   const shifts = await runQuery(ctx, "shifts", { filters: [{ field: "taskId", op: "EQUAL", value: taskId }], limit: 500 });
   const nowMs = Date.now();
-  const items = shifts.map((shift) => shiftView(shift.id, fromFields(shift.fields), taskValues, null, nowMs));
+  // R20: task total of a flexible task, from the same shifts
+  const totals: TaskTotals | undefined = isFlexibleTask(taskValues) ? {
+    capacity: num(taskValues.totalCapacity),
+    active: shifts.reduce((sum, shift) => { const v = fromFields(shift.fields); return v.status === "cancelled" ? sum : sum + num(v.registeredCount); }, 0),
+  } : undefined;
+  const items = shifts.map((shift) => shiftView(shift.id, fromFields(shift.fields), taskValues, null, nowMs, { totals }));
   items.sort((a, b) => (timeMs(a.startAt) ?? 0) - (timeMs(b.startAt) ?? 0));
   return json({ items });
 }
@@ -820,6 +1163,7 @@ async function listShiftRegistrations(ctx: FirestoreContext, shiftId: string): P
   const shift = await getDocument(ctx, "shifts/" + shiftId);
   if (!shift.exists) return fail("NOT_FOUND", 404);
   const regs = await runQuery(ctx, "registrations", { filters: [{ field: "shiftId", op: "EQUAL", value: shiftId }], limit: 1000 });
+  const shiftValues = fromFields(shift.fields);
   const order: Record<string, number> = { active: 0, waitlisted: 1, cancelled: 2 };
   const items = regs.map((reg) => {
     const v = fromFields(reg.fields);
@@ -828,16 +1172,19 @@ async function listShiftRegistrations(ctx: FirestoreContext, shiftId: string): P
       registeredAt: v.registeredAt ?? null, waitlistedAt: v.waitlistedAt ?? null, cancelledAt: v.cancelledAt ?? null,
       attendance: v.status === "active" && (v.attendance === "present" || v.attendance === "absent") ? v.attendance : null,
       serviceHours: v.status === "active" && v.attendance === "present" && typeof v.serviceHours === "number" ? v.serviceHours : null,
+      startAt: typeof v.startAt === "string" ? v.startAt : null,
+      defaultHours: defaultServiceHours(shiftValues, v),
     };
   });
   items.sort((a, b) => (order[a.status] ?? 3) - (order[b.status] ?? 3) ||
     (timeMs(a.registeredAt ?? a.waitlistedAt ?? a.cancelledAt) ?? 0) - (timeMs(b.registeredAt ?? b.waitlistedAt ?? b.cancelledAt) ?? 0));
-  const shiftValues = fromFields(shift.fields);
   return json({
     items,
     shift: {
       capacity: num(shiftValues.capacity), registeredCount: num(shiftValues.registeredCount),
       started: (timeMs(shiftValues.startAt) ?? Infinity) <= Date.now(), defaultHours: defaultServiceHours(shiftValues),
+      flexible: isFlexibleShift(shiftValues), startAt: shiftValues.startAt ?? null, endAt: shiftValues.endAt ?? null,
+      latestStartAt: isFlexibleShift(shiftValues) ? new Date(latestStartMs(shiftValues)).toISOString() : null,
     },
   });
 }
@@ -857,6 +1204,17 @@ async function adminRegistrationAction(
 ): Promise<Response> {
   const rid = regId(shiftId, volunteerSub);
   const paths = ["shifts/" + shiftId, "registrations/" + rid, "volunteers/" + volunteerSub];
+  // R20: promoting or assigning on a flexible slot checks the slot limit and the task total (all shifts of the task)
+  let slots: string[] = [];
+  if (action !== "cancel") {
+    const before = await getDocument(ctx, paths[0]);
+    if (!before.exists) return fail("NOT_FOUND", 404);
+    const values = fromFields(before.fields);
+    if (isFlexibleShift(values) && ID_PATTERN.test(str(values.taskId))) {
+      slots = await taskShiftPaths(ctx, str(values.taskId));
+      paths.push("tasks/" + str(values.taskId), ...slots.filter((path) => path !== paths[0]));
+    }
+  }
   return inTransaction(ctx, paths, (docs, now) => {
     const shiftDoc = docs.get(paths[0]);
     if (!shiftDoc?.exists) return fail("NOT_FOUND", 404);
@@ -867,6 +1225,7 @@ async function adminRegistrationAction(
     const waitlisted = num(shift.waitlistCount);
     const capacity = num(shift.capacity);
     const target = "registrations/" + rid;
+    const flexible = isFlexibleShift(shift);
 
     if (action === "cancel") {
       if (!reg || (reg.status !== "active" && reg.status !== "waitlisted")) return fail("NOT_REGISTERED", 409);
@@ -881,7 +1240,12 @@ async function adminRegistrationAction(
       };
     }
     if (shift.status === "cancelled") return fail("SHIFT_CANCELLED", 409);
-    if (registered >= capacity) return fail("SHIFT_FULL", 409);
+    if (flexible) {
+      if (slots.length === 0) return fail("BUSY_TRY_AGAIN", 503); // became flexible after the first read: cannot happen, kind is fixed
+      if (slotFull(shift)) return fail("SHIFT_FULL", 409);
+      const taskDoc = docs.get(paths[3]);
+      if (taskActiveTotal(docs, [paths[0], ...slots]) >= num(fromFields(taskDoc?.fields).totalCapacity)) return fail("TASK_FULL", 409);
+    } else if (registered >= capacity) return fail("SHIFT_FULL", 409);
     if (action === "promote") {
       if (!reg || reg.status !== "waitlisted") return fail("NOT_WAITLISTED", 409);
       return {
@@ -904,6 +1268,7 @@ async function adminRegistrationAction(
         writeRegistration(ctx, rid, {
           shiftId, taskId: str(shift.taskId), volunteerSub, realName: str(volunteer.realName), status: "active", source: "admin",
           registeredAt: now, waitlistedAt: null, cancelledAt: null, managedBy: who.userSub, updatedAt: now,
+          ...(flexible ? { startAt: new Date(timeMs(shift.startAt) ?? 0) } : {}),
         }),
         setShiftCounts(ctx, shiftId, registered + 1, waitlisted, now),
         audit(ctx, who.userSub, "registration_assign", target, now),
@@ -913,9 +1278,45 @@ async function adminRegistrationAction(
   });
 }
 
+/**
+ * R20: change the start time a volunteer chose in a flexible slot (same slot only; another slot = cancel and sign up).
+ * Volunteers: only while both the old and the new start time are more than 24 hours away. Admins: any time.
+ */
+async function changeStart(ctx: FirestoreContext, who: Who, shiftId: string, volunteerSub: string, body: Record<string, unknown>, byAdmin: boolean): Promise<Response> {
+  const rid = regId(shiftId, volunteerSub);
+  const paths = ["shifts/" + shiftId, "registrations/" + rid];
+  return inTransaction(ctx, paths, (docs, now) => {
+    const shiftDoc = docs.get(paths[0]);
+    if (!shiftDoc?.exists) return fail("NOT_FOUND", 404);
+    const shift = fromFields(shiftDoc.fields);
+    if (!isFlexibleShift(shift)) return fail("NOT_FLEXIBLE", 409);
+    if (shift.status === "cancelled") return fail("SHIFT_CANCELLED", 409);
+    const regDoc = docs.get(paths[1]);
+    const reg = regDoc?.exists ? fromFields(regDoc.fields) : null;
+    if (!reg || (reg.status !== "active" && reg.status !== "waitlisted")) return fail("NOT_REGISTERED", 409);
+    if (body.startAt === undefined || body.startAt === null) return fail("INVALID_START_TIME", 400);
+    const chosen = chosenStart(shift, body.startAt);
+    if (chosen instanceof Response) return chosen;
+    if (!byAdmin) {
+      const oldMs = timeMs(reg.startAt) ?? timeMs(shift.startAt) ?? 0;
+      const limitMs = now.getTime() + CANCEL_HOURS * HOUR_MS;
+      if (oldMs < limitMs || chosen.getTime() < limitMs) return fail("CHANGE_DEADLINE_PASSED", 409, { cancelHours: CANCEL_HOURS });
+    }
+    const values: Record<string, Date | string> = { startAt: chosen, updatedAt: now };
+    if (byAdmin) values.managedBy = who.userSub;
+    return {
+      writes: [
+        { update: { name: docName(ctx, "registrations/" + rid), fields: toFields(values) }, updateMask: { fieldPaths: Object.keys(values) }, currentDocument: { exists: true } },
+        audit(ctx, who.userSub, "registration_start_change", "registrations/" + rid, now),
+      ],
+      response: json({ startAt: chosen.toISOString() }),
+    };
+  });
+}
+
 // ---------------------------------------------------------------- R13: attendance
 
-const MAX_SERVICE_HOURS = 24;
+const MAX_SERVICE_HOURS = 8; // R20: whole hours 1～8
 
 /** Marks one active registration present / absent (or clears it). Only after the shift has started. */
 async function markAttendance(ctx: FirestoreContext, who: Who, shiftId: string, volunteerSub: string, body: Record<string, unknown>): Promise<Response> {
@@ -924,7 +1325,7 @@ async function markAttendance(ctx: FirestoreContext, who: Who, shiftId: string, 
   let hours: number | null = null;
   if (attendance === "present" && body.hours !== undefined && body.hours !== null) {
     const value = body.hours;
-    if (typeof value !== "number" || !Number.isFinite(value) || value <= 0 || value > MAX_SERVICE_HOURS || Math.round(value * 2) !== value * 2) {
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > MAX_SERVICE_HOURS) {
       return fail("INVALID_HOURS", 400);
     }
     hours = value;
@@ -940,7 +1341,7 @@ async function markAttendance(ctx: FirestoreContext, who: Who, shiftId: string, 
     const regDoc = docs.get(paths[1]);
     const reg = regDoc?.exists ? fromFields(regDoc.fields) : null;
     if (!reg || reg.status !== "active") return fail("NOT_REGISTERED", 409);
-    const serviceHours = attendance === "present" ? hours ?? defaultServiceHours(shift) : null;
+    const serviceHours = attendance === "present" ? hours ?? defaultServiceHours(shift, reg) : null;
     return {
       writes: [
         {
@@ -1086,6 +1487,7 @@ export async function handleSchedulingRequest(request: Request, env: Env, url: U
   on(/^\/api\/shifts\/records$/, "GET", "my_records");
   on(/^\/api\/shifts\/([^/]+)\/register$/, "POST", "register");
   on(/^\/api\/shifts\/([^/]+)\/cancel$/, "POST", "cancel_own");
+  on(/^\/api\/shifts\/([^/]+)\/start$/, "POST", "start_own");
   on(/^\/api\/admin\/tasks$/, "GET", "task_list");
   on(/^\/api\/admin\/tasks$/, "POST", "task_create");
   on(/^\/api\/admin\/tasks\/archive$/, "POST", "task_archive");
@@ -1100,11 +1502,12 @@ export async function handleSchedulingRequest(request: Request, env: Env, url: U
   on(/^\/api\/admin\/shifts\/([^/]+)\/registrations$/, "GET", "reg_list");
   on(/^\/api\/admin\/shifts\/([^/]+)\/registrations\/([^/]+)\/(promote|cancel)$/, "POST", "reg_action");
   on(/^\/api\/admin\/shifts\/([^/]+)\/registrations\/([^/]+)\/attendance$/, "POST", "attendance");
+  on(/^\/api\/admin\/shifts\/([^/]+)\/registrations\/([^/]+)\/start$/, "POST", "reg_start");
   on(/^\/api\/admin\/shifts\/([^/]+)\/assign$/, "POST", "assign");
   on(/^\/api\/admin\/volunteers$/, "GET", "volunteers");
   if (!route) return allowed.length ? fail("METHOD_NOT_ALLOWED", 405) : fail("NOT_FOUND", 404);
   const { kind, params } = route as Route;
-  const withSub = kind === "reg_action" || kind === "attendance";
+  const withSub = kind === "reg_action" || kind === "attendance" || kind === "reg_start";
   const idParams = withSub ? [params[0]] : params;
   if (idParams.some((id) => !ID_PATTERN.test(id))) return fail("NOT_FOUND", 404);
   if (withSub && !SUB_PATTERN.test(params[1])) return fail("NOT_FOUND", 404);
@@ -1131,6 +1534,10 @@ export async function handleSchedulingRequest(request: Request, env: Env, url: U
       case "attendance": return await markAttendance(ctx, who, params[0], params[1], body);
       case "register": return await register(ctx, who, params[0], body);
       case "cancel_own": return await cancelOwn(ctx, who, params[0]);
+      case "start_own":
+        if (!who.volunteerActive) return fail("FORBIDDEN", 403);
+        return await changeStart(ctx, who, params[0], who.userSub, body, false);
+      case "reg_start": return await changeStart(ctx, who, params[0], params[1], body, true);
       case "task_list": return await listTasks(ctx);
       case "task_create": return await createTask(ctx, who, body);
       case "task_archive": return await archiveTasks(ctx, who, body);

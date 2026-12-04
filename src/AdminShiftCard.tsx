@@ -5,14 +5,15 @@ import { Feedback, StatusChip } from "./Feedback";
 import type { useFeedback } from "./Feedback";
 import ShiftForm from "./ShiftForm";
 import type { ShiftLike, ShiftPayload } from "./ShiftForm";
-import { errorOf, formatDateTime, getJson, postJson, shiftTimeText } from "./scheduleFormat";
+import { errorOf, formatDateTime, formatTime, getJson, postJson, shiftTimeText, startChoices } from "./scheduleFormat";
 
 export type AdminShift = ShiftLike & { id: string; registeredCount: number; waitlistCount: number; status: "open" | "closed" | "cancelled" };
 type Registration = {
   volunteerId: string; realName: string; status: "active" | "waitlisted" | "cancelled"; source: string;
   attendance: "present" | "absent" | null; serviceHours: number | null;
+  startAt?: string | null; defaultHours?: number; // R20: own start time (flexible slots) and default hours per person
 };
-type RosterShift = { started: boolean; defaultHours: number };
+type RosterShift = { started: boolean; defaultHours: number; flexible?: boolean; startAt?: string; latestStartAt?: string | null };
 type Volunteer = { id: string; realName: string; displayName: string };
 
 /** Shared controls passed down from the task screen: one busy flag and one message slot for the whole screen. */
@@ -24,15 +25,19 @@ export type Ctl = {
 };
 
 const REG_STATUS: Record<string, string> = { active: "已登記", waitlisted: "候補", cancelled: "已取消" };
-const HOUR_CHOICES = Array.from({ length: 48 }, (_, i) => (i + 1) / 2);
+// R20: whole hours 1～8 (an older value such as 1.5 is still shown when it is the current one)
+const HOUR_CHOICES = Array.from({ length: 8 }, (_, i) => i + 1);
+const hourChoices = (current: number | null) => current !== null && !HOUR_CHOICES.includes(current) ? [...HOUR_CHOICES, current].sort((a, b) => a - b) : HOUR_CHOICES;
 
 /** One shift for admins: roster (attendance, waitlist, assigning), stop / reopen, edit, cancel and delete. */
-export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterChange }: {
+export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterChange, flexible }: {
   taskId: string;
   shift: AdminShift;
   ctl: Ctl;
   defaultDate: string;
   afterChange: () => Promise<void>;
+  /** R20: this shift is a slot of a flexible task */
+  flexible?: { minHours: number; maxHours: number };
 }) {
   const { csrfToken, busy, fb, run } = ctl;
   const [rosterOpen, setRosterOpen] = useState(false);
@@ -114,7 +119,8 @@ export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterC
   function markAllPresent() {
     const pending = roster.filter(reg => reg.status === "active" && reg.attendance === null);
     if (pending.length === 0) { fb.error("roster-" + shift.id, "沒有未確認的人"); return; }
-    if (!window.confirm(`將 ${pending.length} 位未確認的人全部標記出席（時數 ${rosterShift.defaultHours} 小時）？`)) return;
+    const hoursNote = flexible ? "每人套用自己的預設時數" : `時數 ${rosterShift.defaultHours} 小時`;
+    if (!window.confirm(`將 ${pending.length} 位未確認的人全部標記出席（${hoursNote}）？`)) return;
     void run("roster-" + shift.id, async () => {
       for (const reg of pending) {
         await postJson(`/api/admin/shifts/${shift.id}/registrations/${encodeURIComponent(reg.volunteerId)}/attendance`, csrfToken, { attendance: "present" });
@@ -123,6 +129,16 @@ export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterC
       return `已將 ${pending.length} 位標記出席`;
     });
   }
+
+  // R20: change a volunteer's own start time in a flexible slot (admins: no 24-hour limit)
+  function changeStart(reg: Registration, startAt: string) {
+    void run(`reg-${shift.id}-${reg.volunteerId}`, async () => {
+      await postJson(`/api/admin/shifts/${shift.id}/registrations/${encodeURIComponent(reg.volunteerId)}/start`, csrfToken, { startAt });
+      await loadRoster();
+      return `已改為 ${formatTime(startAt)} 開始`;
+    });
+  }
+  const startOptions = flexible && rosterShift.startAt && rosterShift.latestStartAt ? startChoices(rosterShift.startAt, rosterShift.latestStartAt) : [];
 
   // R18: copy this shift to other dates (same time, length, places and notes)
   function copyTo(payload: BatchPayload) {
@@ -157,7 +173,13 @@ export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterC
         {shift.status === "open" ? <StatusChip tone="green">開放登記</StatusChip> : shift.status === "closed" ? <StatusChip tone="gray">停止登記</StatusChip> : <StatusChip tone="red">已取消</StatusChip>}
       </div>
       <dl className="facts">
-        <dt>名額</dt><dd>已登記 {shift.registeredCount}／{shift.capacity}{shift.waitlistCount > 0 ? `；候補 ${shift.waitlistCount} 人` : ""}</dd>
+        <dt>{flexible ? "人數" : "名額"}</dt>
+        <dd>
+          {flexible
+            ? `已登記 ${shift.registeredCount} 人${shift.capacity === null ? "（時段不限人數，受任務合計名額限制）" : `／時段上限 ${shift.capacity}`}`
+            : `已登記 ${shift.registeredCount}／${shift.capacity}`}
+          {shift.waitlistCount > 0 ? `；候補 ${shift.waitlistCount} 人` : ""}
+        </dd>
         <dt>登記</dt><dd>{shift.signupOpensAt ? formatDateTime(shift.signupOpensAt) + " 開始" : "立即開始"}，{shift.signupClosesAt ? formatDateTime(shift.signupClosesAt) + " 截止" : "不設截止"}</dd>
         {shift.location ? <><dt>地點</dt><dd>{shift.location}</dd></> : null}
         {shift.note ? <><dt>說明</dt><dd>{shift.note}</dd></> : null}
@@ -176,13 +198,13 @@ export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterC
       <Feedback state={fb.feedback} at={"shift-" + shift.id} />
 
       {copying ? (
-        <BatchShiftForm initial={shift} defaultDate={defaultDate} title="複製這個班次到其他日期" busy={busy} onSubmit={copyTo} onCancel={() => setCopying(false)}
+        <BatchShiftForm initial={shift} defaultDate={defaultDate} title={flexible ? "複製這個時段到其他日期" : "複製這個班次到其他日期"} busy={busy} onSubmit={copyTo} onCancel={() => setCopying(false)} flexible={flexible}
           feedback={<Feedback state={fb.feedback} at={"shift-copy-" + shift.id} />} />
       ) : null}
 
       {editing ? (
         <>
-          <ShiftForm initial={shift} defaultDate={defaultDate} submitLabel="儲存變更" busy={busy} onSubmit={save} onCancel={() => setEditing(false)}
+          <ShiftForm initial={shift} defaultDate={defaultDate} submitLabel="儲存變更" busy={busy} onSubmit={save} onCancel={() => setEditing(false)} flexible={flexible}
             feedback={<Feedback state={fb.feedback} at={"shift-edit-" + shift.id} />} />
           <div className="danger-zone">
             <span className="hint">測試用或建錯的班次可以刪除（必須沒有人登記或候補）。</span>
@@ -198,7 +220,8 @@ export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterC
             <h4>{started ? `登記名單與出勤（出席 ${presentCount}，未確認 ${unconfirmed}）` : "登記名單"}</h4>
             {started && unconfirmed > 0 ? <button className="btn btn-small" type="button" disabled={busy} onClick={markAllPresent}>未確認者全部標出席</button> : null}
           </div>
-          {started ? <p className="hint">出席才會計入服務時數，預設 {rosterShift.defaultHours} 小時，可逐人調整。</p> : null}
+          {started ? <p className="hint">出席才會計入服務時數，預設 {flexible ? "依各人開始時間，最多" : ""} {rosterShift.defaultHours} 小時，可逐人調整（1～8 小時）。</p> : null}
+          {flexible && startOptions.length > 0 ? <p className="hint">志工自選開始時間；管理員可以直接在名單上修改（不受 24 小時限制）。</p> : null}
           <Feedback state={fb.feedback} at={"roster-" + shift.id} />
           {roster.length === 0 ? <p className="hint">目前沒有人登記</p> : roster.map(reg => (
             <div className="roster-row" key={reg.volunteerId}>
@@ -206,6 +229,14 @@ export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterC
                 <span className="roster-name">{reg.realName || "（未填姓名）"}</span>
                 <StatusChip tone={reg.status === "active" ? "green" : reg.status === "waitlisted" ? "amber" : "gray"}>{REG_STATUS[reg.status]}</StatusChip>
                 {reg.source === "admin" ? <span className="tag">管理員代排</span> : null}
+                {flexible && reg.status !== "cancelled" && reg.startAt ? (
+                  startOptions.length > 0 ? (
+                    <select className="input input-short" aria-label={`${reg.realName} 的開始時間`} disabled={busy} value={reg.startAt}
+                      onChange={event => changeStart(reg, event.target.value)}>
+                      {(startOptions.includes(reg.startAt) ? startOptions : [reg.startAt, ...startOptions]).map(option => <option key={option} value={option}>{formatTime(option)} 開始</option>)}
+                    </select>
+                  ) : <span className="tag">{formatTime(reg.startAt)} 開始</span>
+                ) : null}
                 {started && reg.status === "active" ? (
                   reg.attendance === "present" ? <StatusChip tone="blue">出席 {reg.serviceHours} 小時</StatusChip>
                     : reg.attendance === "absent" ? <StatusChip tone="red">缺席</StatusChip> : <StatusChip tone="gray">未確認</StatusChip>
@@ -214,9 +245,9 @@ export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterC
                   {started && reg.status === "active" ? (
                     <>
                       {reg.attendance !== "present" ? <button className="btn btn-small" type="button" disabled={busy} onClick={() => mark(reg, "present")}>出席</button> : (
-                        <select className="input input-short" aria-label={`${reg.realName} 的服務時數`} disabled={busy} value={reg.serviceHours ?? rosterShift.defaultHours}
+                        <select className="input input-short" aria-label={`${reg.realName} 的服務時數`} disabled={busy} value={reg.serviceHours ?? reg.defaultHours ?? rosterShift.defaultHours}
                           onChange={event => mark(reg, "present", Number(event.target.value))}>
-                          {HOUR_CHOICES.map(h => <option key={h} value={h}>{h} 小時</option>)}
+                          {hourChoices(reg.serviceHours).map(h => <option key={h} value={h}>{h} 小時</option>)}
                         </select>
                       )}
                       {reg.attendance !== "absent" ? <button className="btn btn-small" type="button" disabled={busy} onClick={() => mark(reg, "absent")}>缺席</button> : null}

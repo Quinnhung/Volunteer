@@ -124,6 +124,9 @@ super_admin 只能在 Firebase 主控台建立或調整。一般管理員（admi
 | lastShiftEndAt | timestamp / null | 最後一個未取消班次的結束時間（R19，只在關閉封存時寫入） |
 | shiftCount | number | 未取消的班次數（R19，只在關閉封存時寫入） |
 | periodStoredAt | timestamp | 上面三個欄位的寫入時間（R19） |
+| kind | string | fixed（固定班次）／flexible（彈性時段）（R20；沒有欄位視為 fixed，建立後不能變更） |
+| totalCapacity | number | 彈性時段：合計名額＝整段期間的總人次（R20） |
+| minHours / maxHours | number | 彈性時段：每位志工的值勤時數區間，1～8 整數小時（R20；修改時複製到每個時段的 durationHours／durationMaxHours） |
 
 R19 起任務列表顯示任務期間、是否已結束與待確認出勤人數：未封存的任務每次由班次即時計算；關閉封存時把期間存在任務上，之後不再查它的班次（R19 之前已關閉的任務第一次列出時補存）。見 D-051。
 
@@ -133,10 +136,11 @@ R19 起任務列表顯示任務期間、是否已結束與待確認出勤人數�
 |---|---|---|
 | taskId | string | 所屬任務 |
 | startAt | timestamp | 開始時間（整點或半點）|
-| endAt | timestamp | 開始時間＋最長時間長度（由後端計算）|
-| durationHours | number | 時間長度，1～24 整數小時 |
-| durationMaxHours | number | 時間長度上限，區間時才有，否則為 null |
-| capacity | number | 名額上限 |
+| endAt | timestamp | 開始時間＋最長時間長度（由後端計算）；彈性時段為時段結束時間 |
+| durationHours | number | 時間長度，1～8 整數小時（R20 前為 1～24）；彈性時段＝任務的最少值勤時數 |
+| durationMaxHours | number | 時間長度上限，區間時才有，否則為 null；彈性時段＝任務的最多值勤時數（與最少相同時為 null） |
+| capacity | number / null | 名額上限；彈性時段為時段人數上限，null 表示不限（只受任務合計名額限制） |
+| flexible | boolean | 彈性時段的時段（R20）：startAt＝最早可到、endAt＝結束，志工自選開始時間 |
 | registeredCount | number | 正式報名人數（status active） |
 | status | string | open / closed / cancelled |
 | signupOpensAt | timestamp | 開放報名時間（可選，整點；留空則不限制） |
@@ -168,11 +172,14 @@ R11 之前建立的班次沒有 durationHours／durationMaxHours，由 startAt �
 | updatedAt | timestamp | 更新時間 |
 | managedBy | string | 遞補、代排或取消的管理員 LINE sub（可選） |
 | attendance | string | 出勤（R13）：present / absent；null 或沒有欄位表示未確認 |
-| serviceHours | number | 服務時數（R13）：只有 present 才有值，0.5～24、0.5 為單位，可為小數（Firestore doubleValue）；其他情況為 null |
+| serviceHours | number | 服務時數（R13）：只有 present 才有值；R20 起為 1～8 整數小時（之前可為 0.5～24 的小數，舊資料照原值保存）；其他情況為 null |
+| startAt | timestamp | 彈性時段：志工選的開始時間（R20；整點或半點，在最早可到～結束減最少時數之間）；固定班次沒有此欄位 |
 | attendanceBy | string | 標記出勤的管理員 LINE sub（R13） |
 | attendanceAt | timestamp | 標記出勤時間（R13） |
 
 出勤只能在班次開始後標記；登記被取消或改為候補時，attendance、serviceHours、attendanceBy、attendanceAt 一起清為 null（D-033）。
+
+R20 彈性時段：任務的已登記人次＝該任務所有未取消時段的 registeredCount 加總，不另存計數；登記、遞補、代排時在同一個交易讀取該任務所有時段（每個彈性時段任務最多 300 個時段）來檢查合計名額（D-052）。
 
 ### 3.8 attendance（不建立）
 

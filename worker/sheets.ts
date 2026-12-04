@@ -47,6 +47,7 @@ function durationsOf(shift: Values): { min: number; max: number | "" } {
 }
 
 const TASK_STATUS: Record<string, string> = { draft: "草稿", published: "已發布", closed: "已關閉封存" };
+const KIND: Record<string, string> = { fixed: "固定班次", flexible: "彈性時段" };
 const SHIFT_STATUS: Record<string, string> = { open: "開放登記", closed: "停止登記", cancelled: "已取消" };
 const REG_STATUS: Record<string, string> = { active: "已登記", waitlisted: "候補", cancelled: "已取消" };
 
@@ -114,6 +115,8 @@ async function buildTabs(ctx: FirestoreContext, now: Date): Promise<{ tabs: Tab[
       when.date, when.time, when.month, safeText(task.title), TASK_STATUS[str(task.status)] ?? "", d.min, d.max, safeText(shift.location || task.location),
       realName, lineName(sub), REG_STATUS[str(reg.status)] ?? "", reg.source === "admin" ? "管理員代排" : "志工登記",
       taipei(reg.registeredAt ?? reg.waitlistedAt).dateTime, attendance, hours,
+      // R20 (added at the end so existing formulas keep working)
+      KIND[str(task.kind)] ?? "固定班次", reg.startAt ? taipei(reg.startAt).time : "",
     ]);
     if (present) {
       const h = typeof hours === "number" ? hours : 0;
@@ -146,7 +149,9 @@ async function buildTabs(ctx: FirestoreContext, now: Date): Promise<{ tabs: Tab[
       const d = durationsOf(shift);
       return [
         when.date, when.time, safeText(task.title), TASK_STATUS[str(task.status)] ?? "", d.min, d.max, safeText(shift.location || task.location),
-        num(shift.capacity), num(shift.registeredCount), num(shift.waitlistCount), SHIFT_STATUS[str(shift.status)] ?? "",
+        shift.flexible === true && typeof shift.capacity !== "number" ? "不限" : num(shift.capacity), num(shift.registeredCount), num(shift.waitlistCount), SHIFT_STATUS[str(shift.status)] ?? "",
+        // R20
+        KIND[str(task.kind)] ?? "固定班次", taipei(shift.endAt).time, task.kind === "flexible" ? num(task.totalCapacity) : "",
       ];
     });
 
@@ -172,11 +177,12 @@ async function buildTabs(ctx: FirestoreContext, now: Date): Promise<{ tabs: Tab[
     { title: "志工名冊", sheetId: 102, frozen: true, rows: [["姓名", "識別碼", "LINE 名稱", "狀態", "核准日期", "最近登入", "累計出席次數", "累計服務時數"], ...volunteerRows] },
     { title: "登記紀錄", sheetId: 103, frozen: true, rows: [[
       "班次日期", "開始時間", "月份", "任務", "任務狀態", "時間長度（小時）", "時間長度上限（小時）", "地點",
-      "志工姓名", "LINE 名稱", "登記狀態", "來源", "登記時間", "出勤", "服務時數",
+      "志工姓名", "LINE 名稱", "登記狀態", "來源", "登記時間", "出勤", "服務時數", "任務類型", "志工選的開始時間",
     ], ...regRows] },
     { title: "服務時數", sheetId: 104, frozen: true, rows: [["月份", "志工姓名", "LINE 名稱", "出席次數", "服務時數"], ...hourRows] },
     { title: "任務班次", sheetId: 105, frozen: true, rows: [[
       "班次日期", "開始時間", "任務", "任務狀態", "時間長度（小時）", "時間長度上限（小時）", "地點", "名額", "已登記", "候補", "班次狀態",
+      "任務類型", "結束時間", "任務合計名額",
     ], ...shiftRows] },
     { title: "照片上傳", sheetId: 106, frozen: true, rows: [["上傳日期", "雲端檔名", "原始檔名", "種類", "大小（MB）", "上傳者", "識別碼", "上傳時間"], ...photoRows] },
   ];

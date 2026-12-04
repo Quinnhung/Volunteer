@@ -9,10 +9,14 @@
 // Pure functions (no React, no browser APIs) so they can be tested in Node.
 
 export type PromoShift = {
-  startAt: string; durationHours: number; durationMaxHours: number | null; capacity: number; registeredCount: number;
+  startAt: string; durationHours: number; durationMaxHours: number | null; capacity: number | null; registeredCount: number;
   status: string; location: string; note: string; signupClosesAt: string | null;
 };
-export type PromoTask = { title: string; description: string; location: string };
+/** R20: flexible tasks also pass their total places, the people already signed up (all slots) and the minimum hours. */
+export type PromoTask = {
+  title: string; description: string; location: string;
+  kind?: string; totalCapacity?: number | null; activeTotal?: number | null; minHours?: number | null;
+};
 export type PromoItem = { task: PromoTask; shifts: PromoShift[] };
 
 const OFFSET_MS = 8 * 3600_000;
@@ -62,10 +66,10 @@ export function dateRangesText(dates: string[]): string {
   return workdaysOnly && runs.some(run => run.start !== run.end) ? text + "，上班日開放" : text;
 }
 
-/** "09:00～12:00" for a fixed length, "上午8:30起" when the length is a range (volunteers choose how long). */
-function slotText(shift: PromoShift): string {
+/** "09:00～12:00" for a fixed length, "上午8:30起" when the length is a range or the slot is flexible. */
+function slotText(shift: PromoShift, flexible: boolean): string {
   const start = local(shift.startAt).minutes;
-  return shift.durationMaxHours ? `${ampm(start)}起` : `${clock(start)}～${clock(start + shift.durationHours * 60)}`;
+  return shift.durationMaxHours || flexible ? `${ampm(start)}起` : `${clock(start)}～${clock(start + shift.durationHours * 60)}`;
 }
 
 function sentence(text: string): string {
@@ -80,22 +84,32 @@ export function taskLines(item: PromoItem, number: number | null, now = Date.now
     lines.push("📅 目前沒有開放登記的班次");
     return lines;
   }
+  const flexible = item.task.kind === "flexible";
   const dates = [...new Set(shifts.map(shift => local(shift.startAt).date))];
-  const slots = [...new Map(shifts.map(shift => [slotText(shift), local(shift.startAt).minutes])).entries()].sort((a, b) => a[1] - b[1]).map(([text]) => text);
+  const slots = [...new Map(shifts.map(shift => [slotText(shift, flexible), local(shift.startAt).minutes])).entries()].sort((a, b) => a[1] - b[1]).map(([text]) => text);
   if (dates.length === 1 && slots.length === 1) {
     lines.push(`📅 ${mdw(dates[0])} ${slots[0]}`);
   } else {
     lines.push(`📅 ${dateRangesText(dates)}`);
     lines.push(`🕣 值勤時段：${slots.join(" 或 ")}`);
   }
-  const total = shifts.reduce((sum, shift) => sum + shift.capacity, 0);
-  const left = shifts.reduce((sum, shift) => sum + Math.max(0, shift.capacity - shift.registeredCount), 0);
-  lines.push(shifts.length === 1
-    ? `👥 名額：${total}位${left < total ? `（尚餘${left}位）` : ""}`
-    : `👥 合計${total}個名額${left < total ? `（尚餘${left}個）` : ""}。`);
+  if (flexible) {
+    // R20: the task total (people × days for the whole period), not the sum of the slots
+    const total = item.task.totalCapacity ?? 0;
+    const left = Math.max(0, total - (item.task.activeTotal ?? 0));
+    lines.push(`👥 合計${total}個名額${left < total ? `（尚餘${left}個）` : ""}。`);
+  } else {
+    const total = shifts.reduce((sum, shift) => sum + (shift.capacity ?? 0), 0);
+    const left = shifts.reduce((sum, shift) => sum + Math.max(0, (shift.capacity ?? 0) - shift.registeredCount), 0);
+    lines.push(shifts.length === 1
+      ? `👥 名額：${total}位${left < total ? `（尚餘${left}位）` : ""}`
+      : `👥 合計${total}個名額${left < total ? `（尚餘${left}個）` : ""}。`);
+  }
   const ranges = [...new Set(shifts.filter(shift => shift.durationMaxHours).map(shift => `${shift.durationHours}～${shift.durationMaxHours}`))];
   const notes = [...new Set(shifts.map(shift => shift.note.trim()).filter(Boolean))];
-  const extra = [...notes, ...(ranges.length === 1 ? [`每次值勤約${ranges[0]}小時`] : [])];
+  const extra = flexible
+    ? ["可自行安排到場時間", `值勤至少${item.task.minHours ?? shifts[0].durationHours}小時`, ...notes]
+    : [...notes, ...(ranges.length === 1 ? [`每次值勤約${ranges[0]}小時`] : [])];
   if (extra.length) lines.push(`⏰ ${sentence(extra.map(text => text.replace(/[。．.]$/, "")).join("，"))}`);
   const places = [...new Set(shifts.map(shift => shift.location.trim()).filter(Boolean))];
   const place = places.length ? places.join("、") : item.task.location.trim();
