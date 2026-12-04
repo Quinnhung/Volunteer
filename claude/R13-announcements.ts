@@ -1,0 +1,145 @@
+import type { Env } from "./env";
+import type { FirestoreContext } from "./firestore";
+import { FirestoreError, commit, fromFields, getDocument, runQuery, toFields } from "./firestore";
+import { getFirestoreContext } from "./gcp";
+import { auditWrite, checkWrite, cleanText, docName, fail, getCaller, json, randomId, readJson } from "./access";
+
+// R13 (2026-12-04): announcements. Admins create, edit, publish / unpublish, pin and delete;
+// approved volunteers and admins read published announcements (pinned first, newest first).
+
+const ID_PATTERN = /^[A-Za-z0-9]{20}$/;
+const STATUSES = ["draft", "published"] as const;
+
+function str(value: unknown): string { return typeof value === "string" ? value : ""; }
+function ms(value: unknown): number { const t = typeof value === "string" ? Date.parse(value) : NaN; return Number.isNaN(t) ? 0 : t; }
+
+type Input = { title?: string; body?: string; status?: string; pinned?: boolean };
+
+function parseInput(raw: Record<string, unknown>, partial: boolean): Input | Response {
+  const out: Input = {};
+  if (!partial || raw.title !== undefined) {
+    const title = cleanText(raw.title, 60, true);
+    if (title === null) return fail("INVALID_ANNOUNCEMENT_TITLE", 400);
+    out.title = title;
+  }
+  if (!partial || raw.body !== undefined) {
+    const body = cleanText(raw.body, 2000, true, true);
+    if (body === null) return fail("INVALID_ANNOUNCEMENT_BODY", 400);
+    out.body = body;
+  }
+  if (raw.status !== undefined || !partial) {
+    const status = raw.status ?? "draft";
+    if (typeof status !== "string" || !(STATUSES as readonly string[]).includes(status)) return fail("INVALID_STATUS", 400);
+    out.status = status;
+  }
+  if (raw.pinned !== undefined || !partial) {
+    const pinned = raw.pinned ?? false;
+    if (typeof pinned !== "boolean") return fail("INVALID_PINNED", 400);
+    out.pinned = pinned;
+  }
+  return out;
+}
+
+function view(id: string, v: ReturnType<typeof fromFields>, admin: boolean) {
+  const base = { id, title: str(v.title), body: str(v.body), pinned: v.pinned === true, publishedAt: v.publishedAt ?? null };
+  return admin ? { ...base, status: str(v.status), createdAt: v.createdAt ?? null, updatedAt: v.updatedAt ?? null } : base;
+}
+
+function sortItems<T extends { pinned: boolean; publishedAt: unknown; updatedAt?: unknown }>(items: T[]): T[] {
+  return items.sort((a, b) => Number(b.pinned) - Number(a.pinned) || ms(b.publishedAt ?? b.updatedAt) - ms(a.publishedAt ?? a.updatedAt));
+}
+
+async function listPublished(ctx: FirestoreContext): Promise<Response> {
+  const docs = await runQuery(ctx, "announcements", { filters: [{ field: "status", op: "EQUAL", value: "published" }], limit: 200 });
+  return json({ items: sortItems(docs.map((doc) => view(doc.id, fromFields(doc.fields), false))).slice(0, 50) });
+}
+
+async function listAll(ctx: FirestoreContext): Promise<Response> {
+  const docs = await runQuery(ctx, "announcements", { limit: 500 });
+  return json({ items: sortItems(docs.map((doc) => view(doc.id, fromFields(doc.fields), true))) });
+}
+
+async function create(ctx: FirestoreContext, actor: string, raw: Record<string, unknown>): Promise<Response> {
+  const input = parseInput(raw, false);
+  if (input instanceof Response) return input;
+  const id = randomId();
+  const now = new Date();
+  const path = "announcements/" + id;
+  await commit(ctx, [
+    {
+      update: {
+        name: docName(ctx, path),
+        fields: toFields({
+          title: input.title!, body: input.body!, status: input.status!, pinned: input.pinned!,
+          createdBy: actor, createdAt: now, updatedAt: now, publishedAt: input.status === "published" ? now : null,
+        }),
+      },
+      currentDocument: { exists: false },
+    },
+    auditWrite(ctx, actor, "announcement_create", path, now),
+  ]);
+  return json({ id }, 201);
+}
+
+async function update(ctx: FirestoreContext, actor: string, id: string, raw: Record<string, unknown>, remove: boolean): Promise<Response> {
+  const path = "announcements/" + id;
+  const doc = await getDocument(ctx, path);
+  if (!doc.exists || !doc.updateTime) return fail("NOT_FOUND", 404);
+  const now = new Date();
+  let write: Record<string, unknown>;
+  if (remove) {
+    write = { delete: docName(ctx, path), currentDocument: { updateTime: doc.updateTime } };
+  } else {
+    const input = parseInput(raw, true);
+    if (input instanceof Response) return input;
+    if (Object.keys(input).length === 0) return fail("NOTHING_TO_UPDATE", 400);
+    const current = fromFields(doc.fields);
+    const fields: Record<string, string | boolean | Date | null> = { ...input, updatedAt: now };
+    if (input.status === "published" && current.status !== "published") fields.publishedAt = now;
+    write = {
+      update: { name: docName(ctx, path), fields: toFields(fields) },
+      updateMask: { fieldPaths: Object.keys(fields) },
+      currentDocument: { updateTime: doc.updateTime },
+    };
+  }
+  try {
+    await commit(ctx, [write, auditWrite(ctx, actor, remove ? "announcement_delete" : "announcement_update", path, now)]);
+  } catch (error) {
+    if (error instanceof FirestoreError && (error.grpcStatus === "FAILED_PRECONDITION" || error.status === 409)) return fail("ANNOUNCEMENT_CHANGED", 409);
+    throw error;
+  }
+  return json({ ok: true });
+}
+
+export async function handleAnnouncementRequest(request: Request, env: Env, url: URL): Promise<Response | null> {
+  const path = url.pathname;
+  const isPublic = path === "/api/announcements";
+  const isAdminList = path === "/api/admin/announcements";
+  const match = path.match(/^\/api\/admin\/announcements\/([^/]+)(\/delete)?$/);
+  if (!isPublic && !isAdminList && !match && !path.startsWith("/api/admin/announcements/")) return null;
+  if (!isPublic && !isAdminList && !match) return fail("NOT_FOUND", 404);
+  if (match && !ID_PATTERN.test(match[1])) return fail("NOT_FOUND", 404);
+  const method = request.method;
+  if (isPublic && method !== "GET") return fail("METHOD_NOT_ALLOWED", 405);
+  if (match && method !== "POST") return fail("METHOD_NOT_ALLOWED", 405);
+  if (isAdminList && method !== "GET" && method !== "POST") return fail("METHOD_NOT_ALLOWED", 405);
+  try {
+    const ctx = await getFirestoreContext(env);
+    const caller = await getCaller(request, env, ctx);
+    if (!caller) return fail("LOGIN_REQUIRED", 401);
+    if (isPublic) {
+      if (caller.volunteerStatus !== "active" && !caller.adminRole) return fail("FORBIDDEN", 403);
+      return await listPublished(ctx);
+    }
+    if (!caller.adminRole) return fail("FORBIDDEN", 403);
+    if (method === "GET") return await listAll(ctx);
+    const blocked = await checkWrite(request, env, url, caller);
+    if (blocked) return blocked;
+    const body = await readJson(request);
+    if (!body) return fail("INVALID_JSON", 400);
+    if (isAdminList) return await create(ctx, caller.userSub, body);
+    return await update(ctx, caller.userSub, match![1], body, Boolean(match![2]));
+  } catch {
+    return fail("ANNOUNCEMENT_INTERNAL_ERROR", 500);
+  }
+}

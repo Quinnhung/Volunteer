@@ -336,6 +336,63 @@ check("copy task with no shifts needs no date", (await J(await post(ADMIN, `/api
 check("task edit title/description", (await post(ADMIN, `/api/admin/tasks/${TN}`, { title: "4月淨灘（改）", description: "" })).status === 200 &&
   store.get("tasks/" + TN)?.fields.title.stringValue === "4月淨灘（改）");
 
+// ---------- R13: attendance, service records, delete ----------
+r = await J(await post(ADMIN, "/api/admin/tasks", { title: "出勤測試", status: "published" }));
+const TA = r.body.id;
+const SAT = (await J(await mk(TA, { startAt: slot(30), durationHours: 3, durationMaxHours: 4, capacity: 5 }))).body.id;
+for (const v of VOLS.slice(0, 3)) await post(v, `/api/shifts/${SAT}/register`);
+const att = (v: string, body: unknown, who = ADMIN) => J(post(who, `/api/admin/shifts/${SAT}/registrations/${v}/attendance`, body) as any);
+check("attendance before shift start -> ATTENDANCE_TOO_EARLY", (await att(VOLS[0], { attendance: "present" })).body.error === "ATTENDANCE_TOO_EARLY");
+store.get("shifts/" + SAT)!.fields.startAt = { timestampValue: new Date(Math.floor(Date.now() / 1800e3) * 1800e3 - 2 * HOUR).toISOString() };
+check("volunteer cannot mark attendance -> 403", (await att(VOLS[0], { attendance: "present" }, VOLS[0])).status === 403);
+r = await att(VOLS[0], { attendance: "present" });
+check("present with default hours = lower bound of 3~4h", r.body.attendance === "present" && r.body.serviceHours === 3 && regDoc(SAT, VOLS[0])?.serviceHours.integerValue === "3" &&
+  !!regDoc(SAT, VOLS[0])?.attendanceAt.timestampValue && regDoc(SAT, VOLS[0])?.attendanceBy.stringValue === ADMIN, r.body);
+r = await att(VOLS[1], { attendance: "present", hours: 1.5 });
+check("present with 1.5 hours stored as doubleValue", r.body.serviceHours === 1.5 && regDoc(SAT, VOLS[1])?.serviceHours.doubleValue === 1.5, regDoc(SAT, VOLS[1]));
+check("invalid hours 0.3 / 25 / 0 / '2' -> INVALID_HOURS", (await att(VOLS[1], { attendance: "present", hours: 0.3 })).body.error === "INVALID_HOURS" &&
+  (await att(VOLS[1], { attendance: "present", hours: 25 })).body.error === "INVALID_HOURS" && (await att(VOLS[1], { attendance: "present", hours: 0 })).body.error === "INVALID_HOURS" &&
+  (await att(VOLS[1], { attendance: "present", hours: "2" })).body.error === "INVALID_HOURS");
+check("invalid attendance value -> INVALID_ATTENDANCE", (await att(VOLS[1], { attendance: "late" })).body.error === "INVALID_ATTENDANCE");
+r = await att(VOLS[2], { attendance: "absent", hours: 3 });
+check("absent -> no hours", r.body.attendance === "absent" && r.body.serviceHours === null && regDoc(SAT, VOLS[2])?.serviceHours.nullValue === null);
+check("not registered -> NOT_REGISTERED", (await att(VOLS[5], { attendance: "present" })).body.error === "NOT_REGISTERED");
+let rr = await J(await get(ADMIN, `/api/admin/shifts/${SAT}/registrations`));
+const byVol = (id: string) => rr.body.items.find((i: any) => i.volunteerId === id);
+check("roster shows attendance/hours and shift.started/defaultHours", byVol(VOLS[0]).attendance === "present" && byVol(VOLS[0]).serviceHours === 3 &&
+  byVol(VOLS[1]).serviceHours === 1.5 && byVol(VOLS[2]).attendance === "absent" && rr.body.shift.started === true && rr.body.shift.defaultHours === 3, rr.body);
+let rec = await J(await get(VOLS[1], "/api/shifts/records"));
+check("my records: started shifts only, totals", rec.status === 200 && rec.body.presentCount === 1 && rec.body.totalHours === 1.5 &&
+  rec.body.items.length === 1 && rec.body.items[0].taskTitle === "出勤測試" && rec.body.items[0].attendance === "present" && rec.body.items[0].durationMaxHours === 4, rec.body);
+check("records need login", (await call("GET", "/api/shifts/records")).status === 401);
+check("records for volunteer with future shifts only -> empty", (await J(await get(VOLS[3], "/api/shifts/records"))).body.items.every((i: any) => Date.parse(i.startAt) <= Date.now()));
+check("admin cancel clears attendance", (await act(SAT, VOLS[1], "cancel")).body.status === "cancelled" && regDoc(SAT, VOLS[1])?.attendance.nullValue === null &&
+  regDoc(SAT, VOLS[1])?.serviceHours.nullValue === null && (await J(await get(VOLS[1], "/api/shifts/records"))).body.presentCount === 0);
+check("attendance on cancelled registration -> NOT_REGISTERED", (await att(VOLS[1], { attendance: "present" })).body.error === "NOT_REGISTERED");
+check("clear attendance with null", (await att(VOLS[0], { attendance: null })).body.attendance === null && regDoc(SAT, VOLS[0])?.attendance.nullValue === null);
+await att(VOLS[0], { attendance: "present" });
+check("audit attendance_mark written", [...store.entries()].filter(([k, d]) => k.startsWith("auditLogs/") && d.fields.action.stringValue === "attendance_mark").length >= 5);
+
+// delete
+check("volunteer cannot delete -> 403", (await post(VOLS[0], `/api/admin/shifts/${SAT}/delete`)).status === 403);
+check("delete shift with registrations -> HAS_REGISTRATIONS", (await J(await post(ADMIN, `/api/admin/shifts/${SAT}/delete`))).body.error === "HAS_REGISTRATIONS");
+check("delete task with registrations -> HAS_REGISTRATIONS", (await J(await post(ADMIN, `/api/admin/tasks/${TA}/delete`))).body.error === "HAS_REGISTRATIONS");
+const SD = (await J(await mk(TA, { startAt: slot(40), durationHours: 2, capacity: 5 }))).body.id;
+await post(VOLS[6], `/api/shifts/${SD}/register`);
+await post(VOLS[6], `/api/shifts/${SD}/cancel`);
+r = await J(await post(ADMIN, `/api/admin/shifts/${SD}/delete`));
+check("delete shift with only cancelled registrations -> removed with its registrations", r.body.deleted === true && !store.has("shifts/" + SD) && !regDoc(SD, VOLS[6]) &&
+  [...store.values()].some(d => d.fields.action?.stringValue === "shift_delete"), r.body);
+check("delete missing shift -> 404", (await post(ADMIN, `/api/admin/shifts/${SD}/delete`)).status === 404);
+r = await J(await post(ADMIN, "/api/admin/tasks", { title: "測試資料", status: "published" }));
+const TD = r.body.id;
+const SD1 = (await J(await mk(TD, { startAt: slot(50), durationHours: 2, capacity: 5 }))).body.id;
+const SD2 = (await J(await mk(TD, { startAt: slot(60), durationHours: 2, capacity: 5 }))).body.id;
+check("delete published task -> UNPUBLISH_BEFORE_DELETE", (await J(await post(ADMIN, `/api/admin/tasks/${TD}/delete`))).body.error === "UNPUBLISH_BEFORE_DELETE");
+await post(ADMIN, `/api/admin/tasks/${TD}`, { status: "draft" });
+r = await J(await post(ADMIN, `/api/admin/tasks/${TD}/delete`));
+check("delete draft task -> task and shifts removed", r.body.deleted === true && r.body.shifts === 2 && !store.has("tasks/" + TD) && !store.has("shifts/" + SD1) && !store.has("shifts/" + SD2), r.body);
+
 // ---------- heavier contention with injected aborts ----------
 r = await J(await mk(T1, { startAt: slot(80), durationHours: 2, capacity: 3 }));
 const S5 = r.body.id; abortRate = 0.3;
