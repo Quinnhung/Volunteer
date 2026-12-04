@@ -332,16 +332,31 @@ async function listTasks(ctx: FirestoreContext): Promise<Response> {
     runQuery(ctx, "tasks", { limit: 500 }),
     runQuery(ctx, "shifts", { filters: [{ field: "endAt", op: "GREATER_THAN_OR_EQUAL", value: new Date() }], orderBy: "endAt", limit: 500 }),
   ]);
-  const upcoming = new Map<string, number>();
+  // Summary of upcoming (not yet ended, not cancelled) shifts per task, shown on the admin task list (R12).
+  type Summary = { count: number; nextMs: number | null; registered: number; capacity: number; waitlist: number };
+  const summary = new Map<string, Summary>();
   for (const shift of shifts) {
     const values = fromFields(shift.fields);
-    if (values.status !== "cancelled") upcoming.set(str(values.taskId), (upcoming.get(str(values.taskId)) ?? 0) + 1);
+    if (values.status === "cancelled") continue;
+    const taskId = str(values.taskId);
+    const item = summary.get(taskId) ?? { count: 0, nextMs: null, registered: 0, capacity: 0, waitlist: 0 };
+    const startMs = timeMs(values.startAt);
+    item.count += 1;
+    if (startMs !== null && (item.nextMs === null || startMs < item.nextMs)) item.nextMs = startMs;
+    item.registered += num(values.registeredCount);
+    item.capacity += num(values.capacity);
+    item.waitlist += num(values.waitlistCount);
+    summary.set(taskId, item);
   }
   const items = tasks.map((task) => {
     const v = fromFields(task.fields);
+    const s = summary.get(task.id);
     return {
       id: task.id, title: str(v.title), description: str(v.description), location: str(v.location),
-      status: str(v.status), createdAt: v.createdAt ?? null, updatedAt: v.updatedAt ?? null, upcomingShifts: upcoming.get(task.id) ?? 0,
+      status: str(v.status), createdAt: v.createdAt ?? null, updatedAt: v.updatedAt ?? null,
+      upcomingShifts: s?.count ?? 0,
+      nextShiftAt: s?.nextMs != null ? new Date(s.nextMs).toISOString() : null,
+      registeredTotal: s?.registered ?? 0, capacityTotal: s?.capacity ?? 0, waitlistTotal: s?.waitlist ?? 0,
     };
   });
   items.sort((a, b) => (timeMs(b.createdAt) ?? 0) - (timeMs(a.createdAt) ?? 0));
