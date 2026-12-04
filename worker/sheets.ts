@@ -46,7 +46,7 @@ function durationsOf(shift: Values): { min: number; max: number | "" } {
   return { min: Math.max(1, Math.round((end - start) / HOUR_MS)), max: "" };
 }
 
-const TASK_STATUS: Record<string, string> = { draft: "草稿", published: "已發布", closed: "已關閉" };
+const TASK_STATUS: Record<string, string> = { draft: "草稿", published: "已發布", closed: "已關閉封存" };
 const SHIFT_STATUS: Record<string, string> = { open: "開放登記", closed: "停止登記", cancelled: "已取消" };
 const REG_STATUS: Record<string, string> = { active: "已登記", waitlisted: "候補", cancelled: "已取消" };
 

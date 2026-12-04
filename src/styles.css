@@ -467,3 +467,36 @@ textarea.input { min-height: 84px; resize: vertical; }
 .btn-line { border-color: #b9e6cb; color: #078a3f; }
 .btn-danger-solid, .btn-danger-solid:hover:not(:disabled) { border-color: #b3452f; background: #b3452f; color: #fff; }
 .confirm-inline { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; color: #96473a; font-size: 13px; font-weight: 700; }
+
+/* ---------------------------------------------------------------- R19: filters, task list states, shift list by date */
+.filter-panel { display: grid; gap: 10px; padding: 12px 14px; border: 1px solid var(--line, #dde7de); border-radius: 12px; background: rgba(255, 255, 255, 0.75); }
+.filter-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.field-inline { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; }
+.field-inline .input { width: auto; min-height: 38px; }
+.filter-search { flex: 1 1 200px; width: auto; min-height: 38px; }
+.chips { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.task-card.task-ended { border-left-color: #8d9a92; }
+
+.day-group { display: grid; gap: 8px; }
+.day-head { margin: 4px 0 0; padding: 4px 10px; border-left: 4px solid var(--accent, #2f7d55); color: #223b2c; font-size: 15px; }
+.day-rows { display: grid; gap: 8px; }
+.shift-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 14px; align-items: center; padding: 10px 14px;
+  border: 1px solid var(--line, #e2eae2); border-radius: 12px; background: #fff;
+}
+.shift-row > .feedback { grid-column: 1 / -1; }
+.shift-row-main { display: grid; gap: 2px; min-width: 0; }
+.shift-row-time { color: #1e6746; font-size: 14px; font-weight: 800; }
+.shift-row-title { color: #223b2c; font-size: 15px; }
+.shift-row-meta { color: #66756b; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.shift-row-side { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.shift-row-side .actions { flex-wrap: nowrap; }
+.shift-row-side .hint { max-width: 220px; }
+@media (max-width: 640px) {
+  .shift-row { grid-template-columns: minmax(0, 1fr); }
+  .shift-row-side { justify-content: space-between; }
+  .shift-row-side .actions { flex-wrap: wrap; }
+  .filter-panel { padding: 10px; }
+  .field-inline { flex: 1 1 140px; }
+  .field-inline .input { flex: 1 1 auto; width: 100%; }
+}

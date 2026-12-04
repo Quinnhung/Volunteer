@@ -216,8 +216,9 @@ export async function rollback(ctx: FirestoreContext, transaction: string): Prom
 
 export type QueryFilter = {
   field: string;
-  op: "EQUAL" | "GREATER_THAN_OR_EQUAL" | "LESS_THAN";
-  value: string | Date;
+  // R19: "IN" with up to 30 string values (single-field, no composite index needed)
+  op: "EQUAL" | "GREATER_THAN_OR_EQUAL" | "LESS_THAN" | "IN";
+  value: string | Date | string[];
 };
 
 /** Structured query on one collection (R10). Returns up to `limit` documents. */
@@ -232,7 +233,9 @@ export async function runQuery(
       op: filter.op,
       value: filter.value instanceof Date
         ? { timestampValue: filter.value.toISOString() }
-        : { stringValue: filter.value },
+        : Array.isArray(filter.value)
+          ? { arrayValue: { values: filter.value.map((item) => ({ stringValue: item })) } }
+          : { stringValue: filter.value },
     },
   }));
   const structuredQuery: Record<string, unknown> = {

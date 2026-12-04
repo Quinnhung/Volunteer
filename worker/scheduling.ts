@@ -175,6 +175,12 @@ function durations(shift: Values): { durationHours: number; durationMaxHours: nu
   return { durationHours: Math.min(MAX_DURATION_HOURS, Math.max(1, Math.round((end - start) / HOUR_MS))), durationMaxHours: null };
 }
 
+/** R19: service hours filled in when marking present — the longest length of the shift (e.g. 3 for "1～3 小時"). */
+function defaultServiceHours(shift: Values): number {
+  const { durationHours, durationMaxHours } = durations(shift);
+  return durationMaxHours ?? durationHours;
+}
+
 function shiftView(id: string, shift: Values, task: Values, myStatus: string | null, nowMs: number) {
   const startMs = timeMs(shift.startAt) ?? 0;
   const opensMs = timeMs(shift.signupOpensAt);
@@ -336,40 +342,166 @@ function taskInput(body: Record<string, unknown>, partial: boolean): Record<stri
   return out;
 }
 
-async function listTasks(ctx: FirestoreContext): Promise<Response> {
-  const [tasks, shifts] = await Promise.all([
-    runQuery(ctx, "tasks", { limit: 500 }),
-    runQuery(ctx, "shifts", { filters: [{ field: "endAt", op: "GREATER_THAN_OR_EQUAL", value: new Date() }], orderBy: "endAt", limit: 500 }),
-  ]);
-  // Summary of upcoming (not yet ended, not cancelled) shifts per task, shown on the admin task list (R12).
-  type Summary = { count: number; nextMs: number | null; registered: number; capacity: number; waitlist: number };
-  const summary = new Map<string, Summary>();
+// R19 (2026-12-05): task list with each task's period (first shift start ～ last shift end), whether it has ended
+// (it has shifts and all non-cancelled shifts are over) and how many attendances are still unconfirmed.
+// Open tasks are computed from their shifts (taskId IN …, 30 ids per query). Archived ("關閉封存", status closed) tasks
+// keep the period stored when they were archived, so old tasks do not make this list slower over time; archived tasks
+// from before R19 are computed once and the period is stored.
+const IN_LIMIT = 30;
+const SHIFT_SUMMARY_FIELDS = ["taskId", "startAt", "endAt", "status", "capacity", "registeredCount", "waitlistCount"];
+
+async function queryByTaskIds(ctx: FirestoreContext, collection: string, taskIds: string[], select: string[]) {
+  const chunks: string[][] = [];
+  for (let i = 0; i < taskIds.length; i += IN_LIMIT) chunks.push(taskIds.slice(i, i + IN_LIMIT));
+  const results = await Promise.all(chunks.map((ids) =>
+    runQuery(ctx, collection, { filters: [{ field: "taskId", op: "IN", value: ids }], select, limit: 5000 })));
+  return results.flat();
+}
+
+type TaskFacts = {
+  firstStartMs: number | null; lastEndMs: number | null; shiftCount: number;
+  upcoming: number; nextMs: number | null; registered: number; capacity: number; waitlist: number;
+  started: Set<string>;
+};
+
+function taskFacts(shifts: Array<{ id: string; fields: Record<string, FsValue> | undefined }>, nowMs: number): Map<string, TaskFacts> {
+  const facts = new Map<string, TaskFacts>();
   for (const shift of shifts) {
     const values = fromFields(shift.fields);
     if (values.status === "cancelled") continue;
     const taskId = str(values.taskId);
-    const item = summary.get(taskId) ?? { count: 0, nextMs: null, registered: 0, capacity: 0, waitlist: 0 };
+    const item = facts.get(taskId) ?? { firstStartMs: null, lastEndMs: null, shiftCount: 0, upcoming: 0, nextMs: null, registered: 0, capacity: 0, waitlist: 0, started: new Set<string>() };
     const startMs = timeMs(values.startAt);
-    item.count += 1;
-    if (startMs !== null && (item.nextMs === null || startMs < item.nextMs)) item.nextMs = startMs;
-    item.registered += num(values.registeredCount);
-    item.capacity += num(values.capacity);
-    item.waitlist += num(values.waitlistCount);
-    summary.set(taskId, item);
+    const endMs = timeMs(values.endAt) ?? startMs;
+    item.shiftCount += 1;
+    if (startMs !== null && (item.firstStartMs === null || startMs < item.firstStartMs)) item.firstStartMs = startMs;
+    if (endMs !== null && (item.lastEndMs === null || endMs > item.lastEndMs)) item.lastEndMs = endMs;
+    if (startMs !== null && startMs <= nowMs) item.started.add(shift.id);
+    // upcoming = not yet ended (same as before R19)
+    if (endMs !== null && endMs >= nowMs) {
+      item.upcoming += 1;
+      if (startMs !== null && (item.nextMs === null || startMs < item.nextMs)) item.nextMs = startMs;
+      item.registered += num(values.registeredCount);
+      item.capacity += num(values.capacity);
+      item.waitlist += num(values.waitlistCount);
+    }
+    facts.set(taskId, item);
   }
+  return facts;
+}
+
+/** Active registrations without attendance on shifts that have started, per task. */
+async function pendingAttendance(ctx: FirestoreContext, facts: Map<string, TaskFacts>): Promise<Map<string, number>> {
+  const taskIds = [...facts.entries()].filter(([, item]) => item.started.size > 0).map(([id]) => id);
+  const pending = new Map<string, number>();
+  if (taskIds.length === 0) return pending;
+  const regs = await queryByTaskIds(ctx, "registrations", taskIds, ["taskId", "shiftId", "status", "attendance"]);
+  for (const reg of regs) {
+    const values = fromFields(reg.fields);
+    const taskId = str(values.taskId);
+    if (values.status !== "active" || values.attendance === "present" || values.attendance === "absent") continue;
+    if (!facts.get(taskId)?.started.has(str(values.shiftId))) continue;
+    pending.set(taskId, (pending.get(taskId) ?? 0) + 1);
+  }
+  return pending;
+}
+
+async function listTasks(ctx: FirestoreContext): Promise<Response> {
+  const tasks = await runQuery(ctx, "tasks", { limit: 500 });
+  const now = new Date();
+  const nowMs = now.getTime();
+  const taskValues = new Map(tasks.map((task) => [task.id, fromFields(task.fields)]));
+  const hasStoredPeriod = (values: Values) => values.periodStoredAt !== undefined && values.periodStoredAt !== null;
+  const compute = tasks.filter((task) => ID_PATTERN.test(task.id) &&
+    (taskValues.get(task.id)!.status !== "closed" || !hasStoredPeriod(taskValues.get(task.id)!))).map((task) => task.id);
+  const facts = compute.length ? taskFacts(await queryByTaskIds(ctx, "shifts", compute, SHIFT_SUMMARY_FIELDS), nowMs) : new Map<string, TaskFacts>();
+  const openFacts = new Map([...facts].filter(([id]) => taskValues.get(id)?.status !== "closed"));
+  const pending = await pendingAttendance(ctx, openFacts);
+
+  // archived before R19: store the period now (one commit, best effort)
+  const backfill = compute.filter((id) => taskValues.get(id)!.status === "closed");
+  if (backfill.length) {
+    try {
+      await commit(ctx, backfill.map((id) => periodWrite(ctx, id, facts.get(id), now)));
+    } catch {
+      // computed again next time
+    }
+  }
+
   const items = tasks.map((task) => {
-    const v = fromFields(task.fields);
-    const s = summary.get(task.id);
+    const v = taskValues.get(task.id)!;
+    const archived = v.status === "closed";
+    const f = facts.get(task.id);
+    const stored = archived && hasStoredPeriod(v);
+    const firstMs = stored ? timeMs(v.firstShiftAt) : f?.firstStartMs ?? null;
+    const lastMs = stored ? timeMs(v.lastShiftEndAt) : f?.lastEndMs ?? null;
+    const shiftCount = stored ? num(v.shiftCount) : f?.shiftCount ?? 0;
     return {
       id: task.id, title: str(v.title), description: str(v.description), location: str(v.location),
       status: str(v.status), createdAt: v.createdAt ?? null, updatedAt: v.updatedAt ?? null,
-      upcomingShifts: s?.count ?? 0,
-      nextShiftAt: s?.nextMs != null ? new Date(s.nextMs).toISOString() : null,
-      registeredTotal: s?.registered ?? 0, capacityTotal: s?.capacity ?? 0, waitlistTotal: s?.waitlist ?? 0,
+      upcomingShifts: archived ? 0 : f?.upcoming ?? 0,
+      nextShiftAt: !archived && f?.nextMs != null ? new Date(f.nextMs).toISOString() : null,
+      registeredTotal: archived ? 0 : f?.registered ?? 0, capacityTotal: archived ? 0 : f?.capacity ?? 0, waitlistTotal: archived ? 0 : f?.waitlist ?? 0,
+      shiftCount,
+      firstShiftAt: firstMs !== null ? new Date(firstMs).toISOString() : null,
+      lastShiftEndAt: lastMs !== null ? new Date(lastMs).toISOString() : null,
+      ended: shiftCount > 0 && lastMs !== null && lastMs < nowMs,
+      pendingAttendance: archived ? null : pending.get(task.id) ?? 0,
     };
   });
   items.sort((a, b) => (timeMs(b.createdAt) ?? 0) - (timeMs(a.createdAt) ?? 0));
   return json({ items });
+}
+
+/** Stores the period of an archived task (first start, last end, number of non-cancelled shifts). */
+function periodWrite(ctx: FirestoreContext, taskId: string, item: TaskFacts | undefined, now: Date, precondition?: Record<string, unknown>) {
+  const fields = {
+    firstShiftAt: item?.firstStartMs != null ? new Date(item.firstStartMs) : null,
+    lastShiftEndAt: item?.lastEndMs != null ? new Date(item.lastEndMs) : null,
+    shiftCount: item?.shiftCount ?? 0,
+    periodStoredAt: now,
+  };
+  return {
+    update: { name: docName(ctx, "tasks/" + taskId), fields: toFields(fields) },
+    updateMask: { fieldPaths: Object.keys(fields) },
+    currentDocument: precondition ?? { exists: true },
+  };
+}
+
+// R19: archive ("關閉封存") several tasks at once — only tasks that have ended and whose attendance is all confirmed.
+const MAX_ARCHIVE = 50;
+async function archiveTasks(ctx: FirestoreContext, who: Who, body: Record<string, unknown>): Promise<Response> {
+  const ids = body.taskIds;
+  if (!Array.isArray(ids) || ids.length === 0 || ids.length > MAX_ARCHIVE || ids.some((id) => typeof id !== "string" || !ID_PATTERN.test(id))) {
+    return fail("INVALID_TASKS", 400, { max: MAX_ARCHIVE });
+  }
+  const unique = [...new Set(ids as string[])];
+  const docs = await batchGet(ctx, unique.map((id) => "tasks/" + id));
+  const now = new Date();
+  const facts = taskFacts(await queryByTaskIds(ctx, "shifts", unique, SHIFT_SUMMARY_FIELDS), now.getTime());
+  const pending = await pendingAttendance(ctx, facts);
+  const writes: Array<Record<string, unknown>> = [];
+  const archived: string[] = [];
+  const skipped: Array<{ id: string; reason: string }> = [];
+  for (const id of unique) {
+    const doc = docs.get("tasks/" + id);
+    const item = facts.get(id);
+    if (!doc?.exists) { skipped.push({ id, reason: "NOT_FOUND" }); continue; }
+    if (fromFields(doc.fields).status === "closed") { skipped.push({ id, reason: "ALREADY_ARCHIVED" }); continue; }
+    if (!item || item.lastEndMs === null || item.lastEndMs >= now.getTime()) { skipped.push({ id, reason: "NOT_ENDED" }); continue; }
+    if ((pending.get(id) ?? 0) > 0) { skipped.push({ id, reason: "ATTENDANCE_PENDING" }); continue; }
+    const fields = { status: "closed", updatedAt: now };
+    writes.push({
+      update: { name: docName(ctx, "tasks/" + id), fields: toFields(fields) },
+      updateMask: { fieldPaths: Object.keys(fields) },
+      currentDocument: { exists: true },
+    });
+    writes.push(periodWrite(ctx, id, item, now));
+    writes.push(audit(ctx, who.userSub, "task_archive", "tasks/" + id, now));
+    archived.push(id);
+  }
+  if (writes.length) await commit(ctx, writes);
+  return json({ archived, skipped });
 }
 
 async function createTask(ctx: FirestoreContext, who: Who, body: Record<string, unknown>): Promise<Response> {
@@ -399,14 +531,20 @@ async function updateTask(ctx: FirestoreContext, who: Who, taskId: string, body:
   const now = new Date();
   const values: Record<string, string | Date> = { ...input, updatedAt: now };
   if (input.status === "published" && !fromFields(current.fields).publishedAt) values.publishedAt = now;
-  await commit(ctx, [
+  const writes: Array<Record<string, unknown>> = [
     {
       update: { name: docName(ctx, "tasks/" + taskId), fields: toFields(values) },
       updateMask: { fieldPaths: Object.keys(values) },
       currentDocument: { exists: true },
     },
-    audit(ctx, who.userSub, "task_update", "tasks/" + taskId, now),
-  ]);
+  ];
+  // R19: "關閉封存" stores the task period (see listTasks)
+  if (input.status === "closed") {
+    const facts = taskFacts(await queryByTaskIds(ctx, "shifts", [taskId], SHIFT_SUMMARY_FIELDS), now.getTime());
+    writes.push(periodWrite(ctx, taskId, facts.get(taskId), now));
+  }
+  writes.push(audit(ctx, who.userSub, "task_update", "tasks/" + taskId, now));
+  await commit(ctx, writes);
   return json({ id: taskId });
 }
 
@@ -699,7 +837,7 @@ async function listShiftRegistrations(ctx: FirestoreContext, shiftId: string): P
     items,
     shift: {
       capacity: num(shiftValues.capacity), registeredCount: num(shiftValues.registeredCount),
-      started: (timeMs(shiftValues.startAt) ?? Infinity) <= Date.now(), defaultHours: durations(shiftValues).durationHours,
+      started: (timeMs(shiftValues.startAt) ?? Infinity) <= Date.now(), defaultHours: defaultServiceHours(shiftValues),
     },
   });
 }
@@ -802,7 +940,7 @@ async function markAttendance(ctx: FirestoreContext, who: Who, shiftId: string, 
     const regDoc = docs.get(paths[1]);
     const reg = regDoc?.exists ? fromFields(regDoc.fields) : null;
     if (!reg || reg.status !== "active") return fail("NOT_REGISTERED", 409);
-    const serviceHours = attendance === "present" ? hours ?? durations(shift).durationHours : null;
+    const serviceHours = attendance === "present" ? hours ?? defaultServiceHours(shift) : null;
     return {
       writes: [
         {
@@ -950,6 +1088,7 @@ export async function handleSchedulingRequest(request: Request, env: Env, url: U
   on(/^\/api\/shifts\/([^/]+)\/cancel$/, "POST", "cancel_own");
   on(/^\/api\/admin\/tasks$/, "GET", "task_list");
   on(/^\/api\/admin\/tasks$/, "POST", "task_create");
+  on(/^\/api\/admin\/tasks\/archive$/, "POST", "task_archive");
   on(/^\/api\/admin\/tasks\/([^/]+)$/, "POST", "task_update");
   on(/^\/api\/admin\/tasks\/([^/]+)\/copy$/, "POST", "task_copy");
   on(/^\/api\/admin\/tasks\/([^/]+)\/delete$/, "POST", "task_delete");
@@ -994,6 +1133,7 @@ export async function handleSchedulingRequest(request: Request, env: Env, url: U
       case "cancel_own": return await cancelOwn(ctx, who, params[0]);
       case "task_list": return await listTasks(ctx);
       case "task_create": return await createTask(ctx, who, body);
+      case "task_archive": return await archiveTasks(ctx, who, body);
       case "task_update": return await updateTask(ctx, who, params[0], body);
       case "task_copy": return await copyTask(ctx, who, params[0], body);
       case "shift_list": return await listTaskShifts(ctx, params[0]);
