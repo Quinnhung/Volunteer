@@ -30,7 +30,8 @@
 | `driveFolders` | 日期子資料夾對照 |
 | `driveUploadSessions` | 進行中的分段上傳工作階段 |
 | `sessions` | 網站 Session |
-| `system` | 初始化紀錄 |
+| `system` | 初始化紀錄（bootstrap）與網站設定（siteSettings） |
+| `privacyNotices` | 個資告知每個版本的全文 |
 | `systemIntegrations` | 雲端硬碟連線（googleDrive）與試算表匯出狀態（googleSheetsExport） |
 | `issueReports` | 問題回報 |
 | `issueReportLimits` | 問題回報次數計數 |
@@ -57,7 +58,7 @@
 | realName | string | 真實姓名 |
 | status | string | pending / approved / rejected / revoked（志工資格被註銷） |
 | appliedAt | timestamp | 送出時間 |
-| consentVersion | string | 同意的個資告知版本，目前為 `2026-12-05-v2`（D-055） |
+| consentVersion | string | 申請者同意的個資告知版本（`YYYY-MM-DD-vN`；內建版本為 `2026-12-05-v2`，D-059） |
 | consentedAt | timestamp | 勾選同意時間 |
 | rejectedCount | number | 累計被拒次數 |
 | lastRejectedAt | timestamp / null | 最近一次被拒時間 |
@@ -255,6 +256,36 @@ Drive 上傳工作階段網址視為敏感資料，只在 Worker 使用，不回
 
 2026-12-03 在 Firebase 主控台手動建立；網站沒有重新初始化的途徑（D-017）。
 
+### 3.13a system/siteSettings
+
+網站設定（D-058、D-059）。只存和內建預設不同的欄位；沒有這份文件就全部用預設。
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| siteName、subtitle、orgName、mark | string | 品牌：網站名稱、副標、單位名稱、標誌字 |
+| lead、firstUse、f1Title～f3Title、f1Text～f3Text、footer | string | 首頁文字；subtitle、lead、firstUse、footer 存空字串代表「不顯示」 |
+| phone、lineId、email | string | 公開的聯絡方式 |
+| tabMine、tabOpen、tabPhotos、tabApply、tabTasks、tabRoster、tabNews、tabReports、tabSystem、tabSite | string | 分頁名稱 |
+| groupVolunteer、groupAdmin、groupSuper | string | 群組名稱 |
+| theme | string | 配色：harbor、terracotta、berry、graphite（森林綠為預設，不存） |
+| updatedAt、updatedBy | timestamp、string | 上次儲存前四區的時間與超級管理員 LINE sub |
+| privacyVersion、privacySeq、privacyHtml | string、number、string | 目前的個資告知版本、序號與 HTML（沒有時用內建版本） |
+| privacyUpdatedAt、privacyUpdatedBy | timestamp、string | 上次修改個資告知的時間與人 |
+
+欄位名稱、字數上限與預設值在 `src/siteConfig.ts`。上線前清空時保留（在 `system` 集合裡）。
+
+### 3.13b privacyNotices/{version}
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| version | string | 版本（同文件 ID，例如 `2026-12-06-v3`） |
+| seq | number | 序號 |
+| html | string | 告知全文（已清理的 HTML） |
+| createdAt、createdBy | timestamp、string | 建立時間與超級管理員 LINE sub；內建版本為 `built-in` |
+| builtIn | boolean | 是否為程式內建的版本 |
+
+只新增、不修改或刪除；上線前清空時保留。
+
 ### 3.14 systemIntegrations/googleDrive
 
 | 欄位 | 型別 | 說明 |
@@ -327,6 +358,7 @@ Drive 上傳工作階段網址視為敏感資料，只在 Worker 使用，不回
 - announcements：status（= published）
 - photoUploads：uploadedBy（我上傳的檔案）；管理員清單不加條件，只讀列表需要的欄位
 - issueReports：不加條件
+- privacyNotices：不加條件（最多 100 筆，在 Worker 內依序號排序）
 - 報表同步與志工名冊會讀整個 tasks、shifts、registrations、volunteers、photoUploads 集合
 
 日後若需要多欄位條件或排序，再依 Firestore 錯誤訊息建立複合索引。資料量變大時（例如 photoUploads 超過 5,000 筆），改為依月份等條件分段查詢。
@@ -343,6 +375,6 @@ Drive 上傳工作階段網址視為敏感資料，只在 Worker 使用，不回
 ## 6. 保存與刪除
 
 - 個人資料在網站營運期間保存，停止使用網站時全部刪除（D-055）。
-- 封測資料在正式上線前清空一次，範圍與步驟見 [操作手冊](OPERATIONS.md)（D-054）。
+- 封測資料在正式上線前清空一次，範圍與步驟見 [操作手冊](OPERATIONS.md)（D-054）。`system`（含網站設定）與 `privacyNotices` 保留。
 - 網站沒有刪除個人資料的功能；個別刪除要求由專案擁有者依操作手冊處理。
 - Firestore 沒有設定正式備份；同步到 Google 試算表的內容可作為快照。

@@ -2,9 +2,12 @@ import type { Env } from "./env";
 import { getFirestoreContext } from "./gcp";
 import { FirestoreError, commit, fromFields, getDocument, listDocuments, toFields } from "./firestore";
 import { readSession, verifyCsrf } from "./session";
+import { SETTINGS_PATH, privacyOf } from "./siteSettings";
+import { DEFAULT_PRIVACY_VERSION } from "../src/siteConfig";
 
-// R21: bump whenever the notice text on the application form (src/App.tsx) changes.
-export const CONSENT_VERSION = "2026-12-05-v2";
+// R22: the privacy notice is edited in 網站設定 and every change gets a new version (worker/siteSettings.ts).
+// CONSENT_VERSION is the built-in version (the R21 text), used until the notice is first changed.
+export const CONSENT_VERSION = DEFAULT_PRIVACY_VERSION;
 export const REAL_NAME_MAX = 30;
 
 const JSON_HEADERS = {
@@ -83,9 +86,15 @@ async function getMyApplication(
   ctx: { projectId: string; token: string },
   userSub: string,
 ): Promise<Response> {
-  const doc = await getDocument(ctx, "volunteerApplications/" + userSub);
+  const [doc, settings] = await Promise.all([
+    getDocument(ctx, "volunteerApplications/" + userSub),
+    getDocument(ctx, SETTINGS_PATH),
+  ]);
+  // R22: the notice to show on the form, with its version (sent back when the applicant agrees)
+  const notice = privacyOf(fromFields(settings.fields));
+  const consent = { version: notice.version, html: notice.html };
   if (!doc.exists) {
-    return json({ status: "none", realName: null, appliedAt: null, rejectedCount: 0, lastRejectedAt: null });
+    return json({ status: "none", realName: null, appliedAt: null, rejectedCount: 0, lastRejectedAt: null, consent });
   }
   const values = fromFields(doc.fields);
   return json({
@@ -94,6 +103,7 @@ async function getMyApplication(
     appliedAt: values.appliedAt ?? null,
     rejectedCount: typeof values.rejectedCount === "number" ? values.rejectedCount : 0,
     lastRejectedAt: values.lastRejectedAt ?? null,
+    consent,
   });
 }
 
@@ -108,6 +118,13 @@ async function submitApplication(
   if (body.consent !== true) return json({ error: "CONSENT_REQUIRED" }, 400);
   const realName = validRealName(body.realName);
   if (!realName) return json({ error: "INVALID_REAL_NAME" }, 400);
+  if (body.consentVersion !== undefined && typeof body.consentVersion !== "string") return json({ error: "INVALID_REQUEST" }, 400);
+
+  // R22: the applicant agrees to the version shown on their form. A page opened before R22 sends no version; it
+  // showed the built-in text. If the notice changed in between, they are asked to read the new one first.
+  const notice = privacyOf(fromFields((await getDocument(ctx, SETTINGS_PATH)).fields));
+  const agreedTo = typeof body.consentVersion === "string" ? body.consentVersion : DEFAULT_PRIVACY_VERSION;
+  if (agreedTo !== notice.version) return json({ error: "CONSENT_VERSION_CHANGED", consentVersion: notice.version }, 409);
 
   const volunteer = await getDocument(ctx, "volunteers/" + userSub);
   if (volunteer.exists) {
@@ -145,7 +162,7 @@ async function submitApplication(
           realName,
           status: "pending",
           appliedAt: now,
-          consentVersion: CONSENT_VERSION,
+          consentVersion: notice.version,
           consentedAt: now,
           rejectedCount,
           lastRejectedAt,

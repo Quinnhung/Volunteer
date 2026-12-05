@@ -215,7 +215,7 @@ const two = taskLines(bag, 1, Date.parse("2026-11-20T00:00:00Z"));
 check("single shift: date + time range on one line (11月 example style)", two.join("|") === "📌 1. 堆肥成品裝袋|📅 11/24（二） 14:00～17:00|👥 名額：4位", two);
 check("remaining places shown when some are taken", taskLines({ task: bag.task, shifts: [sh("2026-11-24T14:00:00+08:00", { durationHours: 3, durationMaxHours: null, capacity: 4, registeredCount: 3, note: "" })] }, null, Date.parse("2026-11-20T00:00:00Z"))[2] === "👥 名額：4位（尚餘1位）");
 const msg = buildPromo([compost, bag], "https://example.test/#open", Date.parse("2026-11-20T00:00:00Z"));
-check("full message: header months in order, numbered tasks, link at the end", msg.startsWith("📢【11～12月份新增值勤任務】\n\n📌 1. 堆肥及咖啡渣作業") && msg.includes("\n\n📌 2. 堆肥成品裝袋") &&
+check("full message: header months in order, numbered tasks, link at the end", msg.startsWith("📢【11～12月份值勤任務】\n\n📌 1. 堆肥及咖啡渣作業") && msg.includes("\n\n📌 2. 堆肥成品裝袋") &&
   msg.includes("👉 登記班次（請用 LINE 登入）：\nhttps://example.test/#open") && msg.endsWith("🌱 歡迎大家踴躍參與，謝謝！"), msg);
 check("task without open shifts says so", taskLines({ task: bag.task, shifts: [] }, null, NOW)[1] === "📅 目前沒有開放登記的班次");
 check("no HTML/escaping issues: text is plain", !/[<>]/.test(msg));

@@ -94,7 +94,7 @@ npx wrangler deploy --dry-run
 
 - 位置：Cloudflare 主控台 →「Workers 和 Pages」→ `volunteer-flow-sync` → 上方「Observability」分頁（中文介面可能顯示為「可觀察性」）→ 事件／記錄。保留 7 天。
 - 每個 API 請求一行，例如：`{"method":"POST","path":"/api/shifts/:id/register","status":409,"error":"SHIFT_FULL","ms":85}`。
-- 常見代碼：`SHIFT_FULL`／`TASK_FULL`（額滿，正常）、`SIGNUP_NOT_OPEN`、`SIGNUP_CLOSED`、`CANCEL_DEADLINE_PASSED`（時間限制，正常）、`BUSY_TRY_AGAIN`（同時太多人，重試即可；常出現再回報）、`LOGIN_REQUIRED`（未登入或登入過期）、`FORBIDDEN`（沒有權限）。
+- 常見代碼：`SHIFT_FULL`／`TASK_FULL`（額滿，正常）、`SIGNUP_NOT_OPEN`、`SIGNUP_CLOSED`、`CANCEL_DEADLINE_PASSED`（時間限制，正常）、`BUSY_TRY_AGAIN`（同時太多人，重試即可；常出現再回報）、`LOGIN_REQUIRED`（未登入或登入過期）、`FORBIDDEN`（沒有權限）、`CONSENT_VERSION_CHANGED`（申請者填寫時個資告知剛改過，重新勾選即可）。
 - 要處理的：status 500 以上，或代碼是 `UNCAUGHT`、結尾是 `_INTERNAL_ERROR`、`_FAILED`、`FIRESTORE_ERROR`、`DRIVE_STORAGE_FULL`、`DRIVE_REAUTH_REQUIRED`。把那一行（時間、path、status、error）貼給 Claude 即可，不需要截整個畫面。
 - 抽查內容（每週一次）：隨機看幾行，`path` 只應有英文單字與 `:id`；不應出現 U 開頭的長串英數字（LINE sub）、`code=`、`state=`、姓名或 Email。發現就停止截圖並告訴 Claude。
 - 記錄不含是誰操作；要追查人時在 Firebase 主控台看 `auditLogs`。
@@ -104,7 +104,7 @@ npx wrangler deploy --dry-run
 約 5 位志工、約一週；管理員只有專案擁有者（D-054）。
 
 ### 8.1 開始前
-1. 確認 R21 已合併並部署成功，申請頁顯示新的個資告知。
+1. 確認 R21、R22 已合併並部署成功；在「網站設定」確認網站名稱、首頁文字、聯絡方式與個資告知是要給志工看的內容（第 13 節），之後封測期間不再修改，以免畫面變動影響測試判斷。
 2. 「公告管理」新增置頂、志工限定公告，說明封測資料會在正式上線前清除，以及照片只上傳不含人物或個資的內容。範例：
    > 【封測說明】這一週是網站封測，登記、時數、上傳的照片都是測試資料，正式上線前會全部清除（志工資格會保留）。上傳照片請用風景等不含人物或個資的內容。遇到問題請按頁面最下方的「問題回報」，或在群組告訴我。
 3. 建立模擬任務（名稱都加「【測試】」）：
@@ -149,6 +149,7 @@ npx wrangler deploy --dry-run
 - [ ] 同步報表，且與網站一致
 - [ ] 關閉封存與一鍵封存
 - [ ] 處理問題回報
+- [ ] 修改網站設定，並確認首頁、選單、個資告知正確顯示
 
 ### C 資料正確性（任一項不通過就不上線）
 - [ ] 名額不超收：彈性時段合計、時段上限、固定班次
@@ -179,7 +180,7 @@ npx wrangler deploy --dry-run
    - `photoUploads`、`driveFolders`（與第 2 步同一次做）
    - `auditLogs`
    - 建議一併刪除：`driveUploadSessions`（封測的上傳工作階段）、`issueReportLimits`（問題回報次數計數）、`_poc_` 開頭的測試集合
-   - **不要刪**：`users`、`volunteers`、`volunteerApplications`、`admins`、`sessions`、`system`、`systemIntegrations`（封測志工的志工資格沿用到正式上線）
+   - **不要刪**：`users`、`volunteers`、`volunteerApplications`、`admins`、`sessions`、`system`（含網站設定）、`systemIntegrations`、`privacyNotices`（個資告知各版本全文，申請紀錄的同意版本要對得上）（封測志工的志工資格沿用到正式上線）
 4. **網站**：「報表」→「立即同步」一次，讓試算表也變成正式上線的起點。
 5. **檢查**：任務管理沒有任務；志工名冊的志工都在、出席與時數為 0；「我的班表」與上傳清單是空的；首頁沒有封測公告。
 
@@ -189,6 +190,7 @@ npx wrangler deploy --dry-run
 - [ ] Cloudflare 變數 `DEV_ENDPOINTS_ENABLED` 為 `false`。
 - [ ] LINE Login Channel 為 Published。
 - [ ] 「系統設定」的雲端硬碟顯示已連線。
+- [ ] 「網站設定」：網站名稱、單位名稱、頁尾文字（例如拿掉「試營運」）、聯絡方式都是正式內容；個資告知為正式版本。
 - [ ] Worker 記錄抽查沒有 LINE sub、登入參數或姓名（第 7 節）。
 - [ ] [SECURITY](SECURITY.md) 第 12 節全部勾選。
 - [ ] 若改用正式網域：LINE Callback URL、Google OAuth 重新導向 URI、Cloudflare 的 `LINE_LOGIN_CALLBACK_URL` 與 `GOOGLE_OAUTH_CALLBACK_URL` 都要一起改，改完重測登入與雲端硬碟連線。
@@ -205,3 +207,32 @@ npx wrangler deploy --dry-run
 5. 之後同步一次試算表。
 
 停止使用網站時，刪除整個 Firestore 資料庫、雲端硬碟資料夾與試算表即可。
+
+## 13. 網站設定
+
+超級管理員選單的「網站設定」（D-058、D-059）。每個欄位下方顯示預設值；留空就用預設。
+
+1. **品牌**：網站名稱（16 字）、副標或英文名稱（40 字，可勾「不顯示」）、單位名稱（30 字）、標誌字（1～2 字）。
+2. **主題色**：點一組配色。森林綠是原本的配色。
+3. **首頁**：導語、「第一次使用」說明、三個特色的標題與說明、頁尾文字、聯絡方式（電話、LINE 官方帳號、Email）。聯絡方式會**公開**顯示在首頁與每頁最下方，只填可以公開的內容。按「預覽首頁」可以先看效果（還沒儲存）。
+4. **功能表名稱**：10 個分頁與 3 個群組的名稱（各 8 字）。網站裡提到這些名稱的說明會跟著改，但本手冊與給志工的說明仍用預設名稱。
+5. 前四區改好後按最下方的「**儲存網站設定**」。標紅色的欄位要先修正。儲存後你的畫面立即套用；其他人約 1 分鐘內更新（已開著的頁面重新整理後生效）。
+6. **個資告知**：在編輯器修改後按「儲存並產生新版本」。每次儲存都會產生新版本（例如 `2026-12-06-v3`）並保留全文，可在下方「歷史版本」查看。已經同意的人不需要重新同意；但若要**增加蒐集的資料或改變用途**，可能需要請已同意的人重新同意，修改前先確認。「恢復預設文字」會把內建文字放回編輯器，儲存後同樣產生新版本。
+7. 修改紀錄：頁面上方顯示最後修改的時間與人；每次儲存也寫入 auditLogs（`site_settings_update`、`privacy_notice_update`）。
+
+注意：
+- 瀏覽器分頁標題第一次開網站時會先顯示「Volunteer Flow Sync｜志工服務平台」，載入後換成設定的名稱；用 LINE 分享網址時的預覽標題目前固定是這個（之後再評估）。
+- 雲端硬碟資料夾「Volunteer Flow Sync 照片」與試算表「Volunteer Flow Sync 資料」的名稱不跟著改。
+
+## 14. 新單位建置（一個單位一套部署）
+
+每個單位各自一套：網站（Cloudflare Worker）、資料庫（Firebase 專案）、LINE Login Channel、超級管理員的 Google 雲端硬碟。程式碼相同，不需要修改。
+
+1. **原始碼**：把 GitHub repo 複製（fork 或匯入）到該單位的 GitHub 帳號。
+2. **Firebase／Google Cloud**：建立新專案，照第 5 節建立 Firestore（Native、asia-east1、Rules 全部拒絕）、Worker 服務帳號與金鑰、啟用 Drive 與 Sheets API、OAuth 同意畫面與 OAuth 用戶端。
+3. **LINE Developers**：建立 LINE Login Channel，Callback URL 為新網站的 `/api/auth/line/callback`，狀態改為 Published。
+4. **Cloudflare**：Workers 和 Pages → 建立 → 連接該單位的 GitHub repo，正式分支 `main`；Worker 名稱若不同，記得改 `wrangler.jsonc` 的 `name`。照第 4 節設定所有變數（Secret 全部重新產生，不要沿用其他單位的值）。
+5. **第一位超級管理員**：照第 6 節在 Firebase 主控台建立。
+6. **網站設定**：用超級管理員登入 →「網站設定」填網站名稱、單位名稱、標誌字、配色、首頁文字、聯絡方式；確認個資告知內容符合該單位（例如資料保存方式），儲存。
+7. **雲端硬碟**：「系統設定」→ 連線雲端硬碟（第 5 節）。
+8. 照 [TEST_RECORD](TEST_RECORD.md) 最新一節與第 11 節做一次上線檢查。

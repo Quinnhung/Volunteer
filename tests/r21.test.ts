@@ -107,7 +107,8 @@ check("every captured line is a single small JSON object with only the five keys
 
 // ---------- application notice and consent version ----------
 {
-  const app = readFileSync(join(root, "src/App.tsx"), "utf8");
+  // R22: the built-in notice moved from src/App.tsx to src/siteConfig.ts (editable in 網站設定)
+  const app = readFileSync(join(root, "src/siteConfig.ts"), "utf8");
   check("notice lists shifts, hours, photos and the deletion rule",
     ["班次登記、出勤與服務時數", "上傳的照片與影片", "Google 試算表與雲端硬碟", "停止使用本平台時將全部刪除"].every(t => app.includes(t)));
   check("old notice text is gone", !app.includes("本平台僅蒐集您的真實姓名與 LINE 顯示名稱"));

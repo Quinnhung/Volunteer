@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { Feedback, StatusChip, useFeedback } from "./Feedback";
 import { errorOf, getJson, postJson } from "./scheduleFormat";
+import { tabName } from "./siteState";
 
 // R16 (2026-12-04): volunteer roster and application review in one table.
 // Editable cells (name, volunteer number) are edited in place with one click; read-only data is shown in dark-blue bold.
@@ -146,7 +147,7 @@ export default function VolunteerRoster({ csrfToken, onChanged }: { csrfToken: s
 
   return (
     <div className="stack">
-      <p className="section-intro">志工申請與已核准的志工都在這裡。<span className="legend-edit">綠色虛線底線</span>的欄位點一下就能修改（姓名、志工編號），按 Enter 儲存；<span className="cell-fixed">深藍粗體</span>是系統資料，不能修改。志工編號會加在他上傳的照片檔名後面，沒填就用自動碼。要匯出請到「報表」。</p>
+      <p className="section-intro">志工申請與已核准的志工都在這裡。<span className="legend-edit">虛線底線</span>的欄位點一下就能修改（姓名、志工編號），按 Enter 儲存；<span className="cell-fixed">深藍粗體</span>是系統資料，不能修改。志工編號會加在他上傳的照片檔名後面，沒填就用自動碼。要匯出請到「{tabName("reports")}」。</p>
       <div className="toolbar">
         <div className="filter-row" role="group" aria-label="狀態">
           {FILTERS.filter(([value]) => value !== "suspended" || count("suspended") > 0).map(([value, label]) => (

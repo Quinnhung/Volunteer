@@ -10,7 +10,13 @@ import { Feedback, useFeedback } from "./Feedback";
 import Reports from "./Reports";
 import VolunteerRoster from "./VolunteerRoster";
 import VolunteerShifts from "./VolunteerShifts";
+import SiteSettingsPage from "./SiteSettings";
+import { BrandMark, LandingCard, SiteFooter } from "./SiteViews";
+import { RichBody } from "./AnnouncementViews";
 import { errorOf } from "./scheduleFormat";
+import { mergeSettings } from "./siteConfig";
+import type { GroupKey, SiteSettings, TabKey } from "./siteConfig";
+import { applySite, currentSite, groupName, siteUrl, tabName } from "./siteState";
 
 type ApiHealth = {
   status: string;
@@ -30,6 +36,8 @@ type ApplicationMe = {
   appliedAt: string | null;
   rejectedCount: number;
   lastRejectedAt: string | null;
+  /** R22: the privacy notice to show and its version */
+  consent?: { version: string; html: string };
 };
 
 type MeResponse =
@@ -47,18 +55,7 @@ type MeResponse =
     };
 type SignedIn = Extract<MeResponse, { authenticated: true }>;
 
-type TabKey = "mine" | "open" | "photos" | "news" | "apply" | "tasks" | "roster" | "reports" | "system";
-const TAB_LABEL: Record<TabKey, string> = {
-  mine: "我的班表",
-  open: "可登記班次",
-  photos: "上傳照片",
-  news: "公告管理",
-  apply: "志工申請",
-  tasks: "任務管理",
-  roster: "志工名冊",
-  reports: "報表",
-  system: "系統設定",
-};
+// R22: menu names come from 網站設定 (tabName / groupName, defaults in src/siteConfig.ts)
 // R16: application review moved into the roster; admin accounts and Drive merged into one super-admin tab.
 // Old links (#review, #accounts, #drive) still open the right tab.
 const TAB_ALIAS: Record<string, TabKey> = { review: "roster", accounts: "system", drive: "system" };
@@ -66,10 +63,11 @@ const TAB_ALIAS: Record<string, TabKey> = { review: "roster", accounts: "system"
 // R15: menu groups (side menu on desktop; one scrolling strip on mobile). R16: grouped by who can use them.
 // R18: each group has its own colour (nav, panel background and heading), so it is clear which part of the
 // page you are in, especially on phones where everything is one long page.
-const TAB_GROUPS: { label: string; tone: "volunteer" | "admin" | "super"; keys: TabKey[] }[] = [
-  { label: "志工操作", tone: "volunteer", keys: ["mine", "open", "photos", "apply"] },
-  { label: "管理員", tone: "admin", keys: ["tasks", "roster", "news", "reports"] },
-  { label: "超級管理員", tone: "super", keys: ["system"] },
+const TAB_GROUPS: { tone: GroupKey; keys: TabKey[] }[] = [
+  { tone: "volunteer", keys: ["mine", "open", "photos", "apply"] },
+  { tone: "admin", keys: ["tasks", "roster", "news", "reports"] },
+  // R22: 網站設定 next to 系統設定
+  { tone: "super", keys: ["system", "site"] },
 ];
 const groupOf = (key: TabKey) => TAB_GROUPS.find(group => group.keys.includes(key)) ?? TAB_GROUPS[0];
 
@@ -100,7 +98,7 @@ function tabsFor(account: SignedIn): TabKey[] {
   if (account.roles.volunteer === null) tabs.push("apply");
   // R17: announcements are managed by admins; everyone reads them on the board at the top of each tab
   if (account.roles.admin) tabs.push("tasks", "roster", "news", "reports");
-  if (account.roles.admin === "super_admin") tabs.push("system");
+  if (account.roles.admin === "super_admin") tabs.push("system", "site");
   return tabs;
 }
 
@@ -128,6 +126,17 @@ export default function App() {
   const [issueCount, setIssueCount] = useState(0);
   const [issueOpen, setIssueOpen] = useState(false);
   const [newsKey, setNewsKey] = useState(0);
+  // R22: site settings (last ones from this browser first, then the server's)
+  const [site, setSite] = useState<SiteSettings>(() => { applySite(currentSite()); return currentSite(); });
+  const showSettings = useCallback((settings: SiteSettings) => { applySite(settings); setSite(settings); }, []);
+  useEffect(() => {
+    let live = true;
+    fetch(siteUrl(), { credentials: "same-origin" })
+      .then(response => (response.ok ? response.json() : null))
+      .then((result: { settings?: unknown } | null) => { if (live && result?.settings) showSettings(mergeSettings(result.settings)); })
+      .catch(() => { /* keep the settings already shown */ });
+    return () => { live = false; };
+  }, [showSettings]);
 
   const refreshMe = useCallback(async () => {
     try {
@@ -277,13 +286,19 @@ export default function App() {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": account.csrfToken },
         credentials: "same-origin",
-        body: JSON.stringify({ realName: applicationName, consent: applicationConsent }),
+        body: JSON.stringify({ realName: applicationName, consent: applicationConsent, consentVersion: applicationInfo?.consent?.version }),
       });
       const result = await response.json() as { status?: string; error?: string };
       if (!response.ok) throw new Error(result.error ?? "APPLICATION_SUBMIT_FAILED");
       await refreshMe();
       await refreshApplication();
     } catch (error) {
+      // R22: the notice changed while the form was open: show the new one (the name stays, the box is unticked)
+      if (error instanceof Error && error.message === "CONSENT_VERSION_CHANGED") {
+        const name = applicationName;
+        await refreshApplication();
+        setApplicationName(name);
+      }
       fb.error("apply", errorOf(error, "APPLICATION_SUBMIT_FAILED"));
     } finally {
       setApplicationSubmitting(false);
@@ -349,7 +364,7 @@ export default function App() {
         {applicationInfo?.status === "pending" ? (
           <article className="card">
             <div className="card-head"><strong>申請已送出</strong></div>
-            <p className="hint">等待管理員審核，核准後這裡會出現「我的班表」與「可登記班次」。</p>
+            <p className="hint">等待管理員審核，核准後這裡會出現「{tabName("mine")}」與「{tabName("open")}」。</p>
             <p className="hint">送出時間：{applicationInfo.appliedAt ? new Date(applicationInfo.appliedAt).toLocaleString("zh-TW", { timeZone: "Asia/Taipei" }) : "—"}</p>
           </article>
         ) : null}
@@ -360,20 +375,21 @@ export default function App() {
             <label className="field">真實姓名
               <input className="input" type="text" maxLength={30} value={applicationName} onChange={event => setApplicationName(event.target.value)} />
             </label>
-            <p className="application-privacy">本平台蒐集您的真實姓名、LINE 顯示名稱與 LINE 帳號識別碼，以及您的班次登記、出勤與服務時數、上傳的照片與影片（檔名會加上您的志工編號），用於確認志工身分、排班聯繫、服務與活動紀錄，不會提供給第三方。資料保存在本平台使用的 Google 雲端資料庫，管理員可匯出到管理用的 Google 試算表與雲端硬碟。資料在本平台營運期間保存，停止使用本平台時將全部刪除；您可以隨時聯絡管理員查詢、更正或刪除您的資料。</p>
+            {/* R22: the notice is edited in 網站設定 (HTML cleaned by the server) */}
+            {applicationInfo.consent ? <div className="application-privacy"><RichBody html={applicationInfo.consent.html} /></div> : null}
             <label className="check">
               <input type="checkbox" checked={applicationConsent} onChange={event => setApplicationConsent(event.target.checked)} />
               <span>我已閱讀並同意上述個人資料蒐集說明</span>
             </label>
             <div className="actions">
-              <button className="btn btn-primary" type="button" disabled={!applicationConsent || !applicationName.trim() || applicationSubmitting} onClick={submitApplication}>
+              <button className="btn btn-primary" type="button" disabled={!applicationConsent || !applicationName.trim() || applicationSubmitting || !applicationInfo.consent} onClick={submitApplication}>
                 {applicationSubmitting ? "送出中…" : "送出志工申請"}
               </button>
             </div>
             <Feedback state={fb.feedback} at="apply" />
           </article>
         ) : null}
-        {signedIn.roles.admin ? <p className="hint">您是管理員：送出後可以到「志工名冊」的「待審核」核准自己。</p> : null}
+        {signedIn.roles.admin ? <p className="hint">您是管理員：送出後可以到「{tabName("roster")}」的「待審核」核准自己。</p> : null}
       </div>
     );
   }
@@ -387,9 +403,9 @@ export default function App() {
       <div className="app">
         <header className="app-header">
           <div className="app-header-inner">
-            <a className="app-brand" href="/" aria-label="志工服務平台首頁">
-              <span className="brand-mark" aria-hidden="true">V</span>
-              <span className="app-brand-name">志工服務平台</span>
+            <a className="app-brand" href="/" aria-label={site.siteName + "首頁"}>
+              <BrandMark mark={site.mark} />
+              <span className="app-brand-name">{site.siteName}</span>
             </a>
             <div className="app-user">
               <span className="app-user-text">
@@ -406,12 +422,12 @@ export default function App() {
           {tabs.length > 1 ? (
             <nav className="app-nav" aria-label="功能選單" ref={navRef}>
               {groups.map(group => (
-                <div className={"nav-group nav-group-" + group.tone} key={group.label}>
-                  {groups.length > 1 ? <p className="nav-label">{group.label}</p> : null}
+                <div className={"nav-group nav-group-" + group.tone} key={group.tone}>
+                  {groups.length > 1 ? <p className="nav-label">{groupName(group.tone)}</p> : null}
                   {group.keys.map(key => (
                     <button key={key} type="button" data-tab={key} aria-current={active === key ? "page" : undefined}
                       className={"nav-item" + (active === key ? " nav-item-active" : "")} onClick={() => chooseTab(key)}>
-                      <span>{TAB_LABEL[key]}</span>
+                      <span>{tabName(key)}</span>
                       {key === "roster" && pendingCount > 0 ? <span className="nav-badge" aria-label={pendingCount + " 筆待審核"}>{pendingCount}</span> : null}
                       {key === "system" && issueCount > 0 ? <span className="nav-badge" aria-label={issueCount + " 筆未處理的問題回報"}>{issueCount}</span> : null}
                     </button>
@@ -431,8 +447,8 @@ export default function App() {
             ) : (
               <section className={"tab-panel tab-panel-" + groupOf(active).tone} aria-labelledby="page-title">
                 <div className="tab-panel-head">
-                  {groups.length > 1 ? <span className="tab-panel-group">{groupOf(active).label}</span> : null}
-                  <h1 className="page-title" id="page-title">{TAB_LABEL[active]}</h1>
+                  {groups.length > 1 ? <span className="tab-panel-group">{groupName(groupOf(active).tone)}</span> : null}
+                  <h1 className="page-title" id="page-title">{tabName(active)}</h1>
                 </div>
                 {active === "mine" ? <VolunteerShifts key="mine" csrfToken={account.csrfToken} view="mine" /> : null}
                 {active === "open" ? <VolunteerShifts key="open" csrfToken={account.csrfToken} view="open" /> : null}
@@ -458,14 +474,12 @@ export default function App() {
                     </section>
                   </>
                 ) : null}
+                {active === "site" ? <SiteSettingsPage csrfToken={account.csrfToken} onSaved={showSettings} /> : null}
               </section>
             )}
           </main>
         </div>
-        <footer className="app-footer">
-          <button className="footer-link" type="button" onClick={() => setIssueOpen(true)}>問題回報</button>
-          <span>V1 · 試營運</span>
-        </footer>
+        <SiteFooter settings={site} className="app-footer" onIssue={() => setIssueOpen(true)} contact />
         {issueOpen ? <IssueReportDialog loggedIn onClose={closeIssue} /> : null}
       </div>
     );
@@ -475,36 +489,10 @@ export default function App() {
   return (
     <div className="landing">
       {offlineBanner}
-      <main className="landing-card" aria-labelledby="landing-title">
-        <div className="landing-brand">
-          <span className="brand-mark" aria-hidden="true">V</span>
-          <span>Volunteer Flow Sync</span>
-        </div>
-        <h1 id="landing-title">志工服務平台</h1>
-        <p className="landing-lead">登記志工班次、查看公告與服務時數，也能上傳活動照片。</p>
-        {meState === "error" ? <p className="hint">暫時無法確認登入狀態，可以直接登入或稍後重新整理。</p> : null}
-        {loginArea}
-        <p className="landing-first">第一次使用？用 LINE 登入後填寫真實姓名送出申請，管理員核准後就能登記班次。</p>
-        <ul className="landing-features">
-          <li>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2.5" /><path d="M3.5 10h17M8 3v4M16 3v4" /></svg>
-            <span><strong>登記班次</strong><small>看可參加的活動，直接登記</small></span>
-          </li>
-          <li>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></svg>
-            <span><strong>服務紀錄</strong><small>出席與服務時數一目了然</small></span>
-          </li>
-          <li>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.8l1.4-2h4.6l1.4 2h1.8A2.5 2.5 0 0 1 20 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5z" /><circle cx="12" cy="13" r="3.5" /></svg>
-            <span><strong>活動照片</strong><small>用手機上傳原始照片、影片</small></span>
-          </li>
-        </ul>
-      </main>
+      <LandingCard settings={site} login={loginArea}
+        status={meState === "error" ? <p className="hint">暫時無法確認登入狀態，可以直接登入或稍後重新整理。</p> : null} />
       <PublicNews />
-      <footer className="landing-footer">
-        <button className="footer-link" type="button" onClick={() => setIssueOpen(true)}>問題回報</button>
-        <span>V1 · 試營運</span>
-      </footer>
+      <SiteFooter settings={site} className="landing-footer" onIssue={() => setIssueOpen(true)} />
       {issueOpen ? <IssueReportDialog loggedIn={false} onClose={closeIssue} /> : null}
     </div>
   );

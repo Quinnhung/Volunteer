@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Feedback, StatusChip, useFeedback } from "./Feedback";
 import { errorOf, formatDateTime, getJson, postJson } from "./scheduleFormat";
+import { tabName } from "./siteState";
 
 type Status = { driveConnected: boolean; url: string | null; lastSyncedAt: string | null };
 type SyncResult = { url: string; syncedAt: string; created: boolean; counts: { volunteers: number; registrations: number; shifts: number; photos?: number } };
@@ -48,7 +49,7 @@ export default function Reports({ csrfToken }: { csrfToken: string }) {
           <button className="btn btn-primary" type="button" disabled={busy || !status?.driveConnected} onClick={() => void sync()}>{busy ? "同步中…" : "立即同步"}</button>
         </div>
         <Feedback state={fb.feedback} at="sync" />
-        {status && !status.driveConnected ? <p className="hint">請超級管理員先到「系統設定」分頁連線 Google Drive。</p> : null}
+        {status && !status.driveConnected ? <p className="hint">請超級管理員先到「{tabName("system")}」分頁連線 Google Drive。</p> : null}
       </article>
       <article className="card">
         <div className="card-head"><strong>試算表裡有什麼</strong></div>
