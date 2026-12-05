@@ -51,6 +51,7 @@ Cloudflare Worker  volunteer-flow-sync
 | `issues.ts` | 問題回報與次數限制 |
 | `drive.ts`、`photos.ts` | 雲端硬碟連線、照片上傳與清單 |
 | `sheets.ts` | 試算表同步 |
+| `siteSettings.ts` | 網站設定（公開讀取、超級管理員修改）、個資告知版本 |
 | `requestLog.ts` | 不含個資的請求記錄 |
 | `dev-poc.ts` | 受保護的測試端點（平時關閉） |
 
@@ -68,3 +69,5 @@ Cloudflare Worker  volunteer-flow-sync
 - Firestore 沒有正式備份；試算表同步可作為快照。
 
 細節見 [DATA_MODEL](DATA_MODEL.md)、[SECURITY](SECURITY.md)；後台設定與變數見 [OPERATIONS](OPERATIONS.md)。
+
+網站設定的欄位、字數上限、預設值與配色清單在 `src/siteConfig.ts`，網頁與 Worker 共用；網頁目前使用的設定在 `src/siteState.ts`（R22，D-058）。
