@@ -52,6 +52,7 @@ Cloudflare Worker  volunteer-flow-sync
 | `drive.ts`、`photos.ts` | 雲端硬碟連線、照片上傳與清單 |
 | `sheets.ts` | 試算表同步 |
 | `siteSettings.ts` | 網站設定（公開讀取、超級管理員修改）、個資告知版本 |
+| `kv.ts` | Workers KV 讀寫（失敗時當作沒有快取） |
 | `requestLog.ts` | 不含個資的請求記錄 |
 | `dev-poc.ts` | 受保護的測試端點（平時關閉） |
 
@@ -71,3 +72,5 @@ Cloudflare Worker  volunteer-flow-sync
 細節見 [DATA_MODEL](DATA_MODEL.md)、[SECURITY](SECURITY.md)；後台設定與變數見 [OPERATIONS](OPERATIONS.md)。
 
 網站設定的欄位、字數上限、預設值與配色清單在 `src/siteConfig.ts`，網頁與 Worker 共用；網頁目前使用的設定在 `src/siteState.ts`（R22，D-058）。
+
+效能（R23，D-061、D-062）：存取權杖與公開資料（網站設定、對外公告）經 Workers KV（綁定 `VFS_CACHE`）快取，讀取順序為 Worker 記憶體 → KV → Firestore／Google，KV 失敗時直接查原來源；權限、名額、班表不快取。網頁端 `src/dataCache.ts` 把看過的資料留在當下網頁的記憶體，回到分頁立即顯示並在背景更新，登出或換人時清除。

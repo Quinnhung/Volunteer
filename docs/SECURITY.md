@@ -105,6 +105,15 @@
 - 未預期的例外只記錄為 UNCAUGHT，不記錯誤訊息。
 - 程式中不得另外使用 console 輸出個人資料、Token、Session、Drive 網址或錯誤物件；新增記錄時須符合本節。
 
+## 9a. Workers KV 快取
+
+- KV（綁定 `VFS_CACHE`）只放：Firestore 與 Google Drive 的存取權杖（比實際到期早約 10 分鐘失效）、公開的網站設定與對外公告（D-062）。不放 refresh token、Session、權限、姓名、LINE sub、名額或班表。
+- 權杖存在 KV，Cloudflare 帳號的成員看得到；權杖 1 小時內失效。Cloudflare 帳號成員要盡量少，成員異動時可在 KV 刪除 `gtoken:`、`drive-token:` 開頭的鍵（下次請求會重新取得）。
+- 權杖不出現在 API 回應、Worker 記錄或錯誤訊息（r23 模擬測試檢查）。
+- KV 讀寫失敗時改回直接查 Firestore 或向 Google 取得，不影響權限檢查。
+- 權限不快取：管理員停用、志工註銷、登出在下一個請求立即生效。
+- 網頁端的資料暫存只在當下網頁的記憶體，不寫到手機；登出、換帳號、角色改變時清除（D-061）。
+
 ## 10. 環境變數與機密
 
 只列名稱，實際值由 Cloudflare 設定，清單與類型見 [操作手冊](OPERATIONS.md)：
