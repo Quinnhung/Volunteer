@@ -2,12 +2,13 @@ import { useCallback, useEffect, useState } from "react";
 import { Feedback, StatusChip, useFeedback } from "./Feedback";
 import { errorOf, formatDateTime, getJson, postJson } from "./scheduleFormat";
 import { tabName } from "./siteState";
+import SystemBackup from "./SystemBackup";
 
 type Status = { driveConnected: boolean; url: string | null; lastSyncedAt: string | null };
 type SyncResult = { url: string; syncedAt: string; created: boolean; counts: { volunteers: number; registrations: number; shifts: number; photos?: number } };
 
 /** Sync all data to one Google Sheets spreadsheet; reports are then built in the spreadsheet. */
-export default function Reports({ csrfToken }: { csrfToken: string }) {
+export default function Reports({ csrfToken, superAdmin = false, onBackupChanged = () => {} }: { csrfToken: string; superAdmin?: boolean; onBackupChanged?: () => void }) {
   const [status, setStatus] = useState<Status | null>(null);
   const [busy, setBusy] = useState(false);
   const fb = useFeedback();
@@ -40,7 +41,7 @@ export default function Reports({ csrfToken }: { csrfToken: string }) {
           <strong className="card-title-lg">同步到 Google 試算表</strong>
           {!status ? <StatusChip tone="gray">載入中</StatusChip> : status.driveConnected ? <StatusChip tone="green">雲端硬碟已連線</StatusChip> : <StatusChip tone="red">雲端硬碟未連線</StatusChip>}
         </div>
-        <p className="hint">把志工名冊、登記紀錄、每月服務時數、任務班次、照片上傳紀錄整理成一份 Google 試算表，放在網站連線的雲端硬碟資料夾裡。每按一次就更新成最新資料。</p>
+        <p className="hint">把志工名冊、登記紀錄、每月服務時數、任務班次、照片上傳紀錄整理成一份 Google 試算表，放在網站連線的雲端硬碟主資料夾裡的報表資料夾。每按一次就更新成最新資料。</p>
         <dl className="facts">
           <dt>試算表</dt><dd>{status?.url ? <a href={status.url} target="_blank" rel="noopener noreferrer">開啟「Volunteer Flow Sync 資料」</a> : "尚未建立（第一次同步時建立）"}</dd>
           <dt>上次同步</dt><dd>{status?.lastSyncedAt ? formatDateTime(status.lastSyncedAt) : "—"}</dd>
@@ -63,6 +64,7 @@ export default function Reports({ csrfToken }: { csrfToken: string }) {
         <p className="hint">這些分頁每次同步都會整個覆寫。要做自己的報表，請在試算表另外新增分頁，用公式或樞紐分析表引用它們；自己新增的分頁不會被動到。</p>
         <p className="hint">試算表建立在超級管理員的雲端硬碟。其他管理員要打開，請超級管理員在雲端硬碟把這份試算表共用給他們。</p>
       </article>
+      {superAdmin ? <SystemBackup csrfToken={csrfToken} onChanged={onBackupChanged} /> : null}
     </div>
   );
 }

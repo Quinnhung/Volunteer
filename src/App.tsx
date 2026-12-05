@@ -204,6 +204,20 @@ export default function App() {
   useEffect(() => { if (isSuper) void refreshIssues(); else setIssueCount(0); }, [isSuper, refreshIssues]);
   const closeIssue = useCallback(() => { setIssueOpen(false); if (isSuper) void refreshIssues(); }, [isSuper, refreshIssues]);
 
+  // R24: reminder on the 報表 menu item when the weekly automatic backup failed (super admin only)
+  const [backupAlert, setBackupAlert] = useState(false);
+  const refreshBackup = useCallback(async () => {
+    try {
+      const response = await fetch("/api/admin/backup/status", { credentials: "same-origin" });
+      if (!response.ok) return;
+      const result = await response.json() as { attention?: boolean };
+      setBackupAlert(result.attention === true);
+    } catch {
+      // the reminder is only a hint
+    }
+  }, []);
+  useEffect(() => { if (isSuper) void refreshBackup(); else setBackupAlert(false); }, [isSuper, refreshBackup]);
+
   useEffect(() => {
     const query = new URLSearchParams(window.location.search);
     const drive = query.get("drive");
@@ -454,6 +468,7 @@ export default function App() {
                       className={"nav-item" + (active === key ? " nav-item-active" : "")} onClick={() => chooseTab(key)}>
                       <span>{tabName(key)}</span>
                       {key === "roster" && pendingCount > 0 ? <span className="nav-badge" aria-label={pendingCount + " 筆待審核"}>{pendingCount}</span> : null}
+                      {key === "reports" && backupAlert ? <span className="nav-badge" aria-label="自動備份失敗" title="自動備份失敗">!</span> : null}
                       {key === "system" && issueCount > 0 ? <span className="nav-badge" aria-label={issueCount + " 筆未處理的問題回報"}>{issueCount}</span> : null}
                     </button>
                   ))}
@@ -481,7 +496,7 @@ export default function App() {
                 {active === "news" ? <Announcements csrfToken={account.csrfToken} onChanged={() => setNewsKey(key => key + 1)} /> : null}
                 {active === "apply" ? applicationTab(account) : null}
                 {active === "roster" ? <VolunteerRoster csrfToken={account.csrfToken} onChanged={async () => { await refreshMe(); await refreshPending(); }} /> : null}
-                {active === "reports" ? <Reports csrfToken={account.csrfToken} /> : null}
+                {active === "reports" ? <Reports csrfToken={account.csrfToken} superAdmin={isSuper} onBackupChanged={() => void refreshBackup()} /> : null}
                 {active === "tasks" ? <AdminTasks csrfToken={account.csrfToken} /> : null}
                 {active === "system" ? (
                   <>

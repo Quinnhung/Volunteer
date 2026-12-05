@@ -45,6 +45,8 @@ const queries: any[] = [];
       const id = "fold-" + (++folderSeq); folders.set(id, { name: b.name, parent: b.parents?.[0] }); return res(200, { id });
     }
     if (method === "DELETE") { const id = decodeURIComponent(url.split("/files/")[1]); deletedFolders.push(id); folders.delete(id); return res(204, null); }
+    // R24: the 照片 subfolder is checked by ID before a new date folder is made in it
+    if (method === "GET") { const id = decodeURIComponent(url.split("/files/")[1].split("?")[0]); return folders.has(id) ? res(200, { id, trashed: false }) : res(404, {}); }
   }
   if (url === "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,size,mimeType") {
     if (headers.get("Authorization") !== "Bearer ya29.drive") return res(401, {});
@@ -163,7 +165,10 @@ check("wrong method -> 405", (await call("GET", "/api/photos/uploads", { Cookie:
 
 // ---------- date folders ----------
 const dateFolder = store.get("driveFolders/" + today)?.fields?.folderId?.stringValue;
-check("date folder created under main folder, one per date", !!dateFolder && folders.get(dateFolder)?.name === today && folders.get(dateFolder)?.parent === "main" && [...folders.values()].filter(f => f.name === today).length === 1);
+const photosFolder = store.get("systemIntegrations/googleDrive")?.fields?.photosFolderId?.stringValue;
+check("[R24] 照片 subfolder created in the main folder and recorded", !!photosFolder && folders.get(photosFolder)?.name === "照片" && folders.get(photosFolder)?.parent === "main", photosFolder);
+check("date folder created under 照片, one per date", !!dateFolder && folders.get(dateFolder)?.name === today && folders.get(dateFolder)?.parent === photosFolder && [...folders.values()].filter(f => f.name === today).length === 1 &&
+  store.get("driveFolders/" + today)?.fields?.parentFolderId?.stringValue === photosFolder);
 // race: two creates for a new date at the same time
 const d2 = "2026-01-15"; folderCreateDelay = 30;
 const [r1, r2] = await Promise.all([create("r1.jpg", 10, d2), create("r2.jpg", 10, d2)]);

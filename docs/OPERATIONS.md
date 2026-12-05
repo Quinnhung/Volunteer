@@ -75,8 +75,9 @@ npx wrangler deploy --dry-run
 ### 雲端硬碟連線
 1. 用超級管理員帳號登入網站 →「系統設定」→ 雲端硬碟區塊 →「連線」。
 2. 在 Google 畫面選 `DRIVE_OWNER_EMAIL` 指定的帳號並同意。
-3. 回到「系統設定」顯示已連線與資料夾名稱即完成；之後照片與報表都用這個連線。
+3. 回到「系統設定」顯示已連線與資料夾名稱即完成；之後照片、報表與備份都用這個連線。
 4. 狀態變成「需要重新連線」時，重做第 1～3 步，會沿用原本的資料夾。
+5. 資料夾結構（R24，D-063）：主資料夾底下有「照片」（每天的日期資料夾）、「報表」（報表試算表）、「系統紀錄與備份」（系統紀錄試算表與 JSON 備份檔）。子資料夾第一次用到時由網站建立；被刪除時下次會自動重建。資料夾可以改名，網站用識別碼找，不受影響。
 
 ## 6. 超級管理員手動初始化（只在重建時需要）
 
@@ -95,6 +96,7 @@ npx wrangler deploy --dry-run
 - 位置：Cloudflare 主控台 →「Workers 和 Pages」→ `volunteer-flow-sync` → 上方「Observability」分頁（中文介面可能顯示為「可觀察性」）→ 事件／記錄。保留 7 天。
 - 每個 API 請求一行，例如：`{"method":"POST","path":"/api/shifts/:id/register","status":409,"error":"SHIFT_FULL","ms":85}`。
 - 常見代碼：`SHIFT_FULL`／`TASK_FULL`（額滿，正常）、`SIGNUP_NOT_OPEN`、`SIGNUP_CLOSED`、`CANCEL_DEADLINE_PASSED`（時間限制，正常）、`BUSY_TRY_AGAIN`（同時太多人，重試即可；常出現再回報）、`LOGIN_REQUIRED`（未登入或登入過期）、`FORBIDDEN`（沒有權限）、`CONSENT_VERSION_CHANGED`（申請者填寫時個資告知剛改過，重新勾選即可）。
+- 每週自動備份另寫一行：`{"method":"CRON","path":"/cron/backup","status":200,"ms":…}`；失敗時 status 為 500 並附代碼（R24）。
 - 要處理的：status 500 以上，或代碼是 `UNCAUGHT`、結尾是 `_INTERNAL_ERROR`、`_FAILED`、`FIRESTORE_ERROR`、`DRIVE_STORAGE_FULL`、`DRIVE_REAUTH_REQUIRED`。把那一行（時間、path、status、error）貼給 Claude 即可，不需要截整個畫面。
 - 抽查內容（每週一次）：隨機看幾行，`path` 只應有英文單字與 `:id`；不應出現 U 開頭的長串英數字（LINE sub）、`code=`、`state=`、姓名或 Email。發現就停止截圖並告訴 Claude。
 - 記錄不含是誰操作；要追查人時在 Firebase 主控台看 `auditLogs`。
@@ -129,7 +131,8 @@ npx wrangler deploy --dry-run
 - Worker 記錄有沒有 500 或 UNCAUGHT（第 7 節）。
 
 ### 8.3 每週
-- 「報表」→「立即同步」一次，作為快照（Firestore 沒有正式備份）。
+- 週日早上看一次「報表」頁的「系統紀錄與備份」：上次自動備份是凌晨 3 點左右、結果「成功」。選單「報表」旁出現「!」表示自動備份失敗，按「立即備份」補一份，並把失敗原因告訴 Claude。
+- 「報表」→「立即同步」一次報表試算表。
 - 抽查 Worker 記錄內容（第 7 節）。
 
 ## 9. 封測檢核表
@@ -179,14 +182,19 @@ npx wrangler deploy --dry-run
 1. **網站**：
    - 「公告管理」：刪除所有公告（包含封測置頂公告）。
    - 「系統設定」→ 問題回報：逐筆刪除。
-2. **雲端硬碟**：打開「Volunteer Flow Sync 照片」資料夾，把裡面所有日期資料夾（YYYY-MM-DD）移到垃圾桶；**保留**主資料夾本身與試算表「Volunteer Flow Sync 資料」。需要時再清空垃圾桶。
+2. **雲端硬碟**：打開主資料夾（本站為「Volunteer Flow Sync 照片」）：
+   - 把所有日期資料夾（YYYY-MM-DD，在主資料夾或「照片」裡）移到垃圾桶；**保留**「照片」資料夾本身。
+   - 打開「系統紀錄與備份」，把封測期間的 JSON 備份檔（`備份-自動-…`、`備份-手動-…`）與「系統紀錄」試算表移到垃圾桶（它們含封測資料與個資）；**保留**資料夾本身。
+   - **保留**主資料夾、「報表」資料夾與試算表「Volunteer Flow Sync 資料」。
+   - 最後清空垃圾桶（備份含個資，不要留在垃圾桶）。
 3. **Firebase 主控台** →「Firestore Database」→「資料」：點集合名稱 → 該欄上方的「⋮」→「刪除集合」→ 輸入集合 ID 確認。刪除：
    - `tasks`、`shifts`、`registrations`
    - `photoUploads`、`driveFolders`（與第 2 步同一次做）
    - `auditLogs`
    - 建議一併刪除：`driveUploadSessions`（封測的上傳工作階段）、`issueReportLimits`（問題回報次數計數）、`_poc_` 開頭的測試集合
+   - `system` 集合裡的 `backupStatus` 文件（封測期間的備份紀錄；點文件 →「⋮」→「刪除文件」）。`system` 的其他文件保留
    - **不要刪**：`users`、`volunteers`、`volunteerApplications`、`admins`、`sessions`、`system`（含網站設定）、`systemIntegrations`、`privacyNotices`（個資告知各版本全文，申請紀錄的同意版本要對得上）（封測志工的志工資格沿用到正式上線）
-4. **網站**：「報表」→「立即同步」一次，讓試算表也變成正式上線的起點。
+4. **網站**：「報表」→「立即同步」一次，讓試算表也變成正式上線的起點；再到「系統紀錄與備份」按「立即備份」與「同步系統紀錄」，留下正式上線的第一份備份。
 5. **檢查**：任務管理沒有任務；志工名冊的志工都在、出席與時數為 0；「我的班表」與上傳清單是空的；首頁沒有封測公告。
 
 ## 11. 上線檢查
@@ -209,9 +217,9 @@ npx wrangler deploy --dry-run
 2. Firebase 主控台找出他的 LINE sub：`volunteerApplications` 依 `realName` 篩選，文件 ID 就是 LINE sub。
 3. 刪除文件：`users/{sub}`、`volunteerApplications/{sub}`；`registrations`、`photoUploads`、`sessions`、`issueReports` 依 `volunteerSub`／`uploadedBy`／`userSub`／`reporterSub` 篩選後刪除。
 4. 雲端硬碟刪除檔名結尾是他識別碼的照片與影片。
-5. 之後同步一次試算表。
+5. 之後同步一次試算表與系統紀錄試算表，並按「立即備份」。舊的 JSON 備份檔仍含他的資料；自動、手動各只保留 4 份，最多約 4 週後全部被新的備份取代刪除。要立即刪除時，在「系統紀錄與備份」資料夾把舊的備份檔移到垃圾桶並清空（D-064）。
 
-停止使用網站時，刪除整個 Firestore 資料庫、雲端硬碟資料夾與試算表即可。
+停止使用網站時，刪除整個 Firestore 資料庫、雲端硬碟主資料夾（含照片、試算表與備份）即可。
 
 ## 13. 網站設定
 
@@ -227,7 +235,7 @@ npx wrangler deploy --dry-run
 
 注意：
 - 瀏覽器分頁標題第一次開網站時會先顯示「Volunteer Flow Sync｜志工服務平台」，載入後換成設定的名稱；用 LINE 分享網址時的預覽標題目前固定是這個（之後再評估）。
-- 雲端硬碟資料夾「Volunteer Flow Sync 照片」與試算表「Volunteer Flow Sync 資料」的名稱不跟著改。
+- 本站的雲端硬碟主資料夾「Volunteer Flow Sync 照片」與試算表「Volunteer Flow Sync 資料」的名稱不跟著改；要改可以在雲端硬碟直接改名，不影響網站（D-063）。新單位第一次連線時建立的主資料夾用網站名稱命名。
 
 ## 14. 新單位建置（一個單位一套部署）
 
@@ -239,7 +247,8 @@ npx wrangler deploy --dry-run
 4. **Cloudflare**：照第 15 節建立該單位自己的 KV 命名空間，把 ID 換進 `wrangler.jsonc` 的 `kv_namespaces`（不要共用其他單位的 KV）。Workers 和 Pages → 建立 → 連接該單位的 GitHub repo，正式分支 `main`；Worker 名稱若不同，記得改 `wrangler.jsonc` 的 `name`。照第 4 節設定所有變數（Secret 全部重新產生，不要沿用其他單位的值）。
 5. **第一位超級管理員**：照第 6 節在 Firebase 主控台建立。
 6. **網站設定**：用超級管理員登入 →「網站設定」填網站名稱、單位名稱、標誌字、配色、首頁文字、聯絡方式；確認個資告知內容符合該單位（例如資料保存方式），儲存。
-7. **雲端硬碟**：「系統設定」→ 連線雲端硬碟（第 5 節）。
+7. **雲端硬碟**：先完成第 6 步（主資料夾用網站名稱命名），再到「系統設定」→ 連線雲端硬碟（第 5 節）。主資料夾底下的「照片」「報表」「系統紀錄與備份」在第一次上傳、同步或備份時自動建立。到「報表」→「系統紀錄與備份」按一次「立即備份」，確認備份檔出現在雲端硬碟。
+   - 每週自動備份的排程寫在 `wrangler.jsonc`（`triggers.crons`），部署後自動生效；在「Workers 和 Pages」→ Worker →「設定」→「觸發器」（Triggers）看得到 `0 19 * * 6`。
 8. 照 [TEST_RECORD](TEST_RECORD.md) 最新一節與第 11 節做一次上線檢查。
 
 ## 15. Workers KV（快取）
@@ -259,3 +268,29 @@ R23 起 Worker 用 KV 快取存取權杖與公開資料（D-062）。KV 只是�
 **需要時清除**：在命名空間的「KV 配對」（KV Pairs）刪除鍵即可，下次請求會重新取得。例如 Cloudflare 帳號成員異動後，可刪除 `gtoken:`、`drive-token:` 開頭的鍵。
 
 **上線前清空（第 10 節）不用動 KV**；公告刪除時 KV 的對外公告清單會自動更新。
+
+## 16. 系統紀錄與備份（R24）
+
+只有超級管理員看得到：選單「報表」→ 最下方「系統紀錄與備份」（D-064）。
+
+**自動備份**
+- 每週日凌晨 3 點（台灣時間）自動備份一次。Cloudflare 的排程用 UTC 時間設定：`0 19 * * 6`＝每週六 19:00 UTC＝週日 03:00 台灣時間。
+- 在「Workers 和 Pages」→ `volunteer-flow-sync` →「設定」→「觸發器」（Triggers）→「Cron 觸發器」看得到這個排程，下次執行時間以 UTC 顯示。不要在主控台手動修改，部署時會依 `wrangler.jsonc` 覆蓋。
+- 結果顯示在「上次自動備份」。失敗時選單「報表」旁出現「!」，畫面顯示原因；按「立即備份」手動補一份後「!」消失。常見原因：雲端硬碟需要重新連線（到「系統設定」重新連線）、雲端硬碟空間已滿、資料量超過免費方案單次排程的上限（改用手動備份，並告訴 Claude 評估升級付費方案，約每月 5 美元）。
+
+**手動備份**
+- 按「立即備份」：網頁會一批一批讀取資料（畫面顯示進度），最後存成一個檔案。備份中不要關閉頁面；中斷了重新按一次即可（不會留下不完整的檔案）。
+
+**檔案**
+- 位置：雲端硬碟主資料夾 →「系統紀錄與備份」。畫面上「開啟『系統紀錄與備份』資料夾」可直接打開。
+- JSON 備份檔：`備份-自動-YYYY-MM-DD-HHMM.json`、`備份-手動-YYYY-MM-DD-HHMM.json`（台灣時間）。自動、手動各保留最近 4 份，更舊的自動永久刪除。
+- 「系統紀錄」試算表：按「同步系統紀錄」才更新，每次整個覆寫（自己新增的分頁不動）。只供查看。
+- 兩者都含所有人的個人資料，不要共用給別人。
+
+**還原原則**（這輪沒有還原工具，需要還原時請 Claude 協助）
+1. 還原一律以 JSON 備份檔為準；試算表的數字、時間已轉成方便閱讀的格式，不能用來還原。
+2. 先決定要用哪一份備份（看檔名的日期時間），從雲端硬碟下載，**不要修改檔案內容**。
+3. 檔案裡 `collections` 的每一筆是 `{ "id": 文件 ID, "fields": Firestore 原始欄位 }`，還原時寫回同名集合的同一個文件 ID；備份時間之後新增的文件不在檔案裡，要先決定保留或刪除。
+4. 備份不含 sessions（所有人需要重新登入）、systemIntegrations（雲端硬碟要重新連線）、issueReportLimits、driveUploadSessions。
+5. 還原前先再手動備份一次目前的資料，以免還原錯了無法回頭。
+6. 還原後檢查：志工名冊、任務與班次的名額、我的班表、報表同步。

@@ -105,16 +105,28 @@ const fsFetch = (globalThis as any).fetch;
     googleLog.push((init.method ?? "GET") + " drive");
     if (auth !== "Bearer drive-tok") return res(401, { error: "bad token" });
     const u = new URL(url); const id = decodeURIComponent(u.pathname.split("/files")[1].replace(/^\//, ""));
+    const liveFolder = (p: string) => driveFiles.get(p)?.mimeType === "application/vnd.google-apps.folder" && !driveFiles.get(p)!.trashed;
     if ((init.method ?? "GET") === "POST") {
       const meta = JSON.parse(init.body);
-      if (!meta.parents.every((p: string) => p === "folder1")) return res(404, { error: "parent" });
+      if (!meta.parents.every(liveFolder)) return res(404, { error: "parent" });
+      if (meta.mimeType === "application/vnd.google-apps.folder") {
+        const folderId = "dir" + (++fileSeq);
+        driveFiles.set(folderId, { name: meta.name, mimeType: meta.mimeType, parents: meta.parents, trashed: false });
+        return res(200, { id: folderId });
+      }
       const newId = "sheet" + (++fileSeq);
       driveFiles.set(newId, { name: meta.name, mimeType: meta.mimeType, parents: meta.parents, trashed: false });
       spreadsheets.set(newId, [{ sheetId: 0, title: "工作表1", values: [], frozen: 0 }]);
       return res(200, { id: newId, webViewLink: "https://docs.google.com/spreadsheets/d/" + newId + "/edit" });
     }
     const f = driveFiles.get(id);
-    return f ? res(200, { id, trashed: f.trashed, webViewLink: "https://docs.google.com/spreadsheets/d/" + id + "/edit" }) : res(404, { error: "nf" });
+    if (f && init.method === "PATCH") {
+      // R24: moving a file between folders
+      const remove = (u.searchParams.get("removeParents") ?? "").split(",").filter(Boolean);
+      f.parents = [...f.parents.filter(p => !remove.includes(p)), u.searchParams.get("addParents")!];
+      return res(200, { id });
+    }
+    return f ? res(200, { id, trashed: f.trashed, parents: f.parents, webViewLink: "https://docs.google.com/spreadsheets/d/" + id + "/edit" }) : res(404, { error: "nf" });
   }
   if (url.startsWith("https://sheets.googleapis.com/v4/spreadsheets/")) {
     const rest = url.slice("https://sheets.googleapis.com/v4/spreadsheets/".length);
@@ -257,6 +269,7 @@ let st = await J(get(ADM, "/api/admin/reports/sheets"));
 check("sheets status: drive not connected yet", st.body.driveConnected === false && st.body.url === null);
 check("sync without Drive -> DRIVE_NOT_CONNECTED", (await J(post(ADM, "/api/admin/reports/sheets/sync"))).body.error === "DRIVE_NOT_CONNECTED");
 set("systemIntegrations/googleDrive", { status: "connected", refreshTokenEncrypted: await encrypt(env, "refresh-1"), folderId: "folder1", folderName: "Volunteer Flow Sync 照片" });
+driveFiles.set("folder1", { name: "Volunteer Flow Sync 照片", mimeType: "application/vnd.google-apps.folder", parents: ["root"], trashed: false });
 check("volunteer cannot sync -> 403", (await post(V1, "/api/admin/reports/sheets/sync")).status === 403);
 check("sync needs CSRF", (await call("POST", "/api/admin/reports/sheets/sync", { Cookie: acct[ADM].ck, Origin: ORIGIN })).status === 403);
 set("photoUploads/P1", { fileName: "=IMG_1_V002.jpg", originalFileName: "=IMG_1.jpg", kind: "photo", sizeBytes: 2621440, date: "2026-11-20", uploaderName: "王曉華", uploaderCode: "V002", uploadedBy: V2, uploadedAt: new Date("2026-11-20T03:00:00Z"), status: "completed" });
@@ -271,7 +284,9 @@ const sheetIdOf = (u: string) => u.split("/d/")[1].split("/")[0];
 const first = r.body.url ? sheetIdOf(r.body.url) : "";
 const book = () => spreadsheets.get(first)!;
 const tab = (t: string) => book().find(s => s.title === t)!;
-check("sync -> 200, spreadsheet created in Drive folder", r.status === 200 && r.body.created === true && driveFiles.get(first)?.parents[0] === "folder1" &&
+const reportsDir = store.get("systemIntegrations/googleDrive")?.fields.reportsFolderId?.stringValue ?? "";
+check("[R24] 報表 subfolder made in the main folder and recorded", driveFiles.get(reportsDir)?.name === "報表" && driveFiles.get(reportsDir)?.parents[0] === "folder1", reportsDir);
+check("sync -> 200, spreadsheet created in the 報表 folder", r.status === 200 && r.body.created === true && driveFiles.get(first)?.parents[0] === reportsDir &&
   driveFiles.get(first)?.mimeType === "application/vnd.google-apps.spreadsheet" && driveFiles.get(first)?.name === "Volunteer Flow Sync 資料", { r, googleLog });
 check("six tabs, default sheet removed, headers frozen", book().map(s => s.title).join() === "說明,志工名冊,登記紀錄,服務時數,任務班次,照片上傳" &&
   tab("志工名冊").frozen === 1 && tab("說明").frozen === 0, book().map(s => s.title));
@@ -291,7 +306,7 @@ check("任務班次: 3 shifts incl. cancelled", tab("任務班次").values.lengt
 check("export doc saved, audit sheets_sync", store.get("systemIntegrations/googleSheetsExport")?.fields.spreadsheetId.stringValue === first && audits("sheets_sync") === 1);
 st = await J(get(ADM, "/api/admin/reports/sheets"));
 check("status shows link and last sync", st.body.driveConnected === true && st.body.url === r.body.url && !!st.body.lastSyncedAt);
-check("Google calls: refresh, drive create, sheets get/batchUpdate/clear/update", googleLog.join("|") === "POST drive|GET sheets |POST sheets :batchUpdate|POST sheets /values:batchClear|POST sheets /values:batchUpdate", googleLog);
+check("Google calls: check 報表 folder, drive create, sheets get/batchUpdate/clear/update", googleLog.join("|") === "GET drive|POST drive|GET sheets |POST sheets :batchUpdate|POST sheets /values:batchClear|POST sheets /values:batchUpdate", googleLog);
 // user adds own report tab; data shrinks; second sync reuses the same spreadsheet
 book().push({ sheetId: 999, title: "我的報表", values: [["=SUM('服務時數'!E:E)"]], frozen: 0 });
 store.delete(`registrations/${S2}__${SUPER}`);
@@ -304,6 +319,21 @@ check("subrequests per sync <= 25", maxSub <= 25, maxSub);
 driveFiles.get(first)!.trashed = true;
 r = await J(post(ADM, "/api/admin/reports/sheets/sync"));
 check("trashed spreadsheet -> new one created", r.body.created === true && sheetIdOf(r.body.url) !== first && store.get("systemIntegrations/googleSheetsExport")?.fields.spreadsheetId.stringValue === sheetIdOf(r.body.url));
+// R24: a spreadsheet made before R24 in the main folder is moved into 報表
+const legacyId = "legacy1";
+driveFiles.set(legacyId, { name: "Volunteer Flow Sync 資料", mimeType: "application/vnd.google-apps.spreadsheet", parents: ["folder1"], trashed: false });
+spreadsheets.set(legacyId, [{ sheetId: 0, title: "說明", values: [], frozen: 0 }]);
+set("systemIntegrations/googleSheetsExport", { spreadsheetId: legacyId, url: "https://docs.google.com/spreadsheets/d/legacy1/edit" });
+googleLog.length = 0;
+r = await J(post(ADM, "/api/admin/reports/sheets/sync"));
+check("[R24] old spreadsheet in the main folder is moved into 報表, not recreated", r.status === 200 && r.body.created === false && sheetIdOf(r.body.url) === legacyId &&
+  JSON.stringify(driveFiles.get(legacyId)?.parents) === JSON.stringify([reportsDir]) && googleLog.includes("PATCH drive"), { r, googleLog, parents: driveFiles.get(legacyId)?.parents });
+// R24: 報表 deleted in Drive -> made again, spreadsheet moved into the new one
+driveFiles.get(reportsDir)!.trashed = true;
+r = await J(post(ADM, "/api/admin/reports/sheets/sync"));
+const reportsDir2 = store.get("systemIntegrations/googleDrive")?.fields.reportsFolderId?.stringValue ?? "";
+check("[R24] trashed 報表 folder -> new 報表 folder, spreadsheet moved there", r.status === 200 && reportsDir2 !== reportsDir && driveFiles.get(reportsDir2)?.name === "報表" &&
+  driveFiles.get(legacyId)?.parents.includes(reportsDir2) === true, { reportsDir2, parents: driveFiles.get(legacyId)?.parents });
 set("systemIntegrations/googleDrive", { status: "reauth_required", refreshTokenEncrypted: await encrypt(env, "refresh-1"), folderId: "folder1" });
 check("Drive needs re-auth -> DRIVE_NOT_CONNECTED", (await J(post(ADM, "/api/admin/reports/sheets/sync"))).body.error === "DRIVE_NOT_CONNECTED");
 check("unknown report path -> 404", (await get(ADM, "/api/admin/reports/other")).status === 404);

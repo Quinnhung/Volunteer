@@ -38,7 +38,7 @@ let tokenCalls = { code: 0, refresh: 0 };
 const folders = new Map<string, { trashed: boolean }>(); let folderSeq = 0;
 let lastUpload: { auth: string; body: string; ctype: string } | null = null;
 let accessSeq = 0;
-let folderGet500 = false;
+let folderGet500 = false; let lastFolderName = "";
 const leaks: string[] = [];        // every response body/headers returned to the browser
 
 (globalThis as any).fetch = async (input: any, init: any = {}) => {
@@ -73,7 +73,7 @@ const leaks: string[] = [];        // every response body/headers returned to th
     if (!(headers.get("Authorization") ?? "").startsWith("Bearer ya29.")) return res(401, {});
     const m = url.match(/files\/([^?]+)\?/);
     if (m && (init.method ?? "GET") === "GET") { if (folderGet500) return res(500, {}); const fdr = folders.get(decodeURIComponent(m[1])); return fdr ? res(200, { id: m[1], name: "x", trashed: fdr.trashed }) : res(404, {}); }
-    if (init.method === "POST") { const body = JSON.parse(init.body); if (body.mimeType !== "application/vnd.google-apps.folder") return res(400, {}); const id = "fold-" + (++folderSeq); folders.set(id, { trashed: false }); return res(200, { id, name: body.name }); }
+    if (init.method === "POST") { const body = JSON.parse(init.body); if (body.mimeType !== "application/vnd.google-apps.folder") return res(400, {}); const id = "fold-" + (++folderSeq); folders.set(id, { trashed: false }); lastFolderName = body.name; return res(200, { id, name: body.name }); }
   }
   if (url === "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name") {
     lastUpload = { auth: headers.get("Authorization") ?? "", body: String(init.body), ctype: headers.get("Content-Type") ?? "" };
@@ -186,7 +186,7 @@ c = await connect(cookieA);
 r = await cb(cookieA, c.stateCookie, "code=good-code&state=" + c.state);
 check("callback success -> /?drive=connected + clears cookie", reasonOf(r) === "/?drive=connected" && clears(r), reasonOf(r));
 const doc = integ();
-check("integration stored: connected, owner email lowercased, folder", doc?.status?.stringValue === "connected" && doc?.connectedEmail?.stringValue === "owner@example.org" && doc?.folderName?.stringValue === "Volunteer Flow Sync 照片" && folders.has(doc?.folderId?.stringValue), doc);
+check("integration stored: connected, owner email lowercased, folder (R24: default site name)", doc?.status?.stringValue === "connected" && doc?.connectedEmail?.stringValue === "owner@example.org" && doc?.folderName?.stringValue === "志工服務平台" && folders.has(doc?.folderId?.stringValue), doc);
 const enc = doc?.refreshTokenEncrypted?.stringValue as string;
 check("refresh token encrypted (v1.iv.cipher), plaintext not stored", /^v1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+$/.test(enc) && !JSON.stringify([...store.values()]).includes(issuedRT), enc);
 check("audit log written", [...store.entries()].some(([k, d]) => k.startsWith("auditLogs/") && d.fields.action?.stringValue === "drive_connect" && d.fields.actorSub?.stringValue === SUB_A));
@@ -197,13 +197,21 @@ check("status connected, no token fields", st.connected === true && st.connected
 const firstFolder = doc?.folderId?.stringValue;
 c = await connect(cookieA); await cb(cookieA, c.stateCookie, "code=good-code&state=" + c.state);
 check("reconnect reuses existing folder", integ()?.folderId?.stringValue === firstFolder && folders.size === 1);
+// R24: a reconnect that reuses the main folder keeps the recorded subfolders
+store.get("systemIntegrations/googleDrive")!.fields.photosFolderId = { stringValue: "sub-photos" };
+store.get("systemIntegrations/googleDrive")!.fields.backupFolderId = { stringValue: "sub-backup" };
+c = await connect(cookieA); await cb(cookieA, c.stateCookie, "code=good-code&state=" + c.state);
+check("[R24] reconnect keeps subfolder IDs", integ()?.photosFolderId?.stringValue === "sub-photos" && integ()?.backupFolderId?.stringValue === "sub-backup" && integ()?.folderId?.stringValue === firstFolder);
 folderGet500 = true;
 c = await connect(cookieA); r = await cb(cookieA, c.stateCookie, "code=good-code&state=" + c.state);
 folderGet500 = false;
 check("[R07-1] Drive 500 when checking folder -> drive_failed, no new folder", reasonOf(r) === "/?drive=error&reason=drive_failed" && folders.size === 1 && integ()?.folderId?.stringValue === firstFolder);
+store.set("system/siteSettings", { v: 1, fields: { siteName: { stringValue: "新店廠志工隊" } } });
 folders.get(firstFolder)!.trashed = true;
 c = await connect(cookieA); await cb(cookieA, c.stateCookie, "code=good-code&state=" + c.state);
 check("trashed folder -> new folder created", integ()?.folderId?.stringValue !== firstFolder && folders.size === 2);
+check("[R24] new main folder named after the site name, old subfolder IDs dropped", integ()?.folderName?.stringValue === "新店廠志工隊" &&
+  lastFolderName === "新店廠志工隊" && !integ()?.photosFolderId && !integ()?.backupFolderId, integ());
 
 // ---------- test upload ----------
 const csrfA = await csrfOf(cookieA), csrfB = await csrfOf(cookieB);

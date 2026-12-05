@@ -1,9 +1,10 @@
 import type { Env } from "./env";
 import type { FirestoreContext } from "./firestore";
-import { commit, fromFields, getDocument, toFields } from "./firestore";
+import { FirestoreError, commit, fromFields, getDocument, toFields } from "./firestore";
 import { getFirestoreContext } from "./gcp";
 import { isSessionConfigured, readSession, verifyCsrf } from "./session";
 import { kvGetJson, kvPutJson } from "./kv";
+import { defaultSettings } from "../src/siteConfig";
 
 const STATE_COOKIE = "__Host-vfs_drive_oauth";
 const STATE_TTL_SECONDS = 600;
@@ -13,7 +14,8 @@ export const DRIVE_FILES_URL = "https://www.googleapis.com/drive/v3/files";
 export const DRIVE_UPLOAD_URL = "https://www.googleapis.com/upload/drive/v3/files";
 const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
 const SCOPES = "openid email " + DRIVE_SCOPE;
-const FOLDER_NAME = "Volunteer Flow Sync 照片";
+const FOLDER_MIME = "application/vnd.google-apps.folder";
+const SETTINGS_PATH = "system/siteSettings";
 export const INTEGRATION_PATH = "systemIntegrations/googleDrive";
 const AAD = "vfs:drive-refresh-token:v1";
 const encoder = new TextEncoder();
@@ -109,6 +111,74 @@ export async function requireSuperAdmin(request: Request, env: Env, ctx: Firesto
   return { userSub: session.userSub, sessionHash: session.sessionHash };
 }
 function denied(value: Access | Denied): value is Denied { return "error" in value; }
+
+// R24: the main folder holds three subfolders made by the site. The site finds every folder by its ID, so the
+// owner may rename the main folder; a subfolder that was deleted (or put in the trash) is created again.
+export type SubfolderKind = "photos" | "reports" | "backup";
+export const SUBFOLDERS: Record<SubfolderKind, { field: string; name: string }> = {
+  photos: { field: "photosFolderId", name: "照片" },
+  reports: { field: "reportsFolderId", name: "報表" },
+  backup: { field: "backupFolderId", name: "系統紀錄與備份" },
+};
+export class DriveFolderError extends Error {
+  constructor(readonly code: string, readonly status: number) { super(code); }
+}
+/** ID of one subfolder of the main folder, created when it is missing or in the trash. `values` (the
+ * googleDrive integration fields) is read when not given and updated in place with a new ID. */
+export async function ensureSubfolder(ctx: FirestoreContext, accessToken: string, kind: SubfolderKind,
+  values?: Integration): Promise<string> {
+  const vals = values ?? fromFields((await getDocument(ctx, INTEGRATION_PATH)).fields);
+  const mainId = typeof vals.folderId === "string" ? vals.folderId : "";
+  if (vals.status !== "connected" || !mainId) throw new DriveFolderError("DRIVE_NOT_CONNECTED", 409);
+  const def = SUBFOLDERS[kind];
+  const stored = typeof vals[def.field] === "string" ? vals[def.field] as string : "";
+  const auth = { Authorization: "Bearer " + accessToken };
+  if (stored) {
+    const found = await fetch(DRIVE_FILES_URL + "/" + encodeURIComponent(stored) + "?fields=id,trashed", { headers: auth });
+    if (found.ok) {
+      const file = await found.json() as { trashed?: boolean };
+      if (file.trashed !== true) return stored;
+    } else if (found.status !== 404) throw new DriveFolderError("DRIVE_REQUEST_FAILED", 502);
+  }
+  // re-read right before creating: another request may have just made this subfolder
+  const fresh = await getDocument(ctx, INTEGRATION_PATH);
+  const freshId = fromFields(fresh.fields)[def.field];
+  if (typeof freshId === "string" && freshId && freshId !== stored) { vals[def.field] = freshId; return freshId; }
+  const created = await fetch(DRIVE_FILES_URL + "?fields=id", { method: "POST",
+    headers: { ...auth, "Content-Type": "application/json; charset=UTF-8" },
+    body: JSON.stringify({ name: def.name, mimeType: FOLDER_MIME, parents: [mainId] }) });
+  if (created.status === 404) throw new DriveFolderError("DRIVE_FOLDER_MISSING", 409);
+  if (!created.ok) throw new DriveFolderError("DRIVE_FOLDER_FAILED", 502);
+  const folder = await created.json() as { id?: string };
+  if (!folder.id) throw new DriveFolderError("DRIVE_FOLDER_FAILED", 502);
+  try {
+    await commit(ctx, [{ update: { name: "projects/" + ctx.projectId + "/databases/(default)/documents/" + INTEGRATION_PATH,
+      fields: toFields({ [def.field]: folder.id }) }, updateMask: { fieldPaths: [def.field] },
+      currentDocument: fresh.updateTime ? { updateTime: fresh.updateTime } : { exists: true } }]);
+  } catch (error) {
+    if (!(error instanceof FirestoreError) || error.grpcStatus !== "FAILED_PRECONDITION") throw error;
+    // the document changed in between: keep the other request's folder when it made one, else retry once
+    const again = fromFields((await getDocument(ctx, INTEGRATION_PATH)).fields)[def.field];
+    if (typeof again === "string" && again && again !== stored) {
+      try { await fetch(DRIVE_FILES_URL + "/" + encodeURIComponent(folder.id), { method: "DELETE", headers: auth }); } catch { /* empty folder */ }
+      vals[def.field] = again;
+      return again;
+    }
+    await commit(ctx, [{ update: { name: "projects/" + ctx.projectId + "/databases/(default)/documents/" + INTEGRATION_PATH,
+      fields: toFields({ [def.field]: folder.id }) }, updateMask: { fieldPaths: [def.field] }, currentDocument: { exists: true } }]);
+  }
+  vals[def.field] = folder.id;
+  return folder.id;
+}
+/** Name for a new main folder: the site name from the site settings (R24). */
+async function mainFolderName(fs: FirestoreContext): Promise<string> {
+  try {
+    const settings = fromFields((await getDocument(fs, SETTINGS_PATH)).fields);
+    const name = typeof settings.siteName === "string" ? settings.siteName.trim() : "";
+    if (name) return name;
+  } catch { /* fall back to the default name */ }
+  return defaultSettings().siteName;
+}
 function cookieValue(request: Request): string | null {
   return (request.headers.get("Cookie") ?? "").split(";").map(p => p.trim())
     .find(p => p.startsWith(STATE_COOKIE + "="))?.slice(STATE_COOKIE.length + 1) ?? null;
@@ -117,6 +187,15 @@ async function integration(env: Env, ctx?: FirestoreContext): Promise<{ ctx: Fir
   const fs = ctx ?? await getFirestoreContext(env);
   const doc = await getDocument(fs, INTEGRATION_PATH);
   return { ctx: fs, doc, values: fromFields(doc.fields) };
+}
+function subfolderIds(values: Integration, reused: boolean): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (!reused) return result;
+  for (const def of Object.values(SUBFOLDERS)) {
+    const id = values[def.field];
+    if (typeof id === "string" && id) result[def.field] = id;
+  }
+  return result;
 }
 async function connect(request: Request, env: Env): Promise<Response> {
   if (!isDriveConfigured(env)) return redirect("/?drive=error&reason=not_configured");
@@ -184,10 +263,14 @@ async function callback(request: Request, env: Env): Promise<Response> {
       else if (getFolder.status !== 200) return callbackResult("drive_failed");
       else { const folder = await getFolder.json() as { trashed?: boolean }; if (folder.trashed === true) folderId = ""; }
     }
+    // R24: a reused main folder keeps its subfolders; a new one gets the site name and new subfolders later
+    const reused = Boolean(folderId);
+    let folderName = typeof old.values.folderName === "string" ? old.values.folderName : "";
     if (!folderId) {
+      folderName = await mainFolderName(fs);
       const createFolder = await fetch(DRIVE_FILES_URL + "?fields=id,name", { method: "POST",
         headers: { Authorization: "Bearer " + tokens.access_token, "Content-Type": "application/json" },
-        body: JSON.stringify({ name: FOLDER_NAME, mimeType: "application/vnd.google-apps.folder" }) });
+        body: JSON.stringify({ name: folderName, mimeType: FOLDER_MIME }) });
       if (!createFolder.ok) return callbackResult("drive_failed");
       const folder = await createFolder.json() as { id?: string };
       if (!folder.id) return callbackResult("drive_failed");
@@ -198,7 +281,7 @@ async function callback(request: Request, env: Env): Promise<Response> {
     const auditId = Array.from(randomBytes(20), b => "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"[b % 62]).join("");
     const integrationWrite = { update: { name: "projects/" + fs.projectId + "/databases/(default)/documents/" + INTEGRATION_PATH,
       fields: toFields({ status: "connected", connectedEmail: email, scope: tokens.scope ?? "", refreshTokenEncrypted: encrypted,
-        folderId, folderName: FOLDER_NAME, connectedAt: now, connectedBySub: auth.userSub }) } };
+        folderId, folderName, connectedAt: now, connectedBySub: auth.userSub, ...subfolderIds(old.values, reused) }) } };
     const auditWrite = { update: { name: "projects/" + fs.projectId + "/databases/(default)/documents/auditLogs/" + auditId,
       fields: toFields({ action: "drive_connect", actorSub: auth.userSub, targetSub: auth.userSub,
         target: INTEGRATION_PATH, createdAt: now }) }, currentDocument: { exists: false } };

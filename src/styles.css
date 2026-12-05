@@ -632,3 +632,10 @@ textarea.input { min-height: 84px; resize: vertical; }
   .refreshing { animation: refreshing-pulse 1.2s ease-in-out infinite alternate; }
   @keyframes refreshing-pulse { from { opacity: 1; } to { opacity: 0.55; } }
 }
+
+/* R24: 系統紀錄與備份 */
+.backup-progress { display: grid; gap: 4px; margin: 8px 0; }
+.backup-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px 16px; margin-top: 8px; }
+.backup-files { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
+.backup-files li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; padding: 4px 0; border-bottom: 1px solid var(--line, #e3e8e4); overflow-wrap: anywhere; }
+#system-backup .section-title { margin-top: 12px; }

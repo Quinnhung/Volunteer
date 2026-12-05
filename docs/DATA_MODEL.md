@@ -30,7 +30,7 @@
 | `driveFolders` | 日期子資料夾對照 |
 | `driveUploadSessions` | 進行中的分段上傳工作階段 |
 | `sessions` | 網站 Session |
-| `system` | 初始化紀錄（bootstrap）與網站設定（siteSettings） |
+| `system` | 初始化紀錄（bootstrap）、網站設定（siteSettings）、備份狀態（backupStatus，R24） |
 | `privacyNotices` | 個資告知每個版本的全文 |
 | `systemIntegrations` | 雲端硬碟連線（googleDrive）與試算表匯出狀態（googleSheetsExport） |
 | `issueReports` | 問題回報 |
@@ -214,7 +214,7 @@ super_admin 只能在 Firebase 主控台建立或調整。admin 由 super_admin 
 | 欄位 | 型別 | 說明 |
 |---|---|---|
 | folderId | string | 日期子資料夾 ID |
-| parentFolderId | string | 主資料夾 ID |
+| parentFolderId | string | 上層資料夾 ID：R24 起為「照片」子資料夾；和目前「照片」不同（R24 以前建在主資料夾，或「照片」被刪除重建）時不再沿用，另建新的日期資料夾 |
 | createdAt | timestamp | 建立時間 |
 
 ### 3.11 driveUploadSessions/{uploadId}
@@ -274,6 +274,18 @@ Drive 上傳工作階段網址視為敏感資料，只在 Worker 使用，不回
 
 欄位名稱、字數上限與預設值在 `src/siteConfig.ts`。上線前清空時保留（在 `system` 集合裡）。
 
+### 3.13c system/backupStatus（R24）
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| autoAt / autoOk / autoError | timestamp / boolean / string | 最近一次自動備份的時間、是否成功、失敗代碼（成功時為空字串） |
+| autoSuccessAt / autoFile | timestamp / string | 最近一次成功的自動備份時間與檔名 |
+| autoFiles | string | 保留中的自動備份檔清單（JSON 文字：檔名、建立時間、大小，最多 4 筆） |
+| manualAt / manualOk / manualError / manualSuccessAt / manualFile / manualFiles / manualBy | | 手動備份的同一組欄位，另記操作的超級管理員 LINE sub |
+| sheetId / sheetUrl / sheetSyncedAt / sheetSyncedBy | string / string / timestamp / string | 系統紀錄試算表與最近同步 |
+
+自動與手動各自用 updateMask 只更新自己的欄位。這份文件不放進備份（D-064）。
+
 ### 3.13b privacyNotices/{version}
 
 | 欄位 | 型別 | 說明 |
@@ -294,7 +306,8 @@ Drive 上傳工作階段網址視為敏感資料，只在 Worker 使用，不回
 | connectedEmail | string | 已連線的帳號（超級管理員的 Google 帳號） |
 | scope | string | 授權範圍 |
 | refreshTokenEncrypted | string | AES-256-GCM 加密的 Refresh Token，格式 `v1.<iv>.<密文>` |
-| folderId / folderName | string | 主資料夾「Volunteer Flow Sync 照片」 |
+| folderId / folderName | string | 主資料夾與連線時的名稱（本站為「Volunteer Flow Sync 照片」；R24 起新建的主資料夾用網站名稱）。網站用 ID 找資料夾，手動改名不影響 |
+| photosFolderId / reportsFolderId / backupFolderId | string | R24：「照片」「報表」「系統紀錄與備份」子資料夾 ID；第一次用到時建立，被刪除時重建（D-063） |
 | connectedAt / connectedBySub | timestamp / string | 連線時間與操作者 |
 | updatedAt | timestamp | 更新時間（可選） |
 
@@ -307,7 +320,7 @@ Drive 上傳工作階段網址視為敏感資料，只在 Worker 使用，不回
 | lastSyncedAt | timestamp | 最近同步時間 |
 | lastSyncedBy | string | 最近同步的管理員 LINE sub |
 
-試算表在主資料夾裡；被移到垃圾桶時，下次同步會重新建立並更新這份文件。
+試算表在「報表」子資料夾（R24 起；原本在主資料夾的會在下次同步時搬進去）；被移到垃圾桶時，下次同步會重新建立並更新這份文件。
 
 ### 3.16 issueReports/{reportId}
 
@@ -360,6 +373,7 @@ Drive 上傳工作階段網址視為敏感資料，只在 Worker 使用，不回
 - issueReports：不加條件
 - privacyNotices：不加條件（最多 100 筆，在 Worker 內依序號排序）
 - 報表同步與志工名冊會讀整個 tasks、shifts、registrations、volunteers、photoUploads 集合
+- R24 備份依文件名稱（`__name__`）排序、每頁 1,000 筆分頁讀取各集合；系統紀錄試算表讀各集合全部，以及 auditLogs 的 createdAt（大於等於 12 個月前）
 
 日後若需要多欄位條件或排序，再依 Firestore 錯誤訊息建立複合索引。資料量變大時（例如 photoUploads 超過 5,000 筆），改為依月份等條件分段查詢。
 
@@ -377,7 +391,7 @@ Drive 上傳工作階段網址視為敏感資料，只在 Worker 使用，不回
 - 個人資料在網站營運期間保存，停止使用網站時全部刪除（D-055）。
 - 封測資料在正式上線前清空一次，範圍與步驟見 [操作手冊](OPERATIONS.md)（D-054）。`system`（含網站設定）與 `privacyNotices` 保留。
 - 網站沒有刪除個人資料的功能；個別刪除要求由專案擁有者依操作手冊處理。
-- Firestore 沒有設定正式備份；同步到 Google 試算表的內容可作為快照。
+- R24 起每週日凌晨 3 點自動備份成 JSON（另可手動備份），存在超級管理員雲端硬碟的「系統紀錄與備份」資料夾，自動、手動各保留最近 4 份（D-064）。不含 sessions、systemIntegrations、issueReportLimits、driveUploadSessions 與 POC 測試集合。還原原則見操作手冊。
 
 ## 7. Workers KV（快取，不是資料來源）
 

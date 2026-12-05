@@ -225,7 +225,7 @@ export type QueryFilter = {
 export async function runQuery(
   ctx: FirestoreContext,
   collectionId: string,
-  options: { filters?: QueryFilter[]; orderBy?: string; limit?: number; select?: string[] } = {},
+  options: { filters?: QueryFilter[]; orderBy?: string; limit?: number; select?: string[]; startAfterId?: string } = {},
 ): Promise<Array<{ id: string; fields: Record<string, FsValue> | undefined }>> {
   const filters = (options.filters ?? []).map((filter) => ({
     fieldFilter: {
@@ -247,6 +247,10 @@ export async function runQuery(
   // R15: only return the listed fields (smaller responses for long lists)
   if (options.select?.length) structuredQuery.select = { fields: options.select.map((fieldPath) => ({ fieldPath })) };
   if (options.orderBy) structuredQuery.orderBy = [{ field: { fieldPath: options.orderBy }, direction: "ASCENDING" }];
+  // R24: page through a whole collection in document-name order (orderBy "__name__"), starting after this ID
+  if (options.startAfterId) {
+    structuredQuery.startAt = { values: [{ referenceValue: documentName(ctx, collectionId + "/" + options.startAfterId) }], before: false };
+  }
   const response = await requestJson(ctx, "runQuery", basePath(ctx.projectId) + ":runQuery", {
     method: "POST", body: JSON.stringify({ structuredQuery }),
   }) as Array<{ document?: { name?: string; fields?: Record<string, FsValue> } }>;
