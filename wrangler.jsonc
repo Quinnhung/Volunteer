@@ -11,6 +11,12 @@
     ]
   },
   "keep_vars": true,
+  // R23: Workers KV for short-lived Google access tokens and public data (home page announcements, site settings).
+  // Never used for places, schedules or permissions. The namespace "volunteer-flow-sync-cache" was created in the
+  // Cloudflare dashboard; this ID is not a secret (it gives no access on its own).
+  "kv_namespaces": [
+    { "binding": "VFS_CACHE", "id": "61f022f7c837467a8ebf0a1bfea73d03" }
+  ],
   // R21: Workers Logs for the pilot. Cloudflare's invocation logs are off because they record full
   // URLs (LINE sub values in admin paths, one-time login codes in callback query strings); the
   // Worker writes its own line per API request instead (worker/requestLog.ts). Traces stay off

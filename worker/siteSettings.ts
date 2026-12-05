@@ -4,6 +4,7 @@ import { FirestoreError, batchGet, commit, fromFields, getDocument, runQuery, to
 import { getFirestoreContext } from "./gcp";
 import { auditWrite, checkWrite, docName, fail, getCaller, json, readJson } from "./access";
 import { htmlText, sanitizeHtml } from "./html";
+import { kvGetJson, kvPutJson } from "./kv";
 import {
   DEFAULT_PRIVACY_HTML, DEFAULT_PRIVACY_SEQ, DEFAULT_PRIVACY_VERSION, DEFAULT_THEME, PRIVACY_HTML_MAX, PRIVACY_TEXT_MAX,
   PRIVACY_VERSION_PATTERN, TEXT_FIELDS, cleanField, isTheme, mergeSettings, privacyVersion,
@@ -12,8 +13,9 @@ import type { SiteSettings } from "../src/siteConfig";
 
 // R22 (2026-12-05): site settings ("網站設定").
 // - GET /api/public/site: no login. Only the display texts and the colour set (defaults filled in), nothing else from
-//   the settings document. Kept in this Worker's memory for 60 seconds, so a change reaches every page within about a
-//   minute; "?fresh=1" skips that copy (used by the browser that just saved).
+//   the settings document. R23: read from this Worker's memory (60 seconds), then Workers KV, then Firestore. Saving
+//   writes the new settings to KV (kept until the next save); a KV miss fills it for an hour. A change reaches every
+//   page within about a minute; "?fresh=1" skips memory and KV (used by the browser that just saved).
 // - GET/POST /api/admin/site-settings: super admin. POST replaces all display texts and the colour set (empty or the
 //   default = use the default), with Origin and CSRF checks, an updateTime precondition and an audit log entry.
 // - POST /api/admin/site-settings/privacy: super admin. A changed privacy notice (HTML, cleaned by the announcement
@@ -21,6 +23,8 @@ import type { SiteSettings } from "../src/siteConfig";
 // - GET /api/admin/site-settings/privacy/{version}: full text of one version.
 
 export const SETTINGS_PATH = "system/siteSettings";
+const KV_KEY = "public:site:v1";
+const KV_FILL_SECONDS = 3600;
 const CACHE_MS = 60_000;
 const HISTORY_MAX = 100;
 let cache: { at: number; settings: SiteSettings } | null = null;
@@ -54,9 +58,18 @@ export async function readPrivacy(ctx: FirestoreContext): Promise<PrivacyNotice>
 
 async function publicSettings(env: Env, fresh: boolean): Promise<SiteSettings> {
   if (!fresh && cache && Date.now() - cache.at < CACHE_MS) return cache.settings;
+  if (!fresh) {
+    const stored = await kvGetJson<Record<string, unknown>>(env, KV_KEY);
+    if (stored && typeof stored === "object") {
+      const settings = mergeSettings(stored); // checked again: a bad value falls back to the default
+      cache = { at: Date.now(), settings };
+      return settings;
+    }
+  }
   const doc = await getDocument(await getFirestoreContext(env), SETTINGS_PATH);
   const settings = mergeSettings(overridesOf(fromFields(doc.fields)));
   cache = { at: Date.now(), settings };
+  if (!fresh) await kvPutJson(env, KV_KEY, settings, KV_FILL_SECONDS);
   return settings;
 }
 
@@ -100,7 +113,7 @@ function isConflict(error: unknown): boolean {
 }
 const precondition = (doc: Doc) => (doc.exists && doc.updateTime ? { updateTime: doc.updateTime } : { exists: false });
 
-async function saveSettings(ctx: FirestoreContext, actor: string, body: Record<string, unknown>): Promise<Response> {
+async function saveSettings(env: Env, ctx: FirestoreContext, actor: string, body: Record<string, unknown>): Promise<Response> {
   const values = body.values;
   if (!values || typeof values !== "object" || Array.isArray(values)) return fail("INVALID_SITE_SETTINGS", 400);
   const input = values as Record<string, unknown>;
@@ -138,6 +151,7 @@ async function saveSettings(ctx: FirestoreContext, actor: string, body: Record<s
   }
   const settings = mergeSettings(fields);
   cache = { at: Date.now(), settings };
+  await kvPutJson(env, KV_KEY, settings); // R23: kept until the next save
   return json({ ok: true, settings });
 }
 
@@ -233,7 +247,7 @@ export async function handleSiteSettingsRequest(request: Request, env: Env, url:
     if (blocked) return blocked;
     const body = await readJson(request);
     if (!body) return fail("INVALID_JSON", 400);
-    return isPrivacy ? await savePrivacy(ctx, caller.userSub, body) : await saveSettings(ctx, caller.userSub, body);
+    return isPrivacy ? await savePrivacy(ctx, caller.userSub, body) : await saveSettings(env, ctx, caller.userSub, body);
   } catch {
     return fail("SITE_INTERNAL_ERROR", 500);
   }

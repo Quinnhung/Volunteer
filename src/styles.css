@@ -618,3 +618,17 @@ textarea.input { min-height: 84px; resize: vertical; }
   .site-grid-menu { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .theme-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* ---------------------------------------------------------------- R23: kept data being refreshed
+   A small label in the corner of the panel, so the list does not jump when it appears and disappears. */
+.tab-panel, .task-shifts { position: relative; }
+.refreshing {
+  position: absolute; top: 10px; right: 12px; z-index: 2; margin: 0; padding: 2px 10px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.92); border: 1px solid var(--line, #dde7de); color: #66756b; font-size: 12px; font-weight: 700;
+  pointer-events: none;
+}
+.task-shifts .refreshing { top: 6px; right: 8px; }
+@media (prefers-reduced-motion: no-preference) {
+  .refreshing { animation: refreshing-pulse 1.2s ease-in-out infinite alternate; }
+  @keyframes refreshing-pulse { from { opacity: 1; } to { opacity: 0.55; } }
+}

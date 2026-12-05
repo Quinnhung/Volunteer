@@ -3,6 +3,7 @@ import type { FirestoreContext } from "./firestore";
 import { commit, fromFields, getDocument, toFields } from "./firestore";
 import { getFirestoreContext } from "./gcp";
 import { isSessionConfigured, readSession, verifyCsrf } from "./session";
+import { kvGetJson, kvPutJson } from "./kv";
 
 const STATE_COOKIE = "__Host-vfs_drive_oauth";
 const STATE_TTL_SECONDS = 600;
@@ -203,7 +204,8 @@ async function callback(request: Request, env: Env): Promise<Response> {
         target: INTEGRATION_PATH, createdAt: now }) }, currentDocument: { exists: false } };
     try { await commit(fs, [integrationWrite, auditWrite]); }
     catch { return callbackResult("store_failed"); }
-    accessCache = { token: tokens.access_token, expiresAtMs: Date.now() + Math.max(0,(tokens.expires_in ?? 3600)*1000) };
+    // R23: a new connection replaces the token in KV too (another account may have been connected before)
+    await rememberDriveToken(env, tokens.access_token, Date.now() + Math.max(0, (tokens.expires_in ?? 3600) * 1000));
     refreshPromise = null;
     return callbackResult();
   } catch { return callbackResult("internal"); }
@@ -218,10 +220,30 @@ async function status(request: Request, env: Env): Promise<Response> {
     connectedEmail: connected ? values.connectedEmail ?? null : null, folderName: connected ? values.folderName ?? null : null,
     folderId: connected ? values.folderId ?? null : null, connectedAt: connected ? values.connectedAt ?? null : null });
 }
+// R23: the Drive access token is also kept in Workers KV (until ~10 minutes before Google's expiry), so other Worker
+// instances do not each refresh it. Read order: memory -> KV -> Google. Never logged or returned to the page.
+const DRIVE_TOKEN_KEY = "drive-token:v1";
+async function rememberDriveToken(env: Env, token: string, expiresAtMs: number): Promise<void> {
+  accessCache = { token, expiresAtMs };
+  const ttl = Math.floor((expiresAtMs - Date.now()) / 1000) - 600;
+  if (ttl >= 60) await kvPutJson(env, DRIVE_TOKEN_KEY, { token, expiresAtMs: expiresAtMs - 300000 }, ttl);
+}
+
+/** Test hook: forget the Drive token kept in memory. */
+export function clearDriveTokenMemory(): void {
+  accessCache = null;
+  refreshPromise = null;
+}
+
 export async function getDriveAccessToken(env: Env, ctx: FirestoreContext): Promise<string> {
   if (accessCache && accessCache.expiresAtMs - Date.now() > 300000) return accessCache.token;
   if (refreshPromise) return refreshPromise;
   refreshPromise = (async () => {
+    const stored = await kvGetJson<{ token: string; expiresAtMs: number }>(env, DRIVE_TOKEN_KEY);
+    if (stored && typeof stored.token === "string" && typeof stored.expiresAtMs === "number" && stored.expiresAtMs - Date.now() > 300000) {
+      accessCache = { token: stored.token, expiresAtMs: stored.expiresAtMs };
+      return stored.token;
+    }
     const { values } = await integration(env, ctx);
     if (values.status !== "connected" || typeof values.refreshTokenEncrypted !== "string") throw new Error("DRIVE_NOT_CONNECTED");
     const token = await decrypt(env, values.refreshTokenEncrypted);
@@ -242,7 +264,7 @@ export async function getDriveAccessToken(env: Env, ctx: FirestoreContext): Prom
     if (!response.ok) throw new Error("DRIVE_TOKEN_REFRESH_FAILED:" + response.status);
     const data = await response.json() as TokenResponse;
     if (!data.access_token) throw new Error("DRIVE_TOKEN_REFRESH_FAILED:" + response.status);
-    accessCache = { token: data.access_token, expiresAtMs: Date.now() + Math.max(0,(data.expires_in ?? 3600)*1000) };
+    await rememberDriveToken(env, data.access_token, Date.now() + Math.max(0, (data.expires_in ?? 3600) * 1000));
     return data.access_token;
   })();
   try { return await refreshPromise; }

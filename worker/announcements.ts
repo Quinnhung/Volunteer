@@ -4,6 +4,7 @@ import { FirestoreError, commit, fromFields, getDocument, runQuery, toFields } f
 import { getFirestoreContext } from "./gcp";
 import { auditWrite, checkWrite, cleanText, docName, fail, getCaller, json, randomId, readJson } from "./access";
 import { htmlText, sanitizeHtml, textToHtml } from "./html";
+import { kvGetJson, kvPutJson } from "./kv";
 
 // R13 (2026-12-04): announcements. Admins create, edit, publish / unpublish, pin and delete;
 // approved volunteers and admins read published announcements (pinned first, newest first).
@@ -71,11 +72,51 @@ function sortItems<T extends { pinned: boolean; publishedAt: unknown; updatedAt?
   return items.sort((a, b) => Number(b.pinned) - Number(a.pinned) || ms(b.publishedAt ?? b.updatedAt) - ms(a.publishedAt ?? a.updatedAt));
 }
 
-async function listPublished(ctx: FirestoreContext, onlyPublic: boolean): Promise<Response> {
+async function publishedItems(ctx: FirestoreContext, onlyPublic: boolean) {
   const docs = await runQuery(ctx, "announcements", { filters: [{ field: "status", op: "EQUAL", value: "published" }], limit: 200 });
   const items = sortItems(docs.map((doc) => view(doc.id, fromFields(doc.fields), false)))
     .filter((item) => !onlyPublic || item.audience === "public");
-  return json({ items: items.slice(0, onlyPublic ? PUBLIC_MAX : 50) });
+  return items.slice(0, onlyPublic ? PUBLIC_MAX : 50);
+}
+
+async function listPublished(ctx: FirestoreContext, onlyPublic: boolean): Promise<Response> {
+  return json({ items: await publishedItems(ctx, onlyPublic) });
+}
+
+// R23: the public list (home page, no login) is read from this Worker's memory (60 s), then Workers KV, then Firestore.
+// Every change by an admin writes the new public list to KV (kept until the next change); a KV miss fills it for an
+// hour. The list for signed-in volunteers is always read from Firestore.
+const NEWS_KEY = "public:news:v1";
+const NEWS_MEMORY_MS = 60_000;
+let newsMemory: { at: number; items: unknown[] } | null = null;
+
+async function publicNews(env: Env): Promise<unknown[]> {
+  if (newsMemory && Date.now() - newsMemory.at < NEWS_MEMORY_MS) return newsMemory.items;
+  const stored = await kvGetJson<{ items?: unknown }>(env, NEWS_KEY);
+  if (stored && Array.isArray(stored.items)) {
+    newsMemory = { at: Date.now(), items: stored.items };
+    return stored.items;
+  }
+  const items = await publishedItems(await getFirestoreContext(env), true);
+  newsMemory = { at: Date.now(), items };
+  await kvPutJson(env, NEWS_KEY, { items }, 3600);
+  return items;
+}
+
+/** After a change: rebuild the public list from Firestore and keep it in KV until the next change. */
+async function refreshPublicNews(env: Env, ctx: FirestoreContext): Promise<void> {
+  try {
+    const items = await publishedItems(ctx, true);
+    newsMemory = { at: Date.now(), items };
+    await kvPutJson(env, NEWS_KEY, { items });
+  } catch {
+    newsMemory = null; // the next home page visit reads Firestore
+  }
+}
+
+/** Test hook: forget the 60-second copy. */
+export function clearNewsMemory(): void {
+  newsMemory = null;
 }
 
 async function listAll(ctx: FirestoreContext): Promise<Response> {
@@ -142,7 +183,7 @@ export async function handleAnnouncementRequest(request: Request, env: Env, url:
   if (path === "/api/public/announcements") {
     if (request.method !== "GET") return fail("METHOD_NOT_ALLOWED", 405);
     try {
-      return await listPublished(await getFirestoreContext(env), true);
+      return json({ items: await publicNews(env) });
     } catch {
       return fail("ANNOUNCEMENT_INTERNAL_ERROR", 500);
     }
@@ -170,8 +211,9 @@ export async function handleAnnouncementRequest(request: Request, env: Env, url:
     if (blocked) return blocked;
     const body = await readJson(request);
     if (!body) return fail("INVALID_JSON", 400);
-    if (isAdminList) return await create(ctx, caller.userSub, body);
-    return await update(ctx, caller.userSub, match![1], body, Boolean(match![2]));
+    const result = isAdminList ? await create(ctx, caller.userSub, body) : await update(ctx, caller.userSub, match![1], body, Boolean(match![2]));
+    if (result.ok) await refreshPublicNews(env, ctx);
+    return result;
   } catch {
     return fail("ANNOUNCEMENT_INTERNAL_ERROR", 500);
   }

@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { Feedback, StatusChip, useFeedback } from "./Feedback";
-import { durationText, errorOf, formatDate, formatDateTime, formatTime, getJson, postJson, shiftTimeText, startChoices, taipeiParts } from "./scheduleFormat";
+import { durationText, errorOf, errorText, formatDate, formatDateTime, formatTime, postJson, shiftTimeText, startChoices, taipeiParts } from "./scheduleFormat";
 import { tabName } from "./siteState";
+import { fetchData, updateData, useData } from "./dataCache";
+import { Refreshing } from "./Feedback";
 
 type ServiceRecord = {
   shiftId: string; taskTitle: string; startAt: string; durationHours: number; durationMaxHours: number | null;
@@ -55,15 +57,35 @@ function timeOnly(shift: Shift): string {
   return `${formatTime(shift.startAt)}–${formatTime(new Date(Date.parse(shift.startAt) + shift.durationHours * 3600_000).toISOString())}`;
 }
 const isFlexible = (shift: Shift) => shift.kind === "flexible";
+
+// R23: 我的班表 and 可登記班次 share this one list (kept while the page is open, see dataCache.ts)
+const SHIFTS_URL = "/api/shifts";
+type ShiftList = { items: Shift[] };
+
+/**
+ * R23: puts the shift returned after signing up / cancelling / changing the start time into the kept list. For a
+ * flexible task the places left in the task changed for its other slots too, so those are updated as well.
+ */
+export function withUpdatedShift(list: ShiftList, updated: Shift): ShiftList {
+  const items = list.items.map(item => {
+    if (item.id === updated.id) return updated;
+    if (updated.kind === "flexible" && item.taskId === updated.taskId && updated.taskRemaining != null) {
+      const slotLeft = item.capacity === null ? null : Math.max(0, item.capacity - item.registeredCount);
+      const remaining = slotLeft === null ? updated.taskRemaining : Math.min(slotLeft, updated.taskRemaining);
+      return { ...item, taskRemaining: updated.taskRemaining, taskCapacity: updated.taskCapacity ?? item.taskCapacity, remaining };
+    }
+    return item;
+  });
+  return { ...list, items: items.some(item => item.id === updated.id) ? items : [...items, updated] };
+}
 const hoursOf = (shift: Shift) => shift.durationMaxHours ? `${shift.durationHours}～${shift.durationMaxHours}` : String(shift.durationHours);
 
 /** view "mine" = shifts I am signed up for; view "open" = every shift volunteers can see, grouped by task. */
 export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string; view: "mine" | "open" }) {
-  const [items, setItems] = useState<Shift[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
+  const shiftsData = useData<ShiftList>(SHIFTS_URL);
+  const items = shiftsData.data?.items ?? [];
+  const records = useData<Records>(view === "mine" ? "/api/shifts/records" : null, 60_000).data ?? null;
   const [busyId, setBusyId] = useState("");
-  const [records, setRecords] = useState<Records | null>(null);
   const [layout, setLayout] = useState<Layout>(() => savedLayout(view));
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
@@ -72,22 +94,16 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
   const [changing, setChanging] = useState<string | null>(null);
   const fb = useFeedback();
 
-  const load = useCallback(async () => {
-    setLoadError("");
-    try {
-      const result = await getJson<{ items: Shift[] }>("/api/shifts");
-      setItems(result.items);
-    } catch (caught) {
-      setLoadError(errorOf(caught));
-    } finally {
-      setLoading(false);
+  /** R23: the changed shift from the answer replaces its row at once; the whole list is refreshed in the background. */
+  async function afterAction(result: Record<string, unknown> | null) {
+    const shift = result?.shift as Shift | undefined;
+    if (shift && shift.id) {
+      updateData<ShiftList>(SHIFTS_URL, list => withUpdatedShift(list, shift));
+      void fetchData(SHIFTS_URL).catch(() => undefined);
+    } else {
+      await fetchData(SHIFTS_URL).catch(() => undefined);
     }
-  }, []);
-
-  useEffect(() => {
-    void load();
-    if (view === "mine") getJson<Records>("/api/shifts/records").then(setRecords).catch(() => setRecords(null));
-  }, [load, view]);
+  }
 
   const nowMs = Date.now();
   /** start times a volunteer can choose; when changing, only times more than 24 hours away */
@@ -105,21 +121,22 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
     if (action === "waitlist" && !window.confirm(`名額已滿。要加入「${label}」的候補嗎？有空位時由管理員安排遞補。`)) return;
     setBusyId(shift.id);
     fb.clear();
+    let result: Record<string, unknown> | null = null;
     try {
       if (action === "cancel") {
-        await postJson(`/api/shifts/${shift.id}/cancel`, csrfToken);
+        result = await postJson(`/api/shifts/${shift.id}/cancel`, csrfToken);
         fb.ok(shift.id, "已取消登記");
       } else {
         const body: Record<string, unknown> = { allowWaitlist: action === "waitlist" };
         if (isFlexible(shift)) body.startAt = pickedFor(shift);
-        const result = await postJson(`/api/shifts/${shift.id}/register`, csrfToken, body);
+        result = await postJson(`/api/shifts/${shift.id}/register`, csrfToken, body);
         fb.ok(shift.id, result.status === "waitlisted" ? "已加入候補，有空位時管理員會安排遞補" : `登記成功，已加入「${tabName("mine")}」`);
       }
     } catch (caught) {
       fb.error(shift.id, errorOf(caught));
     } finally {
       setBusyId("");
-      await load();
+      await afterAction(result);
     }
   }
 
@@ -128,15 +145,16 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
     if (!startAt) return;
     setBusyId(shift.id);
     fb.clear();
+    let result: Record<string, unknown> | null = null;
     try {
-      await postJson(`/api/shifts/${shift.id}/start`, csrfToken, { startAt });
+      result = await postJson(`/api/shifts/${shift.id}/start`, csrfToken, { startAt });
       fb.ok(shift.id, `已改為 ${formatTime(startAt)} 開始`);
       setChanging(null);
     } catch (caught) {
       fb.error(shift.id, errorOf(caught));
     } finally {
       setBusyId("");
-      await load();
+      await afterAction(result);
     }
   }
 
@@ -266,15 +284,16 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
     );
   }
 
-  if (loading) return <p className="hint">載入中…</p>;
-  if (loadError) {
+  if (shiftsData.loading) return <p className="hint">載入中…</p>;
+  if (!shiftsData.data && shiftsData.error) {
     return (
       <div className="stack">
-        <p className="feedback feedback-error" role="alert">{loadError}</p>
-        <button className="btn" type="button" onClick={() => { setLoading(true); void load(); }}>重新載入</button>
+        <p className="feedback feedback-error" role="alert">{errorText(shiftsData.error)}</p>
+        <button className="btn" type="button" onClick={() => void shiftsData.reload()}>重新載入</button>
       </div>
     );
   }
+  const refreshing = <Refreshing on={shiftsData.refreshing} />;
 
   function chooseLayout(value: Layout) {
     setLayout(value);
@@ -319,6 +338,7 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
     return (
       <div className="stack">
         <p className="section-intro">您已登記或候補中的班次，依時間排列。彈性時段可以在開始前 24 小時以前修改自己的開始時間。</p>
+        {refreshing}
         {mine.length > 0 ? toolbar : null}
         {layout === "list" ? dayList(shown, emptyText)
           : shown.length === 0 ? <p className="empty">{emptyText}</p> : <div className="cards">{shown.map(item => card(item, true))}</div>}
@@ -343,7 +363,10 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
 
   const visible = items.filter(item => item.status !== "cancelled" || item.myStatus !== null).filter(inRange);
   const emptyText = filtering ? "這段日期沒有班次" : "目前沒有開放的班次";
-  const intro = <p className="section-intro">先登記優先；額滿可加入候補，由管理員安排遞補。開始前 24 小時內無法自行取消。「彈性時段」可以自選開始時間。</p>;
+  const intro = <>
+    <p className="section-intro">先登記優先；額滿可加入候補，由管理員安排遞補。開始前 24 小時內無法自行取消。「彈性時段」可以自選開始時間。</p>
+    {refreshing}
+  </>;
 
   if (layout === "list") {
     return (

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { getJson } from "./scheduleFormat";
+import { useData } from "./dataCache";
 
 // R17 (2026-12-04): how announcements are shown.
 // - AnnouncementBoard: top of every tab after login. Pinned announcements show title + content and can be folded
@@ -53,14 +54,13 @@ function TitleList({ items, limit }: { items: NewsItem[]; limit: number }) {
 
 /** Top of every tab after login (approved volunteers and admins). */
 export function AnnouncementBoard({ refreshKey }: { refreshKey: number }) {
-  const [items, setItems] = useState<NewsItem[]>([]);
+  // R23: kept while the page is open, so switching tabs does not load it again (refreshed after a minute, when the
+  // page comes back from the background, or right after an admin changes an announcement)
+  const board = useData<{ items: NewsItem[] }>("/api/announcements", 60_000);
+  const items = board.data?.items ?? [];
   const [folded, setFolded] = useState<Record<string, string>>(() => readFolded());
-
-  useEffect(() => {
-    let live = true;
-    getJson<{ items: NewsItem[] }>("/api/announcements").then(result => { if (live) setItems(result.items); }).catch(() => { /* the board is optional */ });
-    return () => { live = false; };
-  }, [refreshKey]);
+  const { reload } = board;
+  useEffect(() => { if (refreshKey > 0) void reload(); }, [refreshKey, reload]);
 
   if (items.length === 0) return null;
   const pinned = items.filter(item => item.pinned);

@@ -2,6 +2,8 @@ import "./quiet-logs";
 import worker from "../worker/index";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { decodeEntities, htmlText, safeHref, sanitizeHtml, textToHtml } from "../worker/html";
+// R23: the public list is kept for 60 seconds; checks that edit the store directly forget that copy first
+import { clearNewsMemory } from "../worker/announcements";
 
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const SA = JSON.stringify({ type: "service_account", project_id: "example-project", private_key_id: "k",
@@ -189,6 +191,7 @@ check("public list: no login, only published + public, pinned first, no admin fi
   pub.body.items[0].body.includes("<strong>地點</strong>") && !pub.body.items[0].body.includes("script"), pub.body);
 check("public list: POST -> 405", (await call("POST", "/api/public/announcements", { Origin: ORIGIN }, "{}")).status === 405);
 for (let k = 0; k < 12; k++) set("announcements/" + ("Z" + String(k).padStart(19, "0")), { title: "舊" + k, body: "<p>x</p>", format: "html", audience: "public", status: "published", pinned: false, publishedAt: new Date(Date.UTC(2026, 0, k + 1)) });
+clearNewsMemory();
 check("public list: at most 10", (await J(call("GET", "/api/public/announcements"))).body.items.length === 10);
 for (let k = 0; k < 12; k++) store.delete("announcements/" + ("Z" + String(k).padStart(19, "0")));
 let inner = await J(get(V2, "/api/announcements"));
@@ -200,6 +203,7 @@ check("legacy plain-text body converted on read (escaped, line breaks), audience
   (await J(get(V2, "/api/announcements"))).body.items.find((i: any) => i.id === "L".repeat(20))?.body === "第一行<br>&lt;第二行&gt; &amp; 第三" &&
   (await J(get(V2, "/api/announcements"))).body.items.find((i: any) => i.id === "L".repeat(20))?.audience === "volunteers");
 set("announcements/" + "M".repeat(20), { title: "被改過的", body: "<p>ok</p><script>bad()</script>", format: "html", audience: "public", status: "published", pinned: false, publishedAt: new Date() });
+clearNewsMemory();
 check("HTML is cleaned again on read (data edited outside the site)", (await J(call("GET", "/api/public/announcements"))).body.items.find((i: any) => i.id === "M".repeat(20))?.body === "<p>ok</p>");
 check("update audience only", (await post(ADM, `/api/admin/announcements/${P2}`, { audience: "volunteers" })).status === 200 &&
   !(await J(call("GET", "/api/public/announcements"))).body.items.some((i: any) => i.id === P2) && store.get("announcements/" + P2)?.fields.body.stringValue === "<p>歡迎</p>");
