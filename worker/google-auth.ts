@@ -109,14 +109,44 @@ async function exchangeAccessToken(sa: ServiceAccount): Promise<string> {
   return data.access_token;
 }
 
-export async function getAccessToken(sa: ServiceAccount): Promise<string> {
+/**
+ * R23: a second place to keep the token between Worker instances (Workers KV). Must never throw: a failed get counts
+ * as "nothing stored", a failed put is ignored.
+ */
+export interface TokenStore {
+  get(): Promise<{ token: string; expiresAt: number } | null>;
+  put(token: string, expiresAt: number): Promise<void>;
+}
+
+/** Used while more than 5 minutes are left (memory and store alike). */
+const MIN_LEFT_SECONDS = 300;
+
+export async function getAccessToken(sa: ServiceAccount, store?: TokenStore): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
-  if (cachedAccessToken && cachedTokenExpiresAt - now > 300) return cachedAccessToken;
+  if (cachedAccessToken && cachedTokenExpiresAt - now > MIN_LEFT_SECONDS) return cachedAccessToken;
   if (tokenPromise) return tokenPromise;
-  tokenPromise = exchangeAccessToken(sa);
+  tokenPromise = (async () => {
+    // R23: memory -> KV -> Google
+    const stored = store ? await store.get() : null;
+    if (stored && typeof stored.token === "string" && typeof stored.expiresAt === "number" &&
+        stored.expiresAt - Math.floor(Date.now() / 1000) > MIN_LEFT_SECONDS) {
+      cachedAccessToken = stored.token;
+      cachedTokenExpiresAt = stored.expiresAt;
+      return stored.token;
+    }
+    const token = await exchangeAccessToken(sa);
+    if (store) await store.put(token, cachedTokenExpiresAt);
+    return token;
+  })();
   try {
     return await tokenPromise;
   } finally {
     tokenPromise = null;
   }
+}
+
+/** Test hook: forget the token kept in memory. */
+export function clearAccessTokenMemory(): void {
+  cachedAccessToken = null;
+  cachedTokenExpiresAt = 0;
 }

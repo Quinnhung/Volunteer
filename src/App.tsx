@@ -17,6 +17,7 @@ import { errorOf } from "./scheduleFormat";
 import { mergeSettings } from "./siteConfig";
 import type { GroupKey, SiteSettings, TabKey } from "./siteConfig";
 import { applySite, currentSite, groupName, siteUrl, tabName } from "./siteState";
+import { clearData, prefetchData, wakeScreens } from "./dataCache";
 
 type ApiHealth = {
   status: string;
@@ -126,6 +127,29 @@ export default function App() {
   const [issueCount, setIssueCount] = useState(0);
   const [issueOpen, setIssueOpen] = useState(false);
   const [newsKey, setNewsKey] = useState(0);
+  // R23: data kept in this page's memory (dataCache.ts) belongs to one person with one set of roles. When that changes
+  // (log in, log out, another account, roles changed) it is cleared, then the main lists are loaded in the background.
+  const identity = account?.authenticated ? account.csrfToken + "|" + JSON.stringify(account.roles) + "|" + (account.adminTitle ?? "") : "";
+  const lastIdentity = useRef("");
+  useEffect(() => {
+    // nothing is kept before the first sign-in; clearing then would only throw away the lists the tab just started loading
+    if (lastIdentity.current !== "" && lastIdentity.current !== identity) clearData();
+    lastIdentity.current = identity;
+    if (!account?.authenticated) return;
+    const urls: string[] = [];
+    if (account.roles.volunteer === "active" || account.roles.admin) urls.push("/api/announcements");
+    if (account.roles.volunteer === "active") urls.push("/api/shifts");
+    if (account.roles.admin) urls.push("/api/admin/tasks");
+    prefetchData(urls);
+    // identity covers everything used here
+  }, [identity]);
+  // R23: coming back to the page (e.g. from LINE) refreshes what is on screen
+  useEffect(() => {
+    const onVisible = () => { if (document.visibilityState === "visible") wakeScreens(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, []);
+
   // R22: site settings (last ones from this browser first, then the server's)
   const [site, setSite] = useState<SiteSettings>(() => { applySite(currentSite()); return currentSite(); });
   const showSettings = useCallback((settings: SiteSettings) => { applySite(settings); setSite(settings); }, []);
@@ -315,6 +339,7 @@ export default function App() {
         credentials: "same-origin",
       });
       if (!response.ok) throw new Error("Logout failed");
+      clearData(); // R23: nothing of this person stays in the page
       await refreshMe();
     } catch {
       setLogoutError("登出失敗，請重新整理後再試");

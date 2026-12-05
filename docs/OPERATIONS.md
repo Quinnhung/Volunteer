@@ -98,6 +98,11 @@ npx wrangler deploy --dry-run
 - 要處理的：status 500 以上，或代碼是 `UNCAUGHT`、結尾是 `_INTERNAL_ERROR`、`_FAILED`、`FIRESTORE_ERROR`、`DRIVE_STORAGE_FULL`、`DRIVE_REAUTH_REQUIRED`。把那一行（時間、path、status、error）貼給 Claude 即可，不需要截整個畫面。
 - 抽查內容（每週一次）：隨機看幾行，`path` 只應有英文單字與 `:id`；不應出現 U 開頭的長串英數字（LINE sub）、`code=`、`state=`、姓名或 Email。發現就停止截圖並告訴 Claude。
 - 記錄不含是誰操作；要追查人時在 Firebase 主控台看 `auditLogs`。
+- **量測各 API 的耗時**（R23）：Cloudflare 主控台 →「Workers 和 Pages」→「Observability」（帳號層級的可觀察性頁面）→ Query Builder（查詢建立器）：
+  1. 「Visualization」加 **Average**（平均）選欄位 `ms`，再加 **Count**（筆數）；
+  2. 「Filter」加 `$metadata.service`（或 Worker 名稱）等於 `volunteer-flow-sync`，以及 `path` 存在；
+  3. 「Group by」選 `path`；「Order by」選平均 `ms` 由大到小；
+  4. 右上角時間範圍選改善前或改善後的時段，按「Run」。把表格的 path、平均、筆數抄進 [TEST_RECORD](TEST_RECORD.md) 第 5 節即可（不用截整個畫面）。欄位名稱以畫面顯示為準，找不到 `ms`、`path` 時，在欄位搜尋框輸入這兩個字。
 
 ## 8. 封測流程
 
@@ -231,8 +236,26 @@ npx wrangler deploy --dry-run
 1. **原始碼**：把 GitHub repo 複製（fork 或匯入）到該單位的 GitHub 帳號。
 2. **Firebase／Google Cloud**：建立新專案，照第 5 節建立 Firestore（Native、asia-east1、Rules 全部拒絕）、Worker 服務帳號與金鑰、啟用 Drive 與 Sheets API、OAuth 同意畫面與 OAuth 用戶端。
 3. **LINE Developers**：建立 LINE Login Channel，Callback URL 為新網站的 `/api/auth/line/callback`，狀態改為 Published。
-4. **Cloudflare**：Workers 和 Pages → 建立 → 連接該單位的 GitHub repo，正式分支 `main`；Worker 名稱若不同，記得改 `wrangler.jsonc` 的 `name`。照第 4 節設定所有變數（Secret 全部重新產生，不要沿用其他單位的值）。
+4. **Cloudflare**：照第 15 節建立該單位自己的 KV 命名空間，把 ID 換進 `wrangler.jsonc` 的 `kv_namespaces`（不要共用其他單位的 KV）。Workers 和 Pages → 建立 → 連接該單位的 GitHub repo，正式分支 `main`；Worker 名稱若不同，記得改 `wrangler.jsonc` 的 `name`。照第 4 節設定所有變數（Secret 全部重新產生，不要沿用其他單位的值）。
 5. **第一位超級管理員**：照第 6 節在 Firebase 主控台建立。
 6. **網站設定**：用超級管理員登入 →「網站設定」填網站名稱、單位名稱、標誌字、配色、首頁文字、聯絡方式；確認個資告知內容符合該單位（例如資料保存方式），儲存。
 7. **雲端硬碟**：「系統設定」→ 連線雲端硬碟（第 5 節）。
 8. 照 [TEST_RECORD](TEST_RECORD.md) 最新一節與第 11 節做一次上線檢查。
+
+## 15. Workers KV（快取）
+
+R23 起 Worker 用 KV 快取存取權杖與公開資料（D-062）。KV 只是快取：清空或故障都不會遺失資料，網站會自動改回直接查 Firestore，只是變慢。
+
+**建立（每個單位一次）**
+1. Cloudflare 主控台 →「儲存和資料庫」（Storage & databases）→「Workers KV」→「建立實例」（Create instance）。
+2. 名稱填 `volunteer-flow-sync-cache`（其他單位可用自己的名稱），建立後複製清單中的「ID」。
+3. 把 ID 寫進 `wrangler.jsonc` 的 `"kv_namespaces": [{ "binding": "VFS_CACHE", "id": "…" }]`（由 Claude 產生檔案、小G搬到分支）。ID 不是密碼。
+4. 合併部署後，「Workers 和 Pages」→ `volunteer-flow-sync` →「設定」→「繫結」會看到 `VFS_CACHE`。**不要在主控台手動新增或刪除這個綁定**，從 GitHub 部署時會依 `wrangler.jsonc` 覆蓋。
+
+本站目前的命名空間：`volunteer-flow-sync-cache`，ID `61f022f7c837467a8ebf0a1bfea73d03`（2026-12-05 建立）。
+
+**免費額度**：每天讀取 10 萬次、寫入 1,000 次（另有清單與刪除次數），UTC 00:00（台灣早上 8 點）重置。本站寫入只發生在：權杖約每 50 分鐘一次、管理員修改網站設定或公告時、快取沒有資料時補一次，遠低於額度。超過時 KV 操作會失敗，網站自動改回直接查 Firestore。用量在「Workers KV」→ 命名空間 →「指標」（Metrics）查看。
+
+**需要時清除**：在命名空間的「KV 配對」（KV Pairs）刪除鍵即可，下次請求會重新取得。例如 Cloudflare 帳號成員異動後，可刪除 `gtoken:`、`drive-token:` 開頭的鍵。
+
+**上線前清空（第 10 節）不用動 KV**；公告刪除時 KV 的對外公告清單會自動更新。

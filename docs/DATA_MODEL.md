@@ -378,3 +378,14 @@ Drive 上傳工作階段網址視為敏感資料，只在 Worker 使用，不回
 - 封測資料在正式上線前清空一次，範圍與步驟見 [操作手冊](OPERATIONS.md)（D-054）。`system`（含網站設定）與 `privacyNotices` 保留。
 - 網站沒有刪除個人資料的功能；個別刪除要求由專案擁有者依操作手冊處理。
 - Firestore 沒有設定正式備份；同步到 Google 試算表的內容可作為快照。
+
+## 7. Workers KV（快取，不是資料來源）
+
+R23 起 Worker 用 Cloudflare Workers KV（命名空間 `volunteer-flow-sync-cache`，綁定 `VFS_CACHE`）放可以重新取得的資料；Firestore 仍是唯一正式資料來源，KV 清空不會遺失任何資料（D-062）。
+
+| 鍵 | 內容 | 到期 |
+|---|---|---|
+| `gtoken:v1:{雜湊}` | Firestore 服務帳號的存取權杖與到期時間（雜湊來自服務帳號與金鑰 ID） | 比 Google 的到期早約 10 分鐘 |
+| `drive-token:v1` | Google Drive 的存取權杖與到期時間 | 同上 |
+| `public:site:v1` | `/api/public/site` 的顯示設定（已補上預設值） | 網站設定儲存時寫入、不到期；沒有時補一小時 |
+| `public:news:v1` | `/api/public/announcements` 的對外公告清單 | 公告有變動時寫入、不到期；沒有時補一小時 |

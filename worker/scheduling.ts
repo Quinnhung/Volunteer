@@ -289,10 +289,12 @@ function shiftView(id: string, shift: Values, task: Values, myStatus: string | n
 
 /** R20: total places and active registrations (人次) of flexible tasks, from all their non-cancelled shifts */
 async function flexibleTotals(ctx: FirestoreContext, taskIds: string[], tasks: Map<string, Doc>): Promise<Map<string, TaskTotals>> {
+  if (taskIds.length === 0) return new Map();
+  return totalsFrom(taskIds, tasks, await queryByTaskIds(ctx, "shifts", taskIds, ["taskId", "status", "registeredCount"]));
+}
+function totalsFrom(taskIds: string[], tasks: Map<string, Doc>, shifts: Array<{ fields: Record<string, FsValue> | undefined }>): Map<string, TaskTotals> {
   const out = new Map<string, TaskTotals>();
-  if (taskIds.length === 0) return out;
   for (const id of taskIds) out.set(id, { capacity: num(fromFields(tasks.get("tasks/" + id)?.fields).totalCapacity), active: 0 });
-  const shifts = await queryByTaskIds(ctx, "shifts", taskIds, ["taskId", "status", "registeredCount"]);
   for (const shift of shifts) {
     const values = fromFields(shift.fields);
     const item = out.get(str(values.taskId));
@@ -315,10 +317,15 @@ async function listVolunteerShifts(ctx: FirestoreContext, who: Who): Promise<Res
     myStart.set(str(values.shiftId), typeof values.startAt === "string" ? values.startAt : null);
   }
   const taskIds = [...new Set(shifts.map((shift) => str(fromFields(shift.fields).taskId)).filter((id) => ID_PATTERN.test(id)))];
-  const tasks = taskIds.length ? await batchGet(ctx, taskIds.map((id) => "tasks/" + id)) : new Map<string, Doc>();
+  // R23: the task documents and the totals of flexible tasks are read at the same time (a flexible task's shifts are
+  // marked flexible, so the task document is not needed to know which totals to read)
+  const flexibleIds = [...new Set(shifts.map((shift) => fromFields(shift.fields)).filter(isFlexibleShift).map((values) => str(values.taskId)).filter((id) => ID_PATTERN.test(id)))];
+  const [tasks, flexShifts] = await Promise.all([
+    taskIds.length ? batchGet(ctx, taskIds.map((id) => "tasks/" + id)) : Promise.resolve(new Map<string, Doc>()),
+    flexibleIds.length ? queryByTaskIds(ctx, "shifts", flexibleIds, ["taskId", "status", "registeredCount"]) : Promise.resolve([]),
+  ]);
   // R20: totals of flexible tasks (all their shifts, also past ones)
-  const flexibleIds = taskIds.filter((id) => { const doc = tasks.get("tasks/" + id); return doc?.exists && isFlexibleTask(fromFields(doc.fields)); });
-  const totals = await flexibleTotals(ctx, flexibleIds, tasks);
+  const totals = totalsFrom(flexibleIds.filter((id) => { const doc = tasks.get("tasks/" + id); return doc?.exists && isFlexibleTask(fromFields(doc.fields)); }), tasks, flexShifts);
   const items = [];
   for (const shift of shifts) {
     const values = fromFields(shift.fields);
@@ -338,6 +345,40 @@ async function listVolunteerShifts(ctx: FirestoreContext, who: Who): Promise<Res
 }
 
 // ---------------------------------------------------------------- volunteer actions
+
+/**
+ * R23: after signing up, cancelling or changing the start time, the answer also carries the shift as the volunteer now
+ * sees it (same shape as one item of GET /api/shifts), so the page updates that one row instead of reloading the list.
+ * Read after the commit; if the read fails the answer is sent without it (the page then reloads the list).
+ */
+async function withShiftView(ctx: FirestoreContext, sub: string, shiftId: string, response: Response): Promise<Response> {
+  if (!response.ok) return response;
+  const body = await response.clone().json().catch(() => null) as Record<string, unknown> | null;
+  if (!body) return response;
+  try {
+    const paths = ["shifts/" + shiftId, "registrations/" + regId(shiftId, sub)];
+    const first = await batchGet(ctx, paths);
+    const shiftDoc = first.get(paths[0]);
+    if (!shiftDoc?.exists) return response;
+    const shift = fromFields(shiftDoc.fields);
+    const taskId = str(shift.taskId);
+    const flexible = isFlexibleShift(shift);
+    const [tasks, slots] = await Promise.all([
+      batchGet(ctx, ["tasks/" + taskId]),
+      flexible ? queryByTaskIds(ctx, "shifts", [taskId], ["taskId", "status", "registeredCount"]) : Promise.resolve([]),
+    ]);
+    const taskDoc = tasks.get("tasks/" + taskId);
+    if (!taskDoc?.exists) return response;
+    const reg = fromFields(first.get(paths[1])?.fields);
+    const mine = reg.status === "active" || reg.status === "waitlisted" ? str(reg.status) : null;
+    const totals = flexible ? totalsFrom([taskId], tasks, slots).get(taskId) : undefined;
+    const view = shiftView(shiftId, shift, fromFields(taskDoc.fields), mine, Date.now(),
+      { totals, myStartAt: mine && typeof reg.startAt === "string" ? reg.startAt : null });
+    return json({ ...body, shift: view }, response.status);
+  } catch {
+    return response;
+  }
+}
 
 async function register(ctx: FirestoreContext, who: Who, shiftId: string, body: Record<string, unknown>): Promise<Response> {
   const allowWaitlist = body.allowWaitlist === true;
@@ -477,6 +518,8 @@ function flexTaskInput(body: Record<string, unknown>, current: Values | null): F
 // from before R19 are computed once and the period is stored.
 const IN_LIMIT = 30;
 const SHIFT_SUMMARY_FIELDS = ["taskId", "startAt", "endAt", "status", "capacity", "registeredCount", "waitlistCount"];
+/** R23: shifts sent with each task in the task list, so expanding a task shows them at once */
+const PREVIEW_SHIFTS = 6;
 
 async function queryByTaskIds(ctx: FirestoreContext, collection: string, taskIds: string[], select: string[]) {
   const chunks: string[][] = [];
@@ -522,9 +565,11 @@ function taskFacts(shifts: Array<{ id: string; fields: Record<string, FsValue> |
 /** Active registrations without attendance on shifts that have started, per task. */
 async function pendingAttendance(ctx: FirestoreContext, facts: Map<string, TaskFacts>): Promise<Map<string, number>> {
   const taskIds = [...facts.entries()].filter(([, item]) => item.started.size > 0).map(([id]) => id);
+  if (taskIds.length === 0) return new Map();
+  return countPending(facts, await queryByTaskIds(ctx, "registrations", taskIds, ["taskId", "shiftId", "status", "attendance"]));
+}
+function countPending(facts: Map<string, TaskFacts>, regs: Array<{ fields: Record<string, FsValue> | undefined }>): Map<string, number> {
   const pending = new Map<string, number>();
-  if (taskIds.length === 0) return pending;
-  const regs = await queryByTaskIds(ctx, "registrations", taskIds, ["taskId", "shiftId", "status", "attendance"]);
   for (const reg of regs) {
     const values = fromFields(reg.fields);
     const taskId = str(values.taskId);
@@ -543,9 +588,23 @@ async function listTasks(ctx: FirestoreContext): Promise<Response> {
   const hasStoredPeriod = (values: Values) => values.periodStoredAt !== undefined && values.periodStoredAt !== null;
   const compute = tasks.filter((task) => ID_PATTERN.test(task.id) &&
     (taskValues.get(task.id)!.status !== "closed" || !hasStoredPeriod(taskValues.get(task.id)!))).map((task) => task.id);
-  const facts = compute.length ? taskFacts(await queryByTaskIds(ctx, "shifts", compute, SHIFT_SUMMARY_FIELDS), nowMs) : new Map<string, TaskFacts>();
+  // R23: the shifts and the registrations of the open tasks are read at the same time (before, the registrations
+  // waited for the shifts); full shift fields, so the first shifts of each task can be sent along (PREVIEW_SHIFTS)
+  const openIds = compute.filter((id) => taskValues.get(id)!.status !== "closed");
+  const [shiftDocs, regDocs] = await Promise.all([
+    compute.length ? queryByTaskIds(ctx, "shifts", compute, []) : Promise.resolve([]),
+    openIds.length ? queryByTaskIds(ctx, "registrations", openIds, ["taskId", "shiftId", "status", "attendance"]) : Promise.resolve([]),
+  ]);
+  const facts = taskFacts(shiftDocs, nowMs);
   const openFacts = new Map([...facts].filter(([id]) => taskValues.get(id)?.status !== "closed"));
-  const pending = await pendingAttendance(ctx, openFacts);
+  const pending = countPending(openFacts, regDocs);
+  const shiftsOf = new Map<string, Array<{ id: string; values: Values }>>();
+  for (const shift of shiftDocs) {
+    const values = fromFields(shift.fields);
+    const list = shiftsOf.get(str(values.taskId)) ?? [];
+    list.push({ id: shift.id, values });
+    shiftsOf.set(str(values.taskId), list);
+  }
 
   // archived before R19: store the period now (one commit, best effort)
   const backfill = compute.filter((id) => taskValues.get(id)!.status === "closed");
@@ -582,10 +641,22 @@ async function listTasks(ctx: FirestoreContext): Promise<Response> {
       minHours: isFlexibleTask(v) ? num(v.minHours) : null,
       maxHours: isFlexibleTask(v) ? num(v.maxHours) : null,
       activeTotal: archived ? null : f?.active ?? 0,
+      // R23: the shifts shown first when the task is expanded (not cancelled, ended at most 7 days ago, by start time);
+      // complete = these are all of the task's shifts, so the page does not need to load the list
+      shiftPreview: archived ? null : previewOf(shiftsOf.get(task.id) ?? [], v, f, nowMs),
     };
   });
   items.sort((a, b) => (timeMs(b.createdAt) ?? 0) - (timeMs(a.createdAt) ?? 0));
   return json({ items });
+}
+
+function previewOf(shifts: Array<{ id: string; values: Values }>, task: Values, facts: TaskFacts | undefined, nowMs: number) {
+  const recent = shifts
+    .filter(({ values }) => values.status !== "cancelled" && (timeMs(values.endAt) ?? timeMs(values.startAt) ?? 0) >= nowMs - 7 * 86400_000)
+    .sort((a, b) => (timeMs(a.values.startAt) ?? 0) - (timeMs(b.values.startAt) ?? 0));
+  const totals: TaskTotals | undefined = isFlexibleTask(task) ? { capacity: num(task.totalCapacity), active: facts?.active ?? 0 } : undefined;
+  const items = recent.slice(0, PREVIEW_SHIFTS).map(({ id, values }) => shiftView(id, values, task, null, nowMs, { totals }));
+  return { items, complete: items.length === shifts.length };
 }
 
 /** Stores the period of an archived task (first start, last end, number of non-cancelled shifts). */
@@ -1142,10 +1213,13 @@ async function copyTask(ctx: FirestoreContext, who: Who, taskId: string, body: R
 }
 
 async function listTaskShifts(ctx: FirestoreContext, taskId: string): Promise<Response> {
-  const task = await getDocument(ctx, "tasks/" + taskId);
+  // R23: the task and its shifts are read at the same time
+  const [task, shifts] = await Promise.all([
+    getDocument(ctx, "tasks/" + taskId),
+    runQuery(ctx, "shifts", { filters: [{ field: "taskId", op: "EQUAL", value: taskId }], limit: 500 }),
+  ]);
   if (!task.exists) return fail("NOT_FOUND", 404);
   const taskValues = fromFields(task.fields);
-  const shifts = await runQuery(ctx, "shifts", { filters: [{ field: "taskId", op: "EQUAL", value: taskId }], limit: 500 });
   const nowMs = Date.now();
   // R20: task total of a flexible task, from the same shifts
   const totals: TaskTotals | undefined = isFlexibleTask(taskValues) ? {
@@ -1160,9 +1234,12 @@ async function listTaskShifts(ctx: FirestoreContext, taskId: string): Promise<Re
 // ---------------------------------------------------------------- admin: registrations
 
 async function listShiftRegistrations(ctx: FirestoreContext, shiftId: string): Promise<Response> {
-  const shift = await getDocument(ctx, "shifts/" + shiftId);
+  // R23: the shift and its registrations are read at the same time
+  const [shift, regs] = await Promise.all([
+    getDocument(ctx, "shifts/" + shiftId),
+    runQuery(ctx, "registrations", { filters: [{ field: "shiftId", op: "EQUAL", value: shiftId }], limit: 1000 }),
+  ]);
   if (!shift.exists) return fail("NOT_FOUND", 404);
-  const regs = await runQuery(ctx, "registrations", { filters: [{ field: "shiftId", op: "EQUAL", value: shiftId }], limit: 1000 });
   const shiftValues = fromFields(shift.fields);
   const order: Record<string, number> = { active: 0, waitlisted: 1, cancelled: 2 };
   const items = regs.map((reg) => {
@@ -1363,7 +1440,12 @@ async function markAttendance(ctx: FirestoreContext, who: Who, shiftId: string, 
 async function myRecords(ctx: FirestoreContext, who: Who): Promise<Response> {
   const regs = await runQuery(ctx, "registrations", { filters: [{ field: "volunteerSub", op: "EQUAL", value: who.userSub }], limit: 2000 });
   const active = regs.map((reg) => fromFields(reg.fields)).filter((reg) => reg.status === "active" && ID_PATTERN.test(str(reg.shiftId)));
-  const shiftDocs = active.length ? await batchGet(ctx, [...new Set(active.map((reg) => "shifts/" + str(reg.shiftId)))]) : new Map<string, Doc>();
+  // R23: shifts and tasks are read at the same time (registrations carry the task id; a missing one is read after)
+  const regTaskIds = [...new Set(active.map((reg) => str(reg.taskId)).filter((id) => ID_PATTERN.test(id)))];
+  const [shiftDocs, regTasks] = await Promise.all([
+    active.length ? batchGet(ctx, [...new Set(active.map((reg) => "shifts/" + str(reg.shiftId)))]) : Promise.resolve(new Map<string, Doc>()),
+    regTaskIds.length ? batchGet(ctx, regTaskIds.map((id) => "tasks/" + id)) : Promise.resolve(new Map<string, Doc>()),
+  ]);
   const nowMs = Date.now();
   const rows = [];
   for (const reg of active) {
@@ -1373,8 +1455,8 @@ async function myRecords(ctx: FirestoreContext, who: Who): Promise<Response> {
     if (shift.status === "cancelled" || (timeMs(shift.startAt) ?? Infinity) > nowMs) continue;
     rows.push({ reg, shift });
   }
-  const taskIds = [...new Set(rows.map((row) => str(row.shift.taskId)).filter((id) => ID_PATTERN.test(id)))];
-  const tasks = taskIds.length ? await batchGet(ctx, taskIds.map((id) => "tasks/" + id)) : new Map<string, Doc>();
+  const missing = [...new Set(rows.map((row) => str(row.shift.taskId)).filter((id) => ID_PATTERN.test(id) && !regTasks.has("tasks/" + id)))];
+  const tasks = missing.length ? new Map([...regTasks, ...await batchGet(ctx, missing.map((id) => "tasks/" + id))]) : regTasks;
   let presentCount = 0;
   let totalHours = 0;
   const items = rows.map(({ reg, shift }) => {
@@ -1532,11 +1614,11 @@ export async function handleSchedulingRequest(request: Request, env: Env, url: U
       case "task_delete": return await deleteTask(ctx, who, params[0]);
       case "shift_delete": return await deleteShift(ctx, who, params[0]);
       case "attendance": return await markAttendance(ctx, who, params[0], params[1], body);
-      case "register": return await register(ctx, who, params[0], body);
-      case "cancel_own": return await cancelOwn(ctx, who, params[0]);
+      case "register": return await withShiftView(ctx, who.userSub, params[0], await register(ctx, who, params[0], body));
+      case "cancel_own": return await withShiftView(ctx, who.userSub, params[0], await cancelOwn(ctx, who, params[0]));
       case "start_own":
         if (!who.volunteerActive) return fail("FORBIDDEN", 403);
-        return await changeStart(ctx, who, params[0], who.userSub, body, false);
+        return await withShiftView(ctx, who.userSub, params[0], await changeStart(ctx, who, params[0], who.userSub, body, false));
       case "reg_start": return await changeStart(ctx, who, params[0], params[1], body, true);
       case "task_list": return await listTasks(ctx);
       case "task_create": return await createTask(ctx, who, body);

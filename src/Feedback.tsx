@@ -26,3 +26,8 @@ export function useFeedback() {
 export function StatusChip({ tone, children }: { tone: "green" | "amber" | "gray" | "red" | "blue"; children: ReactNode }) {
   return <span className={"chip chip-" + tone}>{children}</span>;
 }
+
+/** R23: shown while kept data is on screen and newer data is being loaded. */
+export function Refreshing({ on }: { on: boolean }) {
+  return on ? <p className="refreshing" role="status">更新中…</p> : null;
+}

@@ -3,12 +3,15 @@ import AdminShiftCard from "./AdminShiftCard";
 import type { AdminShift, Ctl } from "./AdminShiftCard";
 import BatchShiftForm from "./BatchShiftForm";
 import type { BatchPayload } from "./BatchShiftForm";
-import { Feedback, StatusChip, useFeedback } from "./Feedback";
+import { Feedback, Refreshing, StatusChip, useFeedback } from "./Feedback";
 import LinePromo from "./LinePromo";
 import type { PromoOption } from "./LinePromo";
 import ShiftForm from "./ShiftForm";
 import type { ShiftPayload } from "./ShiftForm";
-import { addDays, errorOf, formatDate, formatTime, getJson, postJson, taipeiParts, todayTaipei } from "./scheduleFormat";
+import { addDays, errorOf, errorText, formatDate, formatTime, postJson, taipeiParts, todayTaipei } from "./scheduleFormat";
+import { fetchData, peekData, useData } from "./dataCache";
+
+const TASKS_URL = "/api/admin/tasks";
 
 type TaskStatus = "draft" | "published" | "closed";
 type Task = {
@@ -18,6 +21,8 @@ type Task = {
   shiftCount: number; firstShiftAt: string | null; lastShiftEndAt: string | null; ended: boolean; pendingAttendance: number | null;
   // R20: flexible-time tasks
   kind?: "fixed" | "flexible"; totalCapacity?: number | null; minHours?: number | null; maxHours?: number | null; activeTotal?: number | null;
+  // R23: the first shifts of the task (complete = all of them), shown at once when the task is expanded
+  shiftPreview?: { items: AdminShift[]; complete: boolean } | null;
 };
 type KindFilter = "all" | "fixed" | "flexible";
 type TaskForm = { title: string; description: string; location: string; kind: "fixed" | "flexible"; totalCapacity: string; minHours: number; maxHours: number };
@@ -91,8 +96,11 @@ function periodText(task: Task): string {
 
 /** Task list: every management action is on the task card or in its expanded shift list (R13: no separate detail page). */
 export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
-  const [tasks, setTasks] = useState<Task[]>([]);
-  const [tasksLoading, setTasksLoading] = useState(true);
+  // R23: the task list is kept while the page is open (dataCache.ts), so coming back to this tab shows it at once
+  const tasksData = useData<{ items: Task[] }>(TASKS_URL);
+  const tasks = tasksData.data?.items ?? [];
+  const tasksLoading = tasksData.loading;
+  const [shiftsRefreshing, setShiftsRefreshing] = useState<Record<string, boolean>>({});
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("open");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
@@ -113,23 +121,24 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
 
   const loadTasks = useCallback(async () => {
     try {
-      const result = await getJson<{ items: Task[] }>("/api/admin/tasks");
-      setTasks(result.items);
+      await fetchData(TASKS_URL);
     } catch (caught) {
       fb.error("list", errorOf(caught));
-    } finally {
-      setTasksLoading(false);
     }
-    // load on demand; fb only sets a message
+    // fb only sets a message
   }, []);
+  useEffect(() => { if (tasksData.error && !tasksData.data) fb.error("list", errorText(tasksData.error)); }, [tasksData.error]);
 
   const loadShifts = useCallback(async (taskId: string): Promise<AdminShift[]> => {
-    const result = await getJson<{ items: AdminShift[] }>(`/api/admin/tasks/${taskId}/shifts`);
-    setShiftsByTask(old => ({ ...old, [taskId]: result.items }));
-    return result.items;
+    setShiftsRefreshing(old => ({ ...old, [taskId]: true }));
+    try {
+      const result = await fetchData<{ items: AdminShift[] }>(`/api/admin/tasks/${taskId}/shifts`);
+      setShiftsByTask(old => ({ ...old, [taskId]: result.items }));
+      return result.items;
+    } finally {
+      setShiftsRefreshing(old => ({ ...old, [taskId]: false }));
+    }
   }, []);
-
-  useEffect(() => { void loadTasks(); }, [loadTasks]);
 
   /**
    * Runs an action. Errors appear below the button identified by `at`; the success message appears there too,
@@ -158,6 +167,10 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
     fb.clear();
     if (expanded[task.id]) { setExpanded(old => ({ ...old, [task.id]: false })); return; }
     setExpanded(old => ({ ...old, [task.id]: true }));
+    // R23: show the shifts already known (from an earlier visit, or sent with the task list) at once
+    const known = peekData<{ items: AdminShift[] }>(`/api/admin/tasks/${task.id}/shifts`)?.data.items ?? shiftsByTask[task.id] ?? task.shiftPreview?.items;
+    if (known) setShiftsByTask(old => ({ ...old, [task.id]: known }));
+    if (task.shiftPreview?.complete && !shiftsByTask[task.id]) return; // the preview is the whole list
     try { await loadShifts(task.id); } catch (caught) { fb.error("task-" + task.id, errorOf(caught)); }
   }
 
@@ -489,6 +502,7 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
         </div>
       </div>
 
+      <Refreshing on={tasksData.refreshing} />
       <Feedback state={fb.feedback} at="list" />
       {tasksLoading ? <p className="hint">載入中…</p> : shown.length === 0 ? <p className="empty">{tasks.length === 0 ? "還沒有任務" : "沒有符合篩選的任務"}</p> : shown.map(task => {
         const isOpen = !!expanded[task.id];
@@ -527,6 +541,7 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
             {inlineForm(task)}
             {isOpen ? (
               <div className="task-shifts">
+                <Refreshing on={!!all && !!shiftsRefreshing[task.id]} />
                 {!all ? <p className="hint">載入班次中…</p> : upcoming.length === 0 ? <p className="hint">沒有即將到來或最近 7 天內的班次</p> : upcoming.map(shift => (
                   <AdminShiftCard key={shift.id} taskId={task.id} shift={shift} ctl={ctl} defaultDate={lastShiftDate(task.id)} afterChange={afterShiftChange(task.id)} flexible={flexibleOf(task)} />
                 ))}

@@ -2,7 +2,7 @@
 
 純網頁志工管理平台：所有使用者以 LINE Login 登入，集中管理志工申請、任務排班、登記、出勤、公告、活動照片與報表。
 
-> **目前狀態**：V1 功能完成並經實測（至 R20）。R21 封測準備已合併；R22 加入「網站設定」（一個單位一套部署，名稱、配色、首頁、選單名稱與個資告知在後台修改）。之後進行約一週、約 5 位志工的封測，再依檢核表決定正式上線。
+> **目前狀態**：V1 功能完成並經實測（至 R20）。R21 封測準備已合併；R22 加入「網站設定」（一個單位一套部署，名稱、配色、首頁、選單名稱與個資告知在後台修改）。R23 改善速度：網頁記住看過的資料、操作後只更新那一筆、Cloudflare Workers KV 快取存取權杖與公開資料。之後進行約一週、約 5 位志工的封測，再依檢核表決定正式上線。
 
 ## 功能
 
@@ -17,7 +17,7 @@
 | 前端 | React + Vite + TypeScript |
 | 網站與 API | 單一 Cloudflare Worker（Static Assets + `/api/*`） |
 | 登入 | LINE Login v2.1 / OpenID Connect |
-| 資料庫 | Firebase Cloud Firestore（Worker 以 REST 存取） |
+| 資料庫 | Firebase Cloud Firestore（Worker 以 REST 存取）；Cloudflare Workers KV 只作快取 |
 | 照片與報表 | Google Drive API、Google Sheets API（超級管理員的 OAuth 授權） |
 | 原始碼與部署 | GitHub → Cloudflare Workers Builds（`main`） |
 
@@ -26,7 +26,7 @@
 | 文件 | 內容 |
 |---|---|
 | [docs/PRD.md](docs/PRD.md) | 產品需求與現行規則：角色、功能、排班、出勤、照片、公告 |
-| [docs/OPERATIONS.md](docs/OPERATIONS.md) | 操作手冊：部署、Cloudflare 變數、外部後台設定、Worker 記錄、封測流程與檢核表、上線前清空、上線檢查、網站設定、新單位建置 |
+| [docs/OPERATIONS.md](docs/OPERATIONS.md) | 操作手冊：部署、Cloudflare 變數、外部後台設定、Worker 記錄與耗時量測、封測流程與檢核表、上線前清空、上線檢查、網站設定、新單位建置、Workers KV |
 | [docs/TEST_RECORD.md](docs/TEST_RECORD.md) | 測試紀錄：模擬測試、各輪實測總表、待實測項目 |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | 決策紀錄（開頭有索引與取代關係） |
 | [docs/DATA_MODEL.md](docs/DATA_MODEL.md) | Firestore 集合與欄位 |

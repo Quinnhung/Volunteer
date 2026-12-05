@@ -1,4 +1,12 @@
+/** R23: the part of a Workers KV namespace this Worker uses. */
+export interface KVStore {
+  get(key: string): Promise<string | null>;
+  put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+}
+
 export interface Env {
+  /** R23: cache for access tokens and public data (wrangler.jsonc kv_namespaces). Optional: without it the Worker reads Firestore. */
+  VFS_CACHE?: KVStore;
   LINE_LOGIN_CHANNEL_ID?: string;
   LINE_LOGIN_CHANNEL_SECRET?: string;
   LINE_LOGIN_CALLBACK_URL?: string;
