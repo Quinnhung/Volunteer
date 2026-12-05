@@ -9,6 +9,7 @@ import { handleRosterRequest } from "./roster";
 import { handleAnnouncementRequest } from "./announcements";
 import { handleIssueRequest } from "./issues";
 import { handleSheetsRequest } from "./sheets";
+import { handleBackupRequest, runAutoBackup } from "./backup";
 import { handleSiteSettingsRequest } from "./siteSettings";
 import { handleLogout, handleMe } from "./auth-api";
 import { getFirestoreContext } from "./gcp";
@@ -383,7 +384,14 @@ async function completeLineLogin(request: Request, env: Env): Promise<Response> 
   }
 }
 
+/** R24: the part of Cloudflare's scheduled-event context this Worker uses. */
+interface ScheduledContext { waitUntil(promise: Promise<unknown>): void }
+
 export default {
+  // R24: weekly automatic backup, cron "0 19 * * 6" in wrangler.jsonc = every Sunday 03:00 Taiwan time
+  async scheduled(_event: unknown, env: Env, ctx: ScheduledContext): Promise<void> {
+    ctx.waitUntil(runAutoBackup(env));
+  },
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const started = Date.now();
@@ -462,6 +470,11 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
   if (url.pathname === "/api/public/site" || url.pathname.startsWith("/api/admin/site-settings")) {
     const siteResponse = await handleSiteSettingsRequest(request, env, url);
     if (siteResponse) return siteResponse;
+  }
+  // R24: system log spreadsheet and JSON backups (super admin)
+  if (url.pathname.startsWith("/api/admin/backup/")) {
+    const backupResponse = await handleBackupRequest(request, env, url);
+    if (backupResponse) return backupResponse;
   }
   if (url.pathname.startsWith("/api/admin/reports/")) {
     const sheetsResponse = await handleSheetsRequest(request, env, url);

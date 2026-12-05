@@ -17,6 +17,10 @@
   "kv_namespaces": [
     { "binding": "VFS_CACHE", "id": "61f022f7c837467a8ebf0a1bfea73d03" }
   ],
+  // R24: automatic JSON backup every Sunday 03:00 Taiwan time. Cron times are UTC: Saturday 19:00 UTC.
+  "triggers": {
+    "crons": ["0 19 * * 6"]
+  },
   // R21: Workers Logs for the pilot. Cloudflare's invocation logs are off because they record full
   // URLs (LINE sub values in admin paths, one-time login codes in callback query strings); the
   // Worker writes its own line per API request instead (worker/requestLog.ts). Traces stay off

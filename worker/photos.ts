@@ -2,7 +2,7 @@ import type { Env } from "./env";
 import type { FirestoreContext } from "./firestore";
 import { FirestoreError, commit, fromFields, getDocument, runQuery, toFields } from "./firestore";
 import { getFirestoreContext } from "./gcp";
-import { decrypt, encrypt, getDriveAccessToken, DRIVE_FILES_URL, DRIVE_UPLOAD_URL, INTEGRATION_PATH } from "./drive";
+import { DriveFolderError, decrypt, encrypt, ensureSubfolder, getDriveAccessToken, DRIVE_FILES_URL, DRIVE_UPLOAD_URL, INTEGRATION_PATH } from "./drive";
 import { verifyCsrf } from "./session";
 import type { Caller } from "./access";
 import { getCaller, uploaderCode } from "./access";
@@ -100,14 +100,23 @@ function validDate(value: string): boolean {
   const d = new Date(value + "T00:00:00Z");
   return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === value;
 }
+// R24: date folders are made in the "照片" subfolder of the main folder. A date folder recorded under another
+// parent (made before R24 in the main folder, or in a 照片 folder that was deleted) is not reused: new uploads
+// for that date get a new folder in the current 照片 folder, and the record points to it from then on.
 async function ensureDateFolder(ctx: FirestoreContext, env: Env, accessToken: string, date: string): Promise<string | Response> {
-  const existing = await getDocument(ctx, "driveFolders/" + date);
+  const [existing, main] = await Promise.all([getDocument(ctx, "driveFolders/" + date), getDocument(ctx, INTEGRATION_PATH)]);
   const vals = fromFields(existing.fields);
-  if (existing.exists && typeof vals.folderId === "string" && vals.folderId) return vals.folderId;
-  const main = await getDocument(ctx, INTEGRATION_PATH);
   const mainFields = fromFields(main.fields);
-  const parentFolderId = typeof mainFields.folderId === "string" ? mainFields.folderId : "";
-  if (!parentFolderId || mainFields.status !== "connected") return json({ error: "DRIVE_NOT_CONNECTED" }, 409);
+  if (typeof mainFields.folderId !== "string" || !mainFields.folderId || mainFields.status !== "connected") return json({ error: "DRIVE_NOT_CONNECTED" }, 409);
+  const photosId = typeof mainFields.photosFolderId === "string" ? mainFields.photosFolderId : "";
+  if (existing.exists && typeof vals.folderId === "string" && vals.folderId && photosId && vals.parentFolderId === photosId) return vals.folderId;
+  let parentFolderId: string;
+  try { parentFolderId = await ensureSubfolder(ctx, accessToken, "photos", mainFields); }
+  catch (error) {
+    if (error instanceof DriveFolderError) return json({ error: error.code === "DRIVE_REQUEST_FAILED" ? "DRIVE_FOLDER_FAILED" : error.code }, error.status);
+    throw error;
+  }
+  if (existing.exists && typeof vals.folderId === "string" && vals.folderId && vals.parentFolderId === parentFolderId) return vals.folderId;
   const response = await fetch(DRIVE_FILES_URL + "?fields=id", { method: "POST",
     headers: { Authorization: "Bearer " + accessToken, "Content-Type": "application/json; charset=UTF-8" },
     body: JSON.stringify({ name: date, mimeType: "application/vnd.google-apps.folder", parents: [parentFolderId] }) });
@@ -115,14 +124,18 @@ async function ensureDateFolder(ctx: FirestoreContext, env: Env, accessToken: st
   if (!response.ok) return json({ error: "DRIVE_FOLDER_FAILED" }, 502);
   const result = await response.json() as { id?: string };
   if (!result.id) return json({ error: "DRIVE_FOLDER_FAILED" }, 502);
+  const fields = { folderId: result.id, parentFolderId, createdAt: new Date() };
+  const write = existing.exists && existing.updateTime
+    ? { update: { name: docName(ctx, "driveFolders/" + date), fields: toFields(fields) }, currentDocument: { updateTime: existing.updateTime } }
+    : create("driveFolders/" + date, ctx, fields);
   try {
-    await commit(ctx, [create("driveFolders/" + date, ctx, { folderId: result.id, parentFolderId, createdAt: new Date() })]);
+    await commit(ctx, [write]);
     return result.id;
   } catch (error) {
     if (!(error instanceof FirestoreError) || !["ALREADY_EXISTS", "FAILED_PRECONDITION"].includes(error.grpcStatus)) throw error;
     const reread = await getDocument(ctx, "driveFolders/" + date);
     const winner = fromFields(reread.fields);
-    if (reread.exists && typeof winner.folderId === "string" && winner.folderId) {
+    if (reread.exists && typeof winner.folderId === "string" && winner.folderId && winner.parentFolderId === parentFolderId) {
       try { await fetch(DRIVE_FILES_URL + "/" + encodeURIComponent(result.id), { method: "DELETE", headers: { Authorization: "Bearer " + accessToken } }); } catch {}
       return winner.folderId;
     }

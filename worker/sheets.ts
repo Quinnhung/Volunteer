@@ -2,13 +2,14 @@ import type { Env } from "./env";
 import type { FirestoreContext } from "./firestore";
 import { batchGet, commit, fromFields, getDocument, runQuery, toFields } from "./firestore";
 import { getFirestoreContext } from "./gcp";
-import { DRIVE_FILES_URL, INTEGRATION_PATH, getDriveAccessToken } from "./drive";
+import { DRIVE_FILES_URL, DriveFolderError, INTEGRATION_PATH, ensureSubfolder, getDriveAccessToken } from "./drive";
 import { auditWrite, checkWrite, docName, fail, getCaller, json } from "./access";
 
 // R13 (2026-12-04): export data to one Google Sheets spreadsheet in the connected Drive folder.
 // Each sync overwrites six tabs (說明, 志工名冊, 登記紀錄, 服務時數, 任務班次, R14: 照片上傳); any other tab the owner adds
 // for their own reports (formulas, pivot tables) is left untouched. Uses the existing drive.file connection,
 // so the app can only touch the spreadsheet it created. Requires the Google Sheets API to be enabled.
+// R24: the spreadsheet lives in the "報表" subfolder of the main folder; one made earlier in the main folder is moved there.
 
 const SHEETS_URL = "https://sheets.googleapis.com/v4/spreadsheets";
 const EXPORT_PATH = "systemIntegrations/googleSheetsExport";
@@ -17,8 +18,8 @@ const TAIPEI_MS = 8 * 3600_000;
 const HOUR_MS = 3600_000;
 
 type Values = Record<string, string | number | boolean | null>;
-type Cell = string | number;
-type Tab = { title: string; sheetId: number; frozen: boolean; rows: Cell[][] };
+export type Cell = string | number;
+export type Tab = { title: string; sheetId: number; frozen: boolean; rows: Cell[][] };
 
 function str(value: unknown): string { return typeof value === "string" ? value : ""; }
 function num(value: unknown): number { return typeof value === "number" ? value : 0; }
@@ -51,18 +52,18 @@ const KIND: Record<string, string> = { fixed: "固定班次", flexible: "彈性�
 const SHIFT_STATUS: Record<string, string> = { open: "開放登記", closed: "停止登記", cancelled: "已取消" };
 const REG_STATUS: Record<string, string> = { active: "已登記", waitlisted: "候補", cancelled: "已取消" };
 
-class ExportError extends Error {
+export class ExportError extends Error {
   constructor(readonly code: string, readonly status: number) { super(code); }
 }
 
-async function google(token: string, url: string, init: RequestInit = {}): Promise<Response> {
+export async function google(token: string, url: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
   headers.set("Authorization", "Bearer " + token);
   if (init.body) headers.set("Content-Type", "application/json");
   return fetch(url, { ...init, headers });
 }
 
-async function sheetsCall(token: string, url: string, init: RequestInit = {}): Promise<unknown> {
+export async function sheetsCall(token: string, url: string, init: RequestInit = {}): Promise<unknown> {
   const response = await google(token, url, init);
   if (response.ok) return response.json();
   const text = await response.text().catch(() => "");
@@ -189,21 +190,30 @@ async function buildTabs(ctx: FirestoreContext, now: Date): Promise<{ tabs: Tab[
   return { tabs, counts: { volunteers: volunteerRows.length, registrations: regRows.length, shifts: shiftRows.length, photos: photoRows.length } };
 }
 
-/** Finds the export spreadsheet (creating it in the Drive folder when missing or trashed). */
-async function ensureSpreadsheet(token: string, stored: Values, folderId: string): Promise<{ id: string; url: string; created: boolean }> {
-  const storedId = str(stored.spreadsheetId);
+/** Finds a spreadsheet made by the site (creating it in `folderId` when missing or trashed) and moves it into
+ * `folderId` when it is somewhere else (R24). */
+export async function ensureSpreadsheet(token: string, storedId: string, storedUrl: string, folderId: string, name: string): Promise<{ id: string; url: string; created: boolean }> {
   if (storedId) {
-    const response = await google(token, DRIVE_FILES_URL + "/" + encodeURIComponent(storedId) + "?fields=id,trashed,webViewLink");
+    const response = await google(token, DRIVE_FILES_URL + "/" + encodeURIComponent(storedId) + "?fields=id,trashed,webViewLink,parents");
     if (response.ok) {
-      const file = await response.json() as { id?: string; trashed?: boolean; webViewLink?: string };
-      if (file.id && file.trashed !== true) return { id: file.id, url: file.webViewLink ?? str(stored.url), created: false };
+      const file = await response.json() as { id?: string; trashed?: boolean; webViewLink?: string; parents?: string[] };
+      if (file.id && file.trashed !== true) {
+        const parents = file.parents ?? [];
+        if (!parents.includes(folderId)) {
+          // moving is a convenience: the spreadsheet still works where it is when the move fails
+          const params = new URLSearchParams({ addParents: folderId, fields: "id" });
+          if (parents.length) params.set("removeParents", parents.join(","));
+          try { await google(token, DRIVE_FILES_URL + "/" + encodeURIComponent(file.id) + "?" + params.toString(), { method: "PATCH", body: "{}" }); } catch { /* ignore */ }
+        }
+        return { id: file.id, url: file.webViewLink ?? storedUrl, created: false };
+      }
     } else if (response.status !== 404) {
       throw new ExportError("DRIVE_REQUEST_FAILED", 502);
     }
   }
   const create = await google(token, DRIVE_FILES_URL + "?fields=id,webViewLink", {
     method: "POST",
-    body: JSON.stringify({ name: SPREADSHEET_NAME, mimeType: "application/vnd.google-apps.spreadsheet", parents: [folderId] }),
+    body: JSON.stringify({ name, mimeType: "application/vnd.google-apps.spreadsheet", parents: [folderId] }),
   });
   if (create.status === 404) throw new ExportError("DRIVE_FOLDER_MISSING", 409);
   if (!create.ok) throw new ExportError("DRIVE_REQUEST_FAILED", 502);
@@ -212,7 +222,9 @@ async function ensureSpreadsheet(token: string, stored: Values, folderId: string
   return { id: file.id, url: file.webViewLink ?? "https://docs.google.com/spreadsheets/d/" + file.id + "/edit", created: true };
 }
 
-async function writeTabs(token: string, spreadsheetId: string, tabs: Tab[], created: boolean): Promise<void> {
+/** Overwrites the listed tabs (other tabs are kept). R24: the system log uses "RAW" so no text is read as a formula. */
+export async function writeTabs(token: string, spreadsheetId: string, tabs: Tab[], created: boolean,
+  valueInputOption: "USER_ENTERED" | "RAW" = "USER_ENTERED"): Promise<void> {
   const base = SHEETS_URL + "/" + encodeURIComponent(spreadsheetId);
   const meta = await sheetsCall(token, base + "?fields=sheets.properties(sheetId,title)") as { sheets?: Array<{ properties?: { sheetId?: number; title?: string } }> };
   const existing = (meta.sheets ?? []).map((sheet) => sheet.properties ?? {});
@@ -237,7 +249,7 @@ async function writeTabs(token: string, spreadsheetId: string, tabs: Tab[], crea
   await sheetsCall(token, base + "/values:batchClear", { method: "POST", body: JSON.stringify({ ranges: tabs.map((tab) => range(tab.title)) }) });
   await sheetsCall(token, base + "/values:batchUpdate", {
     method: "POST",
-    body: JSON.stringify({ valueInputOption: "USER_ENTERED", data: tabs.map((tab) => ({ range: range(tab.title) + "!A1", values: tab.rows })) }),
+    body: JSON.stringify({ valueInputOption, data: tabs.map((tab) => ({ range: range(tab.title) + "!A1", values: tab.rows })) }),
   });
 }
 
@@ -257,7 +269,9 @@ async function sync(env: Env, ctx: FirestoreContext, actor: string): Promise<Res
   const now = new Date();
   try {
     const { tabs, counts } = await buildTabs(ctx, now);
-    const sheet = await ensureSpreadsheet(token, fromFields(stored.fields), folderId);
+    const reportsFolderId = await ensureSubfolder(ctx, token, "reports", drive);
+    const values = fromFields(stored.fields);
+    const sheet = await ensureSpreadsheet(token, str(values.spreadsheetId), str(values.url), reportsFolderId, SPREADSHEET_NAME);
     await writeTabs(token, sheet.id, tabs, sheet.created);
     await commit(ctx, [
       {
@@ -267,7 +281,7 @@ async function sync(env: Env, ctx: FirestoreContext, actor: string): Promise<Res
     ]);
     return json({ url: sheet.url, syncedAt: now.toISOString(), created: sheet.created, counts });
   } catch (error) {
-    if (error instanceof ExportError) return fail(error.code, error.status);
+    if (error instanceof ExportError || error instanceof DriveFolderError) return fail(error.code, error.status);
     throw error;
   }
 }
