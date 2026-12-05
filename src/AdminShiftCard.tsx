@@ -122,10 +122,19 @@ export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterC
     const hoursNote = flexible ? "每人套用自己的預設時數" : `時數 ${rosterShift.defaultHours} 小時`;
     if (!window.confirm(`將 ${pending.length} 位未確認的人全部標記出席（${hoursNote}）？`)) return;
     void run("roster-" + shift.id, async () => {
-      for (const reg of pending) {
-        await postJson(`/api/admin/shifts/${shift.id}/registrations/${encodeURIComponent(reg.volunteerId)}/attendance`, csrfToken, { attendance: "present" });
+      // R25: one request per person; if one fails, stop, reload the list either way and say how far it got
+      let done = 0;
+      try {
+        for (const reg of pending) {
+          await postJson(`/api/admin/shifts/${shift.id}/registrations/${encodeURIComponent(reg.volunteerId)}/attendance`, csrfToken, { attendance: "present" });
+          done += 1;
+        }
+      } catch (caught) {
+        const who = pending[done]?.realName || "（未填姓名）";
+        throw new Error(`已標記 ${done} 位出席；${who} 沒有標記成功（${errorOf(caught)}）。名單已重新整理，請再按一次「未確認者全部標出席」。`);
+      } finally {
+        try { await loadRoster(); } catch { /* the message above still says what happened */ }
       }
-      await loadRoster();
       return `已將 ${pending.length} 位標記出席`;
     });
   }

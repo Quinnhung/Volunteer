@@ -111,7 +111,8 @@ async function buildTabs(ctx: FirestoreContext, now: Date): Promise<{ tabs: Tab[
     const present = active && reg.attendance === "present";
     const hours = present && typeof reg.serviceHours === "number" ? reg.serviceHours : "";
     const attendance = !active || !started || shift.status === "cancelled" ? "" : present ? "出席" : reg.attendance === "absent" ? "缺席" : "未確認";
-    const realName = safeText(reg.realName) || safeText(volunteerById.get(sub)?.realName);
+    // R25: the current name from the roster (a name changed later shows everywhere); the name saved at sign-up otherwise
+    const realName = safeText(volunteerById.get(sub)?.realName) || safeText(reg.realName);
     regRows.push([
       when.date, when.time, when.month, safeText(task.title), TASK_STATUS[str(task.status)] ?? "", d.min, d.max, safeText(shift.location || task.location),
       realName, lineName(sub), REG_STATUS[str(reg.status)] ?? "", reg.source === "admin" ? "管理員代排" : "志工登記",
