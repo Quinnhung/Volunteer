@@ -156,7 +156,7 @@ super_admin 只能在 Firebase 主控台建立或調整。admin 由 super_admin 
 | shiftId | string | 班次 ID |
 | taskId | string | 任務 ID |
 | volunteerSub | string | 志工 LINE sub |
-| realName | string | 登記當下的姓名 |
+| realName | string | 登記當下的姓名；畫面與報表優先顯示志工名冊的目前姓名（D-065） |
 | status | string | active / waitlisted / cancelled |
 | source | string | volunteer / admin（代排） |
 | startAt | timestamp | 彈性時段：志工選的開始時間；固定班次沒有此欄位 |
