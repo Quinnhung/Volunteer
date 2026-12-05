@@ -1,169 +1,134 @@
 # 安全與權限規範（SECURITY）
 
-- 版本：V1.0 規劃
-- 更新日期：2026-12-04（R15）
-- 狀態：開發前規範；需隨實作及測試更新
+- 更新日期：2026-12-05
+- 本文件寫的是目前實作的安全規則。新功能必須符合本文件；要改規則時先在 [DECISIONS](DECISIONS.md) 記錄。
 
-## 1. 安全原則
+## 1. 原則
 
-- 身分驗證與業務授權分離。
-- 所有使用者均以 LINE Login 登入，但登入不代表取得志工或管理員資格。
-- 前端只負責呈現，所有敏感授權在 Cloudflare Worker 後端執行。
-- 預設拒絕（deny by default）。
-- 不把任何 Secret、Token、私鑰或完整 OAuth Credential 放進 GitHub。
-- 重要管理行為及權限變更必須留存 Audit Log。
+- 身分驗證與業務授權分開：LINE Login 只證明 LINE 身分，志工資格與管理員角色由 Firestore 資料決定。
+- 前端只負責呈現；所有授權在 Cloudflare Worker 執行，每個請求重新確認 Session、角色與資源存取權。
+- 預設拒絕。
+- 不把任何 Secret、Token、私鑰、LINE UID 或個人資料放進 GitHub、前端程式或記錄。
+- 重要管理行為與權限變更寫入 auditLogs。
 
-## 2. LINE Login 安全要求
+## 2. LINE Login
 
-使用 LINE Login v2.1 / OpenID Connect：
+- LINE Login v2.1 / OpenID Connect，Authorization Code Flow 加 PKCE S256。
+- 每次登入產生獨立的 state、nonce 與 code_verifier，放在 HMAC 簽章、HttpOnly、Secure、SameSite=Lax、5 分鐘有效的 Cookie；callback 完成或失敗後清除。
+- 後端以 Channel Secret 交換 authorization code，呼叫 LINE Verify ID Token API，檢查 issuer、audience（Channel ID）、nonce、subject 與期限。
+- Access Token 與 ID Token 不回傳瀏覽器、不保存、不記錄。
+- 以 OIDC `sub` 作為身分鍵；不信任瀏覽器傳來的 LINE UID、顯示名稱、角色或申請狀態。
+- scope 只有 `openid profile`。
+- LINE Login Channel 必須是 Published，否則只有 Channel 管理者與測試者能登入。
+- 登入沒有密碼可猜，callback 必須同時通過簽章 Cookie、PKCE 與 ID Token 驗證才寫入資料庫，因此不另做登入速率限制（D-023）。
 
-- 採 Authorization Code Flow。
-- 產生並驗證不可預測的 `state`，避免 CSRF。
-- 產生並驗證 `nonce`，避免 ID Token 重放。
-- 後端使用 Channel Secret 交換 authorization code。
-- 後端驗證 ID Token 的簽章、Issuer、Audience（Channel ID）、Nonce、Issued At 及 Expiration。
-- 使用 OIDC `sub` 作為 LINE 身分鍵。
-- 不信任瀏覽器傳來的 LINE UID、顯示名稱、角色或申請狀態。
-- V1 只要求必要的 `openid` 及 `profile` scope；如未來要 Email，需先確認 LINE 權限申請及實際業務必要性。
+## 3. 角色與權限
 
-若未來連接既有 Messaging API，LINE Login Channel 與 Messaging API Channel 應先確認屬於同一 Provider。LINE User ID 是 Provider 範圍的識別值，不可將跨 Provider 的 ID 視為同一人。
+| 角色 | 可以做 | 不能做 |
+|---|---|---|
+| 未登入 | 首頁、對外公開公告、送出問題回報 | 其他所有 API |
+| 已登入、非志工 | 送出與查看自己的申請 | 志工功能、志工限定公告、上傳 |
+| 已核准志工（active） | 登記、取消、修改自己的登記；看自己的班表與出勤；讀志工限定公告；上傳並看自己的上傳清單 | 看別人的登記、出勤、上傳；任何管理 API |
+| 管理員（admin） | 任務、班次、登記、出勤、志工名冊、申請審核、公告、報表、全部上傳紀錄 | 管理員設定、雲端硬碟連線、問題回報清單；變更超級管理員 |
+| 超級管理員（super_admin） | 管理員的全部，加上指定／停用管理員與職稱、雲端硬碟連線、問題回報 | 在網站變更自己或其他超級管理員的管理員身分 |
 
-## 3. 角色與申請權限
+補充：
+- 舊的停權志工（suspended）與被註銷志工資格的人（volunteers 文件已刪除）不能登記、讀志工限定公告或上傳；已有的登記不自動取消。
+- 管理員停用（disabled）後立即失去權限。
+- 註銷志工資格：任何管理員可註銷一般志工；任何人可取消自己的志工資格；不能註銷其他超級管理員（403 CANNOT_CHANGE_SUPER_ADMIN）。
+- 職稱只影響顯示，不作為權限判斷。
+- 第一位超級管理員只能在 Firebase 主控台建立；沒有任何公開 API 可以建立超級管理員或重新初始化。
 
-### 志工申請者
-- 可提交及查看自己的申請。
-- 只能讀取自己的申請資料。
-- 不可讀取完整志工名冊、任務內部管理資訊、排班名單、出勤資料、照片資料或公告管理 API。
+## 4. Session 與 Cookie
 
-### 已核准志工
-- 可讀取公開給已核准志工的任務、班次及已發布公告。
-- 只能讀取自己的報名、班表、出勤及個人資料。
-- 可上傳照片與影片（R14），只能讀取自己上傳的清單；清單不含 Drive 檔案連結或任何 LINE 帳號識別碼。
-- 已停權志工（suspended，R13～R17 的舊資料）與被註銷志工資格的人（R18，volunteers 文件已刪除）不能登記班次、讀志工限定公告或上傳；既有登記不自動取消。
-- 不得修改自己的審核狀態或管理員角色。
+- Cookie `__Host-vfs_session`：HttpOnly、Secure、SameSite=Lax、Path=/，不設 Domain。
+- Session ID 為 32 bytes 密碼學安全亂數；Firestore 只存 HMAC 雜湊，不存原始值。
+- 絕對期限 30 天、閒置 14 天；登出以 revokedAt 撤銷。
+- 角色不存在 Session，每次請求重新查 Firestore。
+- 所有寫入型 API 檢查 Origin 與 CSRF Token；CSRF Token 由 `SESSION_HASH_SECRET` 以不同用途標籤衍生。
+- 網站與 API 同源部署，不開放 CORS。
 
-### 管理員
-- `admins` 文件由可信任的初始化程序或已授權管理員維護。
-- 任何建立／撤銷管理員權限的行為均須驗證操作者角色並寫入 Audit Log。
-- 不能因為使用者是第一位登入者、申請者或具有特定 LINE 名稱而自動成為管理員。
-- 志工名冊、公告管理、報表同步、全部上傳紀錄等管理 API 限 admin 或 super_admin；所有 POST 需 Session、Origin 與 CSRF。
-- 全部上傳紀錄顯示上傳者姓名與識別碼，不回傳 LINE 帳號識別碼（uploadedBy）。
+## 5. API 與資料
 
-### 超級管理員初始化
-- 第一位 super_admin 於 2026-12-03 由專案擁有者透過 Firebase 主控台手動建立。
-- 原規劃的一次性受保護初始化端點已於 R05 移除。
-- 不允許未受保護的公開 API 建立第一位管理員。
+- 前端不直接讀寫 Firestore；Security Rules 全部拒絕。Worker 服務帳號只有 `roles/datastore.user`，金鑰只在 Cloudflare Secret。
+- 不接受前端指定的 role、isAdmin、approved、registeredCount 等敏感值。
+- ID 與查詢參數以格式白名單檢查，不合格的值直接忽略或拒絕；列表 API 有筆數上限（上傳清單每次最多 500 筆）。
+- 錯誤回應只回大寫錯誤代碼（例如 SHIFT_FULL），不回資料庫路徑、Token 或內部設定；未預期的例外回 `500 INTERNAL_ERROR`。
+- 名額相關寫入一律在 transaction 中完成；管理員修改以 Firestore `updateTime` 作為前置條件。
+- LINE sub 與真實姓名只提供給有權限的管理員介面；問題回報者與照片上傳者的 LINE sub 不回傳前端。
+- 不需登入的 API 只有兩個：
+  - `GET /api/public/announcements`：只回已發布且對外公開的公告（最多 10 則，不含管理欄位）。
+  - `POST /api/issue-reports`：檢查 Origin、隱藏誘捕欄位、長度與類型白名單；同一網路位址每小時最多 5 筆、全站每天最多 200 筆；網路位址只以 HMAC 雜湊存在計數文件。
+- `GET /api/health`、`/api/auth/line/config`、`/api/auth/line/diagnostics` 只回傳布林值與服務名稱，不含任何設定值。
+- 測試端點 `/api/dev/*` 必須同時符合 `DEV_ENDPOINTS_ENABLED=true` 與正確的 `DEV_API_TOKEN`，否則回一般 404；平時保持關閉（D-015）。
+- 公告 HTML 以白名單清理（只留基本排版標籤與 http／https／mailto 連結，移除其他屬性與 script、style、iframe 等），存檔與讀取時各清理一次（D-044）。
 
-## 3.1 志工申請
+## 6. 靜態頁面安全標頭
 
-- 所有申請查詢、送出及審核 API 均先驗證有效網站 Session。
-- 申請送出、核准及拒絕等 POST 操作另檢查 Origin 與 CSRF Token；管理員審核端點只允許有效的 `super_admin` 或 `admin`。
-- 審核更新以 Firestore `updateTime` 作為前置條件，避免同一筆待審申請被重複審核或覆寫。
-- LINE sub 與真實姓名只提供給有權限的管理員介面；不寫入應用程式 Log 或錯誤訊息。Audit Log 僅依功能規格記錄必要的 actorSub 與 targetSub，不記錄真實姓名。
+`public/_headers` 對所有靜態頁面加上 Content-Security-Policy（只允許本站程式、本站與 Google Fonts 的樣式與字型，不允許行內 script 與 style，禁止被嵌入框架）、X-Frame-Options、X-Content-Type-Options、Referrer-Policy、Permissions-Policy、Strict-Transport-Security。API 回應自行設定 `no-store` 與 `nosniff`（D-022）。
 
-## 4. Session / Cookie
+## 7. Google Drive 與試算表
 
-- Session ID 使用密碼學安全亂數產生。
-- Firestore 儲存 Session ID 雜湊值，不儲存原始值。
-- Cookie 使用 `__Host-vfs_session`，設定 `HttpOnly`、`Secure`、`SameSite=Lax`、`Path=/`，不設定 Domain。
-- 絕對期限 30 天、閒置期限 14 天（D-016）。
-- 登出、停用帳號、重要角色變更時撤銷相關 Session。
-- 寫入型 API 驗證 Origin 及 CSRF Token。
-- 同一網站與 API 優先採同源部署，避免寬鬆 CORS。
+- Google OAuth 採伺服器端 Web Application flow，同意畫面為 Internal；scope 為 `openid email drive.file`（只能存取本系統建立的檔案）。
+- 只接受 `DRIVE_OWNER_EMAIL` 指定的帳號（超級管理員的 Google 帳號）完成連線；授權使用 HMAC 簽章 state Cookie（10 分鐘）與 PKCE S256，並綁定發起者的 Session。
+- Refresh Token 以 AES-256-GCM 加密存在 Firestore，金鑰為 `DRIVE_TOKEN_ENCRYPTION_KEY`；Access Token 只在 Worker 記憶體使用。Refresh Token 失效時改為 reauth_required，停止上傳並提示重新連線。
+- Drive 上傳工作階段網址以 AES-256-GCM 加密保存（與 Refresh Token 使用不同的 AAD），不傳給瀏覽器。
+- 上傳前檢查檔案大小、類型與檔頭，不只相信瀏覽器提供的 MIME type；上傳工作階段只有建立者本人可續傳與取消。
+- Drive 檔名與檔案說明只寫姓名、識別碼與原始檔名，不寫 LINE sub。
+- 試算表寫入使用 USER_ENTERED，以 `=`、`+`、`-`、`@` 開頭的文字前面加單引號，避免被當成公式。試算表在超級管理員的雲端硬碟，其他人需手動共用。
 
-## 5. Firestore 與 API
+## 8. Audit Log
 
-- V1 前端不直接讀寫 Firestore。
-- Worker 對每個請求重新確認 Session、使用者狀態及資源存取權。
-- Firestore Security Rules 對未授權 Client 預設拒絕。
-- Worker 的 Service Account 權限採最小權限；伺服器端 Admin / REST 存取不能依賴 Client Security Rules 保護。
-- 不接受前端指定的 `role`、`isAdmin`、`approved`、`registeredCount` 等敏感值。
-- 限制查詢筆數、分頁大小及 API Rate Limit。
-- 避免錯誤訊息洩露帳號是否存在、資料庫路徑、Token 或內部設定。
-- 列表 API 的查詢參數（如上傳清單的 q、date、kind、uploader、limit）以格式白名單檢查，不合格的值直接忽略；每次最多回傳 500 筆（R15）。
-- 不需登入的 API 只有兩個（R17）：`GET /api/public/announcements` 只回傳已發布且對外公開的公告（最多 10 則，不含管理欄位）；`POST /api/issue-reports` 問題回報，檢查 Origin、隱藏誘捕欄位、長度與類型白名單，同一網路位址每小時最多 5 筆、全站每天最多 200 筆，網路位址只以 HMAC 雜湊保存在計數文件。
-- 公告內容的 HTML 以白名單清理（只留基本排版標籤與 http／https／mailto 連結，移除所有其他標籤屬性與 script、style、iframe 等內容），存檔與讀取時各清理一次；前端只顯示清理後的 HTML。靜態頁的 CSP 不允許行內 script 與 style，作為第二層防護（D-044）。
-- 問題回報清單與狀態變更只限 `super_admin`；回報者的 LINE sub 不回傳給前端（D-045）。
-- 排班 API（`/api/shifts`、`/api/admin/tasks`、`/api/admin/shifts`、`/api/admin/volunteers`、`/api/admin/tasks/{id}/copy`）：志工端只限 active 志工報名或取消本人的報名；管理端限 admin 或 super_admin；所有 POST 需 Session、Origin 與 CSRF；ID 以格式白名單檢查；名額相關寫入一律在 transaction 中完成。
+以下操作寫入 auditLogs（action 值）：
 
-## 6. Google Drive OAuth
+| 類別 | action |
+|---|---|
+| 志工申請 | application_submit、application_approve、application_reject |
+| 管理員 | admin_grant、admin_revoke、admin_title |
+| 志工名冊 | volunteer_rename、volunteer_code、volunteer_revoke、volunteer_suspend、volunteer_restore |
+| 任務 | task_create、task_update、task_copy、task_delete、task_archive |
+| 班次 | shift_create、shift_batch_create、shift_update、shift_delete |
+| 登記與出勤 | registration_assign、registration_promote、registration_admin_cancel、registration_start_change、attendance_mark |
+| 公告 | announcement_create、announcement_update、announcement_delete |
+| 問題回報 | issue_report_status、issue_report_delete |
+| 外部服務 | drive_connect、sheets_sync |
 
-- Google OAuth 採 Server-side Web Application flow；同意畫面設為 Internal。
-- 只接受 `DRIVE_OWNER_EMAIL` 指定帳號；授權使用 state Cookie（HMAC 簽章、10 分鐘）與 PKCE S256，並綁定發起者的 Session。
-- ID Token 只用來確認帳號，不保存。
-- OAuth Client Secret、Refresh Token 加密金鑰僅存 Cloudflare Secrets。
-- Refresh Token 儲存在加密後端資料，不存瀏覽器 Local Storage、Session Storage 或公開設定檔。
-- Access Token 僅在 Worker 記憶體內短暫使用。
-- 盡可能使用最小 scope（優先評估 `drive.file`）。
-- Google Drive OAuth 授權撤銷或 Refresh Token 失效時，停止上傳並提示管理者重新授權。
-- 不把 Google Drive Resumable Session URI 傳給使用者瀏覽器。
-- 不記錄 Authorization Header、Token、完整 Session URI 或照片二進位內容。
-- 上傳前檢查檔案大小、MIME type、副檔名及所屬活動權限；不能只相信瀏覽器提供的 MIME type。
-- R07 上傳以檔頭檢查實際格式；上傳工作階段只有建立者本人可存取。
-- Drive Session URI 以 AES-256-GCM 加密保存，並與 Refresh Token 使用不同的 Additional Authenticated Data（AAD）。
-- R14 起已核准志工與所有管理員可上傳，Worker 以超級管理員的 Drive 授權代為上傳；Drive 權杖只在 Worker 使用，前端不會取得。檔名加上傳者識別碼，Drive 檔案說明記錄上傳者姓名、識別碼與原始檔名，不寫 LINE 帳號識別碼。
-- R13 起同一個 Drive 連線也用於 Google Sheets API（`drive.file` 只能存取本系統建立的檔案）。寫入試算表使用 USER_ENTERED，以 `=`、`+`、`-`、`@` 開頭的文字前面加單引號，避免被當成公式執行。試算表放在超級管理員的雲端硬碟，其他人需由超級管理員手動共用。
+只記操作者、操作類型、對象與時間；不記真實姓名、Token 或個人資料內容。
 
-## 7. 環境變數與機密
+## 9. Worker 記錄（Cloudflare Workers Logs）
 
-以下只列變數名稱，實際值必須由 Cloudflare Secrets 或安全部署設定注入：
+- `wrangler.jsonc` 開啟 Workers Logs，但關閉 Cloudflare 的 invocation log 與 traces，並開啟 `redact_query_string`（D-056）。原因：invocation log 會記錄完整網址與標頭，而管理員 API 的網址含 LINE sub、登入回傳網址含一次性授權碼；traces 會記錄對 Firestore 與 Google Drive 的請求網址。
+- Worker 對每個 `/api/` 請求只寫一行：method、path（ID 一律換成 `:id`）、status、錯誤代碼、ms（`worker/requestLog.ts`）。不寫查詢字串、標頭、Cookie、請求內容、姓名或 LINE sub。
+- 未預期的例外只記錄為 UNCAUGHT，不記錯誤訊息。
+- 程式中不得另外使用 console 輸出個人資料、Token、Session、Drive 網址或錯誤物件；新增記錄時須符合本節。
 
-- `LINE_LOGIN_CHANNEL_ID`
-- `LINE_LOGIN_CHANNEL_SECRET`
-- `LINE_LOGIN_CALLBACK_URL`
-- `LINE_OAUTH_STATE_SECRET`
-- `SESSION_HASH_SECRET`（CSRF token 由此以不同標籤衍生）
-- `GCP_SERVICE_ACCOUNT_JSON`
-- `DEV_ENDPOINTS_ENABLED`
-- `DEV_API_TOKEN`
-- `GOOGLE_OAUTH_CLIENT_ID`
-- `GOOGLE_OAUTH_CLIENT_SECRET`
-- `GOOGLE_OAUTH_CALLBACK_URL`
-- `DRIVE_TOKEN_ENCRYPTION_KEY`
-- `DRIVE_OWNER_EMAIL`
+## 10. 環境變數與機密
 
-各 Secret 使用獨立隨機值，不得共用。GitHub 只保存 `.env.example` 的空值範本，不得保存真實值。
+只列名稱，實際值由 Cloudflare 設定，清單與類型見 [操作手冊](OPERATIONS.md)：
 
-## 8. 審核與 Audit Log
+`LINE_LOGIN_CHANNEL_ID`、`LINE_LOGIN_CHANNEL_SECRET`、`LINE_LOGIN_CALLBACK_URL`、`LINE_OAUTH_STATE_SECRET`、`SESSION_HASH_SECRET`、`GCP_SERVICE_ACCOUNT_JSON`、`DEV_ENDPOINTS_ENABLED`、`DEV_API_TOKEN`、`GOOGLE_OAUTH_CLIENT_ID`、`GOOGLE_OAUTH_CLIENT_SECRET`、`GOOGLE_OAUTH_CALLBACK_URL`、`DRIVE_TOKEN_ENCRYPTION_KEY`、`DRIVE_OWNER_EMAIL`
 
-以下動作必須留存紀錄：
-- 志工申請核准、拒絕、停用及恢復。
-- 管理員權限新增、變更及撤銷。
-- 管理員指定、停用與職稱設定只限 `super_admin`，需 Session、Origin 與 CSRF；不能變更自己或其他 `super_admin`；寫入 `admin_grant`／`admin_revoke`／`admin_title`。職稱只影響顯示，不作為權限判斷依據。
-- 任務及班次建立、修改、取消。
-- 管理員代排、取消或修改志工報名。
-- 出勤標記（`attendance_mark`）。
-- 公告新增、修改、刪除（`announcement_create`、`announcement_update`、`announcement_delete`）。
-- 刪除任務與班次（`task_delete`、`shift_delete`）。
-- 志工名冊改姓名、停權、恢復、設定志工編號、註銷志工資格（`volunteer_rename`、`volunteer_suspend`、`volunteer_restore`、`volunteer_code`、`volunteer_revoke`）。註銷只限管理員，任何人可註銷自己，不能註銷其他超級管理員（R18）。
-- 報表同步到 Google 試算表（`sheets_sync`）。
-- 問題回報標記已處理／改回未處理（`issue_report_status`，R17）與刪除（`issue_report_delete`，R18，只限超級管理員）。
-- 照片刪除或權限變更（目前沒有這兩個功能）。
-- Google Drive 授權、重新授權及撤銷。
-- 任務、班次建立與修改、複製任務，以及遞補、代排、管理員取消報名，寫入 `auditLogs`（`task_create`、`task_update`、`task_archive`（R19 一鍵封存，一次最多 50 個，伺服器重新檢查已結束與出勤）、`registration_start_change`（R20 彈性時段修改開始時間；志工只能改自己的、限開始前 24 小時以前，管理員不限）、`shift_create`、`shift_batch_create`（R18 批次建立與複製班次，一次最多 60 個）、`shift_update`、`task_copy`、`registration_promote`、`registration_assign`、`registration_admin_cancel`）。
+各 Secret 使用獨立隨機值，不得共用。GitHub 只保存 `.env.example` 的空值範本。截圖或貼到對話前要遮住所有 Secret。
 
-## 9. 隱私與資料生命週期
+## 11. 個人資料
 
-上線前必須補齊：
-- 隱私權告知及資料用途。
-- 申請表個資欄位的必要性。
-- 資料保存期限與刪除流程。
-- 志工退出／帳號停用流程。
-- 照片可見範圍、下載權限及刪除機制。
-- 管理員可查看的個資範圍。
-- 備份保護及還原演練。
+- 申請頁的個資告知說明蒐集的資料、用途、存放處、保存期限與查詢更正刪除方式；必須勾選同意，系統記錄同意版本與時間（D-055）。
+- 保存期限：網站營運期間保存，停止使用網站時全部刪除。
+- 管理員可看到志工的真實姓名、LINE 名稱、登記、出勤與上傳紀錄；志工只看得到自己的資料。
+- 封測資料在正式上線前清空（D-054）。
+- Firestore 沒有正式備份；試算表同步是唯一的快照。
 
-## 10. 上線前安全驗收
+## 12. 上線前安全檢查
 
-- [ ] 未核准帳號無法呼叫志工專屬 API。
-- [ ] 志工無法讀取或修改他人的個人資料。
-- [ ] 志工無法竄改自己的申請狀態。
-- [ ] 一般管理員不能建立超級管理員。
-- [ ] 登出後 Session 即刻失效。
-- [ ] 過期、錯誤或重放的 LINE OAuth callback 無法建立 Session。
-- [ ] Google OAuth Token 不會出現在前端或 Log。
-- [ ] 越權下載照片會被拒絕。
-- [ ] 管理員敏感操作可追蹤。
-- [ ] Repository 無任何真實 Secret 或私鑰。
-- [ ] 靜態頁面安全標頭（`public/_headers`，R09）。
-- [ ] 登入速率限制：暫不實作，理由見 D-023。
+- [x] 未核准帳號無法呼叫志工專屬 API（模擬測試與實測）。
+- [x] 志工無法讀取或修改他人的資料（模擬測試）。
+- [x] 志工無法修改自己的申請狀態或角色（模擬測試）。
+- [x] 一般管理員不能建立或變更超級管理員（模擬測試）。
+- [x] 登出後 Session 立即失效（實測）。
+- [x] 過期、錯誤或重放的 LINE callback 無法建立 Session（模擬測試）。
+- [x] 靜態頁面安全標頭（實測）。
+- [x] 管理員敏感操作寫入 auditLogs。
+- [ ] Google OAuth Token、LINE sub 不出現在前端或 Worker 記錄（封測期間在 Cloudflare 記錄頁抽查，見操作手冊）。
+- [ ] Repository 無任何真實 Secret、私鑰或 Email（R21 整理後再檢查一次）。
+- [ ] `DEV_ENDPOINTS_ENABLED` 為 false。
+- [ ] 封測檢核表 C（資料正確性）全部通過。

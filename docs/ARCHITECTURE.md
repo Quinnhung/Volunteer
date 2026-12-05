@@ -1,126 +1,70 @@
 # 系統架構（ARCHITECTURE）
 
-- 版本：V1.2 Phase 0 LINE Login POC verified
-- 更新日期：2026-12-03
-- 狀態：LINE Login POC 已完成真實帳號驗證；Firestore 與 Google Drive 待串接
+- 更新日期：2026-12-05
 
-## 1. 架構目標
+## 1. 架構
 
-採用純網頁架構，讓志工與管理員使用同一個網站及 LINE Login。前端不直接持有 LINE Channel Secret、Google OAuth Refresh Token 或 Firebase Service Account 機密。
-
-## 2. 部署決策更新
-
-原規劃為 Cloudflare Pages + 獨立 Workers API。Phase 0 改採 Cloudflare Workers + Static Assets，使用 Cloudflare Vite Plugin 將 React SPA 與 Worker API 整合為同一個部署單位。
-
-採用原因：
-- 前端和 /api/* 使用相同網域，簡化 HttpOnly Cookie、CSRF、CORS 及 OAuth Callback。
-- Vite 開發環境可使用 Cloudflare Workers Runtime，讓本機與正式環境行為更接近。
-- 前端靜態資產與 Worker API 同一版本部署，降低前後端版本錯配。
-- 目前規模約 20–30 位志工，無須維護 Pages 與 Worker 兩套部署設定。
-
-若未來有獨立 CDN、流量或團隊部署需求，再重新評估拆分 Pages 與 API Worker。
-
-## 3. 技術組成
-
-| 層次 | 技術 | 職責 |
-|---|---|---|
-| Web 前端 | React + Vite + TypeScript | 志工介面、管理介面、表單及照片上傳 |
-| Hosting / API | Cloudflare Workers + Static Assets | 同一 Worker 提供靜態資產及 /api/* |
-| 開發整合 | @cloudflare/vite-plugin | Vite 本機執行 Worker Runtime |
-| CLI / 部署 | Wrangler | 本機模擬、設定及部署 |
-| 身分 | LINE Login v2.1 / OpenID Connect | 驗證 LINE 帳號身分 |
-| Database | Firebase Cloud Firestore | 使用者、申請、任務、班次、報名、出勤、公告、照片索引（待串接） |
-| Photo Storage | Google Drive API v3 | 專案管理者個人 My Drive（待串接） |
-| Scheduled reporting | Google Apps Script | 後續同步報表到 Google Sheets |
-| Source control | GitHub | 程式碼、文件及版本管理 |
-
-## 4. 高階資料流
+純網頁架構：志工與管理員使用同一個網站與 LINE Login。單一 Cloudflare Worker 同時提供 React 前端（Static Assets）與 `/api/*`；前端不持有任何 Secret，也不直接存取 Firestore 或 Google API。
 
 ```text
-Browser (Volunteer / Admin)
+Browser (志工／管理員，手機或電腦)
         |
-        | HTTPS - same origin
+        | HTTPS，同源
         v
-Cloudflare Worker
-   |                 |
-   |                 +--> Static Assets (React SPA)
-   |
-   +--> LINE Login OAuth / OIDC
-   |
-   +--> Firestore (server-side access)
-   |
-   +--> Google Drive API (owner OAuth)
-
-Firestore --(scheduled one-way export, optional)--> GAS --> Google Sheets
+Cloudflare Worker  volunteer-flow-sync
+   |-- Static Assets：React SPA（/api 以外的路徑；找不到的路徑回 index.html）
+   |-- /api/*：Worker 程式
+          |-- LINE Login（OAuth 2.0 / OIDC）
+          |-- Firestore REST API（服務帳號 JWT）
+          |-- Google Drive API／Sheets API（超級管理員的 OAuth 授權）
+          '-- Workers Logs（每個 API 請求一行，不含個資）
 ```
 
-所有網站及 API 以同源 HTTPS 網址提供。Worker 處理 /api/*，其他路徑由 Static Assets 提供；SPA 未命中的前端路徑使用 single-page-application fallback。
+同源部署讓 HttpOnly Cookie、CSRF 與 OAuth callback 都簡單，前後端同一版本部署，不需要 CORS（D-008）。
 
-## 5. LINE Login POC
+## 2. 技術組成
 
-本階段已建立最小化 LINE Login 驗證流程，但只完成身分驗證，不建立正式網站 Session。
+| 層次 | 技術 | 位置 |
+|---|---|---|
+| 前端 | React 19 + Vite + TypeScript | `src/` |
+| API | Cloudflare Workers（TypeScript） | `worker/` |
+| 本機整合 | @cloudflare/vite-plugin、Wrangler | `vite.config.ts`、`wrangler.jsonc` |
+| 登入 | LINE Login v2.1 / OpenID Connect | `worker/index.ts`、`worker/session.ts` |
+| 資料庫 | Firebase Cloud Firestore（REST，不用 firebase-admin） | `worker/firestore.ts`、`worker/gcp.ts`、`worker/google-auth.ts` |
+| 照片 | Google Drive API v3，Resumable Upload | `worker/drive.ts`、`worker/photos.ts` |
+| 報表 | Google Sheets API | `worker/sheets.ts` |
+| 靜態安全標頭 | Cloudflare `_headers` | `public/_headers` |
+| 測試 | Node + esbuild 模擬測試 | `tests/` |
 
-流程：
-1. 使用者點擊 LINE 登入測試連結。
-2. Worker 產生 state、nonce 及 PKCE code_verifier。
-3. Worker 將 state payload 以 HMAC 簽章後存入 Secure、HttpOnly、SameSite=Lax Cookie，五分鐘失效。
-4. 瀏覽器導向 LINE Login v2.1 Authorization Code Flow，帶入 nonce、code_challenge 及 S256 方法。
-5. LINE 導回 Worker Callback。
-6. Worker 驗證 Cookie 簽章、state 及有效期限。
-7. Worker 使用 Channel Secret 與 code_verifier 交換 Token。
-8. Worker 呼叫 LINE Verify ID Token API，驗證 ID Token、Channel ID 及 nonce。
-9. Worker 檢查 issuer、audience、nonce、subject 及 expiration。
-10. 回傳 POC 成功頁；不保存、回傳或記錄 Access Token / ID Token，不建立登入 Session。
+## 3. Worker 模組
 
-正式版本必須在此流程後加入 Firestore 身分查詢、志工申請／審核、角色授權及伺服器端 Session。不能把 POC 成功頁當成已登入應用程式。
+| 檔案 | 負責 |
+|---|---|
+| `index.ts` | 路由、LINE 登入 start／callback、請求記錄 |
+| `session.ts`、`auth-api.ts` | Session 建立與驗證、`/api/me`、登出 |
+| `access.ts` | 取得登入者角色、Origin／CSRF 檢查、共用 auditLogs 寫入 |
+| `applications.ts` | 志工申請與審核 |
+| `admins.ts` | 管理員指定、停用、職稱 |
+| `roster.ts` | 志工名冊、志工編號、註銷志工資格 |
+| `scheduling.ts` | 任務、班次、彈性時段、登記、候補、遞補、代排、出勤、封存 |
+| `announcements.ts`、`html.ts` | 公告與 HTML 白名單清理 |
+| `issues.ts` | 問題回報與次數限制 |
+| `drive.ts`、`photos.ts` | 雲端硬碟連線、照片上傳與清單 |
+| `sheets.ts` | 試算表同步 |
+| `requestLog.ts` | 不含個資的請求記錄 |
+| `dev-poc.ts` | 受保護的測試端點（平時關閉） |
 
-## 6. Session 與 API（正式版本待實作）
+## 4. 主要流程
 
-- 使用伺服器管理的 Session，而非將 LINE ID Token 長期當作網站 Session。
-- Cookie 設定 HttpOnly、Secure、SameSite=Lax 及合理有效期限。
-- Session ID 使用高熵隨機值；後端只保存其雜湊值及到期時間。
-- 登出時撤銷 Session。
-- 所有受保護 API 都必須在 Worker 端檢查 Session 及使用者狀態。
-- 寫入型請求檢查 Origin / CSRF Token。
-- 前端路由隱藏不等於權限控管；後端每個 API 都必須獨立授權。
+- **登入**：Worker 產生 state、nonce、PKCE，導向 LINE；callback 驗證後建立 Session（Firestore 只存雜湊），Cookie 為 `__Host-vfs_session`。角色每次請求重新從 Firestore 判斷。
+- **登記**：Firestore transaction 讀取班次、任務、登記與志工文件，檢查後一起寫入；衝突自動重試最多 4 次。彈性時段另讀取同任務所有時段檢查合計名額。
+- **照片上傳**：瀏覽器以 8 MiB 分段送到 Worker，Worker 用超級管理員的 OAuth 轉送到 Drive Resumable Upload；上傳工作階段網址加密存在 Firestore，不給瀏覽器。中斷後瀏覽器以 localStorage 記住的 uploadId 續傳。
+- **報表**：管理員按同步，Worker 讀取 Firestore，用同一個 Drive 授權寫入試算表。
 
-## 7. 志工申請與角色判斷
+## 5. 限制與設計考量
 
-- LINE Login 完成只代表身分已驗證。
-- 新使用者提交申請後建立 volunteerApplications/{lineSub}，狀態為 pending。
-- 管理員審核通過後，後端建立或啟用 volunteers/{lineSub}。
-- 角色由 admins 與 volunteers 的伺服器端資料決定，不採信瀏覽器傳來的 role。
-- 待審、拒絕、停用帳號不得存取志工專屬資料。
+- Workers 免費方案：每個請求最多 50 個子請求、10 ms CPU。登記類 API 每次只處理一人；任務列表用 `taskId IN`（每次 30 個）批次查詢；封存的任務把期間存在任務上，不再查班次。
+- Firestore 查詢只用單一欄位條件，不需要複合索引；篩選與排序在 Worker 內做。
+- Firestore 沒有正式備份；試算表同步可作為快照。
 
-## 8. Firestore 存取策略（待 Phase 0 POC）
-
-Firestore 是唯一正式資料來源。排班及報名等交易由 Worker 後端執行。
-
-V1 不讓瀏覽器直接讀寫 Firestore；由 Worker 集中存取並統一執行權限檢查。Firestore Security Rules 對未授權 Client 預設拒絕；後端服務憑證則透過 IAM 控管。
-
-需驗證 Cloudflare Workers 對 Firestore REST API 的安全存取方式；不要假設 Node.js Firebase Admin SDK 在 Worker Runtime 一定可直接運作。
-
-## 9. Google Drive 個人帳號整合（待後續 POC）
-
-照片儲存空間為專案管理者的 Google One 個人帳號 My Drive。
-
-- 由管理者以 Google OAuth Server-side Web Flow 授權。
-- Refresh Token 只能由 Worker 使用，並需加密保存。
-- 優先評估 drive.file scope。
-- 上傳使用 Google Drive Resumable Upload。
-- Firestore 保存 Drive File ID 及照片中繼資料。
-- 必須驗證手機瀏覽器、分段上傳、斷線續傳、逾時及工作階段過期處理。
-- 不使用 Service Account 作為個人 My Drive 檔案擁有者。
-
-## 10. 環境變數
-
-目前 LINE Login POC 需要：
-
-- LINE_LOGIN_CHANNEL_ID
-- LINE_LOGIN_CHANNEL_SECRET
-- LINE_LOGIN_CALLBACK_URL
-- LINE_OAUTH_STATE_SECRET
-
-這些值應放入本機 .dev.vars 或 Cloudflare Worker Variables / Secrets，不可提交 Git。
-
-正式階段可能再增加 Firebase Project / Service Account、Google OAuth Client ID / Secret、Drive Token 加密金鑰及 Session 相關 Secrets。實際變數名稱以實作時的設定文件為準。
+細節見 [DATA_MODEL](DATA_MODEL.md)、[SECURITY](SECURITY.md)；後台設定與變數見 [OPERATIONS](OPERATIONS.md)。
