@@ -33,6 +33,7 @@ Cloudflare Worker  volunteer-flow-sync
 | 資料庫 | Firebase Cloud Firestore（REST，不用 firebase-admin） | `worker/firestore.ts`、`worker/gcp.ts`、`worker/google-auth.ts` |
 | 照片 | Google Drive API v3，Resumable Upload | `worker/drive.ts`、`worker/photos.ts` |
 | 報表 | Google Sheets API | `worker/sheets.ts` |
+| 系統紀錄與備份 | Google Drive API、Google Sheets API、Cloudflare Cron Triggers（每週） | `worker/backup.ts` |
 | 靜態安全標頭 | Cloudflare `_headers` | `public/_headers` |
 | 測試 | Node + esbuild 模擬測試 | `tests/` |
 
@@ -51,6 +52,7 @@ Cloudflare Worker  volunteer-flow-sync
 | `issues.ts` | 問題回報與次數限制 |
 | `drive.ts`、`photos.ts` | 雲端硬碟連線、照片上傳與清單 |
 | `sheets.ts` | 試算表同步 |
+| `backup.ts` | 系統紀錄試算表、JSON 備份（手動分批、每週排程）（R24） |
 | `siteSettings.ts` | 網站設定（公開讀取、超級管理員修改）、個資告知版本 |
 | `kv.ts` | Workers KV 讀寫（失敗時當作沒有快取） |
 | `requestLog.ts` | 不含個資的請求記錄 |
@@ -61,13 +63,14 @@ Cloudflare Worker  volunteer-flow-sync
 - **登入**：Worker 產生 state、nonce、PKCE，導向 LINE；callback 驗證後建立 Session（Firestore 只存雜湊），Cookie 為 `__Host-vfs_session`。角色每次請求重新從 Firestore 判斷。
 - **登記**：Firestore transaction 讀取班次、任務、登記與志工文件，檢查後一起寫入；衝突自動重試最多 4 次。彈性時段另讀取同任務所有時段檢查合計名額。
 - **照片上傳**：瀏覽器以 8 MiB 分段送到 Worker，Worker 用超級管理員的 OAuth 轉送到 Drive Resumable Upload；上傳工作階段網址加密存在 Firestore，不給瀏覽器。中斷後瀏覽器以 localStorage 記住的 uploadId 續傳。
-- **報表**：管理員按同步，Worker 讀取 Firestore，用同一個 Drive 授權寫入試算表。
+- **報表**：管理員按同步，Worker 讀取 Firestore，用同一個 Drive 授權寫入「報表」資料夾裡的試算表。
+- **備份**（R24）：Cloudflare 每週日凌晨 3 點（台灣時間）呼叫 Worker 的 `scheduled`，讀取各集合並存一個 JSON 檔到「系統紀錄與備份」資料夾；手動備份由網頁一頁一頁請 Worker 讀取，最後一次存檔。雲端硬碟主資料夾底下有「照片」「報表」「系統紀錄與備份」三個子資料夾（D-063）。
 
 ## 5. 限制與設計考量
 
 - Workers 免費方案：每個請求最多 50 個子請求、10 ms CPU。登記類 API 每次只處理一人；任務列表用 `taskId IN`（每次 30 個）批次查詢；封存的任務把期間存在任務上，不再查班次。
 - Firestore 查詢只用單一欄位條件，不需要複合索引；篩選與排序在 Worker 內做。
-- Firestore 沒有正式備份；試算表同步可作為快照。
+- 每週自動 JSON 備份（D-064）；資料量變大到一次排程超過 50 個子請求時改用手動備份，並評估付費方案。
 
 細節見 [DATA_MODEL](DATA_MODEL.md)、[SECURITY](SECURITY.md)；後台設定與變數見 [OPERATIONS](OPERATIONS.md)。
 

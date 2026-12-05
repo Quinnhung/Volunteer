@@ -94,9 +94,10 @@
 | 公告 | announcement_create、announcement_update、announcement_delete |
 | 問題回報 | issue_report_status、issue_report_delete |
 | 外部服務 | drive_connect、sheets_sync |
+| 系統紀錄與備份 | system_log_sync、backup_manual（自動備份不寫 auditLogs，結果記在 system/backupStatus） |
 | 網站設定 | site_settings_update、privacy_notice_update |
 
-只記操作者、操作類型、對象與時間；不記真實姓名、Token 或個人資料內容。
+只記操作者、操作類型、對象與時間；不記真實姓名、Token 或個人資料內容。系統紀錄試算表把這些代碼對應成中文（D-064）。
 
 ## 9. Worker 記錄（Cloudflare Workers Logs）
 
@@ -114,6 +115,15 @@
 - 權限不快取：管理員停用、志工註銷、登出在下一個請求立即生效。
 - 網頁端的資料暫存只在當下網頁的記憶體，不寫到手機；登出、換帳號、角色改變時清除（D-061）。
 
+## 9b. 系統紀錄與備份（R24）
+
+- 備份檔與系統紀錄試算表包含所有人的個人資料（姓名、LINE 名稱、登記、出勤、問題回報內容），只存在超級管理員的雲端硬碟「系統紀錄與備份」資料夾，**不要共用給其他人**。
+- 只有超級管理員能看到與操作：API `/api/admin/backup/*` 對一般管理員、志工、未登入一律 403／401；POST 需要 CSRF 與同源。
+- 不備份、不匯出授權相關資料：sessions、systemIntegrations（加密的 Refresh Token）、issueReportLimits（網路位址雜湊）、driveUploadSessions（加密的上傳網址）。r24 測試檢查備份檔不含權杖與加密授權。
+- 手動備份分批時，每一頁都由伺服器用 `SESSION_HASH_SECRET` 簽章，工作一小時內有效、只限同一位超級管理員；存檔前檢查每頁的簽章、順序與是否缺頁，瀏覽器無法加入或修改內容。
+- 排程的記錄只寫一行（`{"method":"CRON","path":"/cron/backup","status":…,"error":…}`），不含姓名、LINE sub 或檔案內容。
+- 舊備份自動刪除是永久刪除；收到刪除個人資料要求時，最多約 4 週後所有含該資料的備份都會被取代刪除。
+
 ## 10. 環境變數與機密
 
 只列名稱，實際值由 Cloudflare 設定，清單與類型見 [操作手冊](OPERATIONS.md)：
@@ -128,7 +138,7 @@
 - 保存期限：網站營運期間保存，停止使用網站時全部刪除。
 - 管理員可看到志工的真實姓名、LINE 名稱、登記、出勤與上傳紀錄；志工只看得到自己的資料。
 - 封測資料在正式上線前清空（D-054）。
-- Firestore 沒有正式備份；試算表同步是唯一的快照。
+- R24 起每週自動 JSON 備份，自動、手動各保留 4 份；備份含個資，只限超級管理員（第 9b 節、D-064）。上線前清空時一併刪除封測期間的備份檔與系統紀錄試算表。
 
 ## 12. 上線前安全檢查
 
