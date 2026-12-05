@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Feedback, StatusChip, useFeedback } from "./Feedback";
 import { durationText, errorOf, formatDate, formatDateTime, formatTime, getJson, postJson, shiftTimeText, startChoices, taipeiParts } from "./scheduleFormat";
+import { tabName } from "./siteState";
 
 type ServiceRecord = {
   shiftId: string; taskTitle: string; startAt: string; durationHours: number; durationMaxHours: number | null;
@@ -112,7 +113,7 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
         const body: Record<string, unknown> = { allowWaitlist: action === "waitlist" };
         if (isFlexible(shift)) body.startAt = pickedFor(shift);
         const result = await postJson(`/api/shifts/${shift.id}/register`, csrfToken, body);
-        fb.ok(shift.id, result.status === "waitlisted" ? "已加入候補，有空位時管理員會安排遞補" : "登記成功，已加入「我的班表」");
+        fb.ok(shift.id, result.status === "waitlisted" ? "已加入候補，有空位時管理員會安排遞補" : `登記成功，已加入「${tabName("mine")}」`);
       }
     } catch (caught) {
       fb.error(shift.id, errorOf(caught));
@@ -314,7 +315,7 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
   if (view === "mine") {
     const mine = items.filter(item => item.myStatus !== null);
     const shown = mine.filter(inRange);
-    const emptyText = mine.length === 0 ? "目前沒有登記的班次，可以到「可登記班次」看看。" : "這段日期沒有登記的班次";
+    const emptyText = mine.length === 0 ? `目前沒有登記的班次，可以到「${tabName("open")}」看看。` : "這段日期沒有登記的班次";
     return (
       <div className="stack">
         <p className="section-intro">您已登記或候補中的班次，依時間排列。彈性時段可以在開始前 24 小時以前修改自己的開始時間。</p>

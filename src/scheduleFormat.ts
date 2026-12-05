@@ -1,3 +1,5 @@
+import { withTabNames } from "./siteState";
+
 // Shared helpers for the scheduling screens. All times are shown and entered in Taiwan time (UTC+8, no daylight saving).
 const TZ = "Asia/Taipei";
 const OFFSET_MS = 8 * 3600_000;
@@ -149,10 +151,10 @@ export const ERROR_TEXT: Record<string, string> = {
   ISSUE_REPORT_CHANGED: "這筆回報剛被更新，請重新整理",
   ISSUE_INTERNAL_ERROR: "系統暫時無法處理，請稍後再試",
   ANNOUNCEMENT_CHANGED: "公告已被其他管理員變更，請重新整理",
-  DRIVE_NOT_CONNECTED: "雲端硬碟尚未連線，請超級管理員到「系統設定」分頁連線",
-  DRIVE_REAUTH_REQUIRED: "雲端硬碟授權已失效，請超級管理員到「系統設定」分頁重新連線",
+  DRIVE_NOT_CONNECTED: "雲端硬碟尚未連線，請超級管理員到「{tab:system}」分頁連線",
+  DRIVE_REAUTH_REQUIRED: "雲端硬碟授權已失效，請超級管理員到「{tab:system}」分頁重新連線",
   DRIVE_TOKEN_REFRESH_FAILED: "暫時無法連到 Google，請稍後再試",
-  DRIVE_FOLDER_MISSING: "雲端硬碟的資料夾不見了，請超級管理員到「系統設定」分頁重新連線",
+  DRIVE_FOLDER_MISSING: "雲端硬碟的資料夾不見了，請超級管理員到「{tab:system}」分頁重新連線",
   DRIVE_REQUEST_FAILED: "暫時無法連到 Google 雲端硬碟，請稍後再試",
   SHEETS_API_DISABLED: "Google 試算表 API 尚未啟用，請超級管理員到 Google Cloud 主控台啟用「Google Sheets API」",
   SHEETS_REQUEST_FAILED: "寫入 Google 試算表失敗，請稍後再試",
@@ -183,10 +185,19 @@ export const ERROR_TEXT: Record<string, string> = {
   REQUEST_FAILED: "系統暫時無法處理，請稍後再試",
   SCHEDULING_INTERNAL_ERROR: "系統暫時無法處理，請稍後再試",
   APPLICATION_INTERNAL_ERROR: "系統暫時無法處理，請稍後再試",
+  // R22: site settings
+  CONSENT_VERSION_CHANGED: "個資告知剛更新，請重新閱讀後再勾選同意",
+  INVALID_SITE_SETTINGS: "資料格式錯誤，請重新整理後再試",
+  INVALID_SITE_FIELD: "有欄位格式不正確或超過字數，請檢查標紅色的欄位",
+  INVALID_THEME: "請選擇配色",
+  INVALID_PRIVACY_NOTICE: "請填寫個資告知（3000 字以內）",
+  SITE_SETTINGS_CHANGED: "設定剛被修改過，請重新整理後再試",
+  SITE_INTERNAL_ERROR: "系統暫時無法處理，請稍後再試",
 };
 
 export function errorText(code: string): string {
-  return ERROR_TEXT[code] ?? code;
+  // R22: menu names in messages follow 網站設定
+  return withTabNames(ERROR_TEXT[code] ?? code);
 }
 
 export function errorOf(caught: unknown, fallback = "REQUEST_FAILED"): string {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Feedback, StatusChip, useFeedback } from "./Feedback";
 import { errorOf, errorText, formatDateTime, getJson, postJson } from "./scheduleFormat";
+import { tabName } from "./siteState";
 
 // R17 (2026-12-04): "問題回報" from the footer (logged in or not). Reports are saved on the site and listed for the
 // super admin in 系統設定 (no e-mail for now). The hidden "website" field catches bots.
@@ -66,7 +67,7 @@ export function IssueReportDialog({ onClose, loggedIn }: { onClose: () => void; 
             </label>
             <label className="field">發生了什麼事？（至少 5 個字）
               <textarea className="input" rows={5} maxLength={2000} value={message} onChange={event => setMessage(event.target.value)}
-                placeholder="例如：在「可登記班次」按登記後一直轉圈圈" />
+                placeholder={`例如：在「${tabName("open")}」按登記後一直轉圈圈`} />
             </label>
             <label className="field">聯絡方式（選填）
               <input className="input" maxLength={100} value={contact} onChange={event => setContact(event.target.value)}

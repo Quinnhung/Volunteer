@@ -6,7 +6,8 @@ import type { ClipboardEvent, MouseEvent } from "react";
 // LINE). The server cleans the HTML again on save (worker/html.ts), so only the allowed formatting is kept.
 type Command = { label: string; title: string; run: () => void; className?: string };
 
-export default function RichTextEditor({ initialHtml, onChange, placeholder }: { initialHtml: string; onChange: (html: string) => void; placeholder?: string }) {
+// R22: also used for the privacy notice in 網站設定 (label names the editing area for screen readers)
+export default function RichTextEditor({ initialHtml, onChange, placeholder, label = "公告內容" }: { initialHtml: string; onChange: (html: string) => void; placeholder?: string; label?: string }) {
   const area = useRef<HTMLDivElement | null>(null);
   const saved = useRef<Range | null>(null);
   const [linking, setLinking] = useState(false);
@@ -94,7 +95,7 @@ export default function RichTextEditor({ initialHtml, onChange, placeholder }: {
           {linkError ? <p className="feedback feedback-error">{linkError}</p> : <p className="hint">先選取文字再加連結，文字就會變成連結；沒選取會直接放上網址。</p>}
         </div>
       ) : null}
-      <div ref={area} className="rte-area rich" contentEditable suppressContentEditableWarning role="textbox" aria-multiline="true" aria-label="公告內容"
+      <div ref={area} className="rte-area rich" contentEditable suppressContentEditableWarning role="textbox" aria-multiline="true" aria-label={label}
         data-placeholder={placeholder ?? ""} onInput={emit} onBlur={emit} onPaste={onPaste} />
     </div>
   );

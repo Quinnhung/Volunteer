@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Feedback, StatusChip, useFeedback } from "./Feedback";
+import { tabName } from "./siteState";
 
 // Google Drive connection (super_admin only). R14: photo / video upload moved to PhotoUpload.tsx (open to volunteers).
 type DriveStatus = { configured: boolean; connected: boolean; status: string; connectedEmail: string | null; folderName: string | null; folderId: string | null; connectedAt: string | null };
@@ -63,7 +64,7 @@ export default function DrivePanel({ csrfToken }: { csrfToken: string }) {
         <Feedback state={fb.feedback} at="test" />
       </article>
 
-      <p className="hint">照片與影片上傳已移到「上傳照片」分頁，志工與管理員都可以上傳；檔案會存到這裡連線的雲端硬碟。</p>
+      <p className="hint">照片與影片上傳已移到「{tabName("photos")}」分頁，志工與管理員都可以上傳；檔案會存到這裡連線的雲端硬碟。</p>
     </div>
   );
 }

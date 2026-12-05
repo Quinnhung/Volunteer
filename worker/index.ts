@@ -9,6 +9,7 @@ import { handleRosterRequest } from "./roster";
 import { handleAnnouncementRequest } from "./announcements";
 import { handleIssueRequest } from "./issues";
 import { handleSheetsRequest } from "./sheets";
+import { handleSiteSettingsRequest } from "./siteSettings";
 import { handleLogout, handleMe } from "./auth-api";
 import { getFirestoreContext } from "./gcp";
 import { batchGet, commit, toFields } from "./firestore";
@@ -179,7 +180,7 @@ function htmlPage(title: string, message: string, status = 200): Response {
     safeTitle +
     "</h1><p>" +
     safeMessage +
-    "</p><p><a href=\"/\">返回 Volunteer Flow Sync</a></p></main></body></html>";
+    "</p><p><a href=\"/\">返回首頁</a></p></main></body></html>";
 
   return new Response(body, {
     status,
@@ -456,6 +457,11 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
   if (url.pathname === "/api/issue-reports" || url.pathname.startsWith("/api/admin/issue-reports")) {
     const issueResponse = await handleIssueRequest(request, env, url);
     if (issueResponse) return issueResponse;
+  }
+  // R22: site settings (public display texts, super admin editing)
+  if (url.pathname === "/api/public/site" || url.pathname.startsWith("/api/admin/site-settings")) {
+    const siteResponse = await handleSiteSettingsRequest(request, env, url);
+    if (siteResponse) return siteResponse;
   }
   if (url.pathname.startsWith("/api/admin/reports/")) {
     const sheetsResponse = await handleSheetsRequest(request, env, url);

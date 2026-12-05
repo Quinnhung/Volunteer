@@ -1,7 +1,7 @@
 // R18 (2026-12-04): LINE promotion text for one or more tasks, built from their upcoming open shifts.
 // The admin edits the text in a box before copying it, so this only needs a sensible first draft in the style the
 // volunteer coordinators already post, e.g.
-//   📢【12月份新增值勤任務】
+//   📢【12月份值勤任務】   (R22: "新增" removed; two months read "12～1月份")
 //   📌 堆肥及咖啡渣作業
 //   📅 12/02～12/11，上班日開放
 //   🕣 值勤時段：上午8:30起 或 下午15:00起
@@ -127,7 +127,7 @@ export function buildPromo(items: PromoItem[], link: string, now = Date.now()): 
   const monthText = months.length === 1 ? `${months[0]}月份` : `${months[0]}～${months[months.length - 1]}月份`;
   const blocks = items.map((item, index) => taskLines(item, items.length > 1 ? index + 1 : null, now).join("\n"));
   return [
-    `📢【${monthText}新增值勤任務】`,
+    `📢【${monthText}值勤任務】`,
     ...blocks,
     `👉 登記班次（請用 LINE 登入）：\n${link}`,
     "🌱 歡迎大家踴躍參與，謝謝！",
