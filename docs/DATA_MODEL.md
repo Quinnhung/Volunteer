@@ -1,112 +1,105 @@
 # Firestore 資料模型（DATA_MODEL）
 
-- 版本：V1.0 規劃
-- 更新日期：2026-12-02
-- 狀態：Draft；欄位可在 Phase 0 / Phase 1 依實際流程調整
+- 更新日期：2026-12-05
+- 本文件寫的是目前實際使用的集合與欄位。變更經過見 [DECISIONS](DECISIONS.md)。
 
 ## 1. 設計原則
 
-1. Firestore 是唯一正式資料來源。
-2. LINE Login 的 OIDC `sub` 是使用者身分鍵；不得使用顯示名稱或 email 作為唯一識別。
-3. 志工申請、核准後志工資料及管理員權限分開管理。
-4. 報名與出勤分開保存。
-5. 排班名額使用 transaction 維持一致。
-6. 照片實體檔案放 Google Drive，Firestore 僅保存中繼資料。
-7. 敏感憑證只由後端讀取；不可讓前端直接查詢整合設定或 Session 集合。
+1. Firestore 是唯一正式資料來源；Google 試算表只是報表輸出。
+2. LINE Login 的 OIDC `sub` 是使用者身分鍵，作為 users、volunteerApplications、volunteers、admins 的文件 ID；不用顯示名稱或 Email 識別使用者。
+3. 志工申請、已核准志工與管理員權限分開保存。
+4. 出勤記在登記紀錄上，不另建集合。
+5. 名額相關寫入一律在 transaction 中完成。
+6. 照片檔案放在 Google Drive，Firestore 只保存中繼資料。
+7. 前端不直接讀寫 Firestore（Security Rules 全部拒絕）；所有存取經由 Worker。
+8. 時間一律存成 timestamp；畫面與報表以台灣時間（+08:00）顯示。
 
-## 2. Collection 概覽
+## 2. 集合一覽
 
-| Collection | 說明 |
+| 集合 | 說明 |
 |---|---|
-| `users` | 曾經 LINE Login 的系統使用者基本資料 |
-| `volunteerApplications` | 志工自行提交的申請與審核狀態 |
-| `volunteers` | 已核准志工資料 |
-| `admins` | 管理員身分與管理權限 |
-| `tasks` | 活動或志工任務 |
-| `shifts` | 任務中的日期／時段／名額 |
-| `registrations` | 志工班次登記、取消、候補與出勤紀錄 |
-| `attendance` | 不建立；出勤記在 `registrations`（見 3.7、3.8、D-033） |
-| `announcements` | 網站公告 |
-| `photoUploads` | Google Drive 照片與影片索引 |
-| `driveFolders` | Google Drive 日期子資料夾對照 |
-| `sessions` | 後端網站 Session |
-| `system` | 系統初始化及全域狀態文件 |
-| `driveUploadSessions` | 後端管理的 Drive Resumable Upload 工作階段 |
-| `systemIntegrations` | 加密的外部服務授權資料（googleDrive）與試算表匯出狀態（googleSheetsExport） |
-| `issueReports` | 頁尾「問題回報」送出的內容（R17） |
-| `issueReportLimits` | 問題回報的次數計數（R17，防濫用） |
-| `auditLogs` | 管理及敏感操作紀錄 |
+| `users` | 登入過網站的帳號 |
+| `volunteerApplications` | 志工申請與審核狀態 |
+| `volunteers` | 已核准志工 |
+| `admins` | 管理員與超級管理員 |
+| `tasks` | 任務 |
+| `shifts` | 班次（彈性時段任務的「時段」也是班次） |
+| `registrations` | 登記、候補、取消與出勤 |
+| `announcements` | 公告 |
+| `photoUploads` | 已上傳的照片與影片 |
+| `driveFolders` | 日期子資料夾對照 |
+| `driveUploadSessions` | 進行中的分段上傳工作階段 |
+| `sessions` | 網站 Session |
+| `system` | 初始化紀錄 |
+| `systemIntegrations` | 雲端硬碟連線（googleDrive）與試算表匯出狀態（googleSheetsExport） |
+| `issueReports` | 問題回報 |
+| `issueReportLimits` | 問題回報次數計數 |
+| `auditLogs` | 管理與敏感操作紀錄 |
 
-## 3. 文件建議欄位
-
-以下為建議欄位，不代表每個欄位都已經由使用者確認。
+## 3. 欄位
 
 ### 3.1 users/{lineSub}
 
 | 欄位 | 型別 | 說明 |
 |---|---|---|
-| lineSub | string | LINE Login ID Token 的 `sub` |
-| displayName | string | LINE 顯示名稱或使用者確認名稱 |
-| pictureUrl | string | LINE 頭像 URL（可選） |
-| createdAt | timestamp | 首次建立時間 |
+| lineSub | string | LINE ID Token 的 `sub` |
+| displayName | string | LINE 顯示名稱，每次登入更新 |
+| pictureUrl | string | LINE 頭像網址（可空） |
+| createdAt | timestamp | 第一次登入時間 |
 | lastLoginAt | timestamp | 最近登入時間 |
-| profileUpdatedAt | timestamp | 資料更新時間 |
 
 ### 3.2 volunteerApplications/{lineSub}
 
 | 欄位 | 型別 | 說明 |
 |---|---|---|
-| lineSub | string | 申請者 LINE 身分鍵 |
-| displayName | string | LINE 顯示名稱 |
-| realName | string | 申請者真實姓名 |
-| status | string | pending / approved / rejected / revoked（R18：志工資格被註銷） |
-| appliedAt | timestamp | 申請時間 |
-| consentVersion | string | 個資告知同意版本 |
+| lineSub | string | 申請者 LINE sub |
+| displayName | string | 申請時的 LINE 顯示名稱 |
+| realName | string | 真實姓名 |
+| status | string | pending / approved / rejected / revoked（志工資格被註銷） |
+| appliedAt | timestamp | 送出時間 |
+| consentVersion | string | 同意的個資告知版本，目前為 `2026-12-05-v2`（D-055） |
 | consentedAt | timestamp | 勾選同意時間 |
-| rejectedCount | number | 累計被拒絕次數 |
-| lastRejectedAt | timestamp / null | 最近一次拒絕時間 |
-| reviewedAt | timestamp | 最近審核時間（審核後） |
-| reviewedBy | string | 審核管理員 LINE sub（僅管理用途） |
-| reviewNote | string | 審核備註（注意個資） |
-| revokedAt | timestamp | 志工資格被註銷的時間（R18，可選） |
-| revokedBy | string | 註銷的管理員 LINE sub，自己取消時是本人（R18，可選） |
+| rejectedCount | number | 累計被拒次數 |
+| lastRejectedAt | timestamp / null | 最近一次被拒時間 |
+| reviewedAt | timestamp | 最近審核時間 |
+| reviewedBy | string | 審核的管理員 LINE sub |
+| reviewNote | string | 拒絕原因（選填） |
+| revokedAt | timestamp | 志工資格被註銷的時間（可選） |
+| revokedBy | string | 註銷者 LINE sub；自己取消時為本人（可選） |
 
-每個 LINE 身分保留一份申請文件；被拒後可重新申請，覆寫為新的 pending 申請並保留 rejectedCount。R18 起志工資格被註銷時改為 revoked，也可以重新申請（D-046）。
+每個 LINE 帳號一份申請文件。被拒或被註銷後可重新申請，覆寫為新的 pending 申請並保留 rejectedCount。
 
 ### 3.3 volunteers/{lineSub}
 
 | 欄位 | 型別 | 說明 |
 |---|---|---|
-| lineSub | string | LINE 身分鍵 |
-| realName | string | 志工真實姓名 |
+| lineSub | string | LINE sub |
+| realName | string | 真實姓名（管理員可修改） |
 | displayName | string | LINE 顯示名稱 |
-| volunteerCode | string | 志工編號（選填，R14）：管理員在志工名冊設定，英文大寫、數字與減號最多 12 字，不可重複；空字串或沒有欄位表示未設定，照片檔名改用 LINE sub 末 4 碼 |
-| status | string | active / suspended |
+| volunteerCode | string | 志工編號（選填）：英文大寫、數字與減號，最多 12 字，不可重複；空字串或沒有欄位表示未設定 |
+| status | string | active；suspended 只出現在舊資料 |
 | approvedAt | timestamp | 核准時間 |
-| approvedBy | string | 核准管理員 |
-| suspendedAt | timestamp | 停權時間（R13，可選） |
-| suspendedBy | string | 停權的管理員 LINE sub（R13，可選） |
-| restoredAt | timestamp | 恢復時間（R13，可選） |
-| restoredBy | string | 恢復的管理員 LINE sub（R13，可選） |
+| approvedBy | string | 核准的管理員 LINE sub |
+| suspendedAt / suspendedBy | timestamp / string | 舊的停權紀錄（可選） |
+| restoredAt / restoredBy | timestamp / string | 舊的恢復紀錄（可選） |
 | updatedAt | timestamp | 最近更新時間 |
 
-僅核准後建立或啟用此文件。待審核申請不能當作有效志工。R18 起「註銷志工資格」會刪除此文件（志工編號一併刪除），該人不再列在志工名冊；suspended 只剩 R13～R17 的舊資料（D-046）。
+核准時建立。「註銷志工資格」會刪除這份文件（志工編號一併刪除），該人不再列在名冊（D-046）。舊的 suspended 志工可在名冊「恢復」或「註銷志工資格」。
 
 ### 3.4 admins/{lineSub}
 
 | 欄位 | 型別 | 說明 |
 |---|---|---|
-| lineSub | string | 管理員 LINE 身分鍵 |
+| lineSub | string | LINE sub |
 | role | string | super_admin / admin |
 | status | string | active / disabled |
-| title | string | 職稱（選填，最多 20 字，只由 super_admin 設定；只影響顯示，空字串表示顯示「管理員」）|
+| title | string | 職稱（選填，最多 20 字；空字串顯示「管理員」） |
 | grantedAt | timestamp | 授權時間 |
-| grantedBy | string | 授權者 LINE sub；手動建立者為 `manual-console` |
-| revokedAt | timestamp | 停用時間 |
-| revokedBy | string | 停用者 LINE sub |
+| grantedBy | string | 授權者 LINE sub；手動建立為 `manual-console` |
+| revokedAt / revokedBy | timestamp / string | 停用時間與停用者 |
 | updatedAt | timestamp | 更新時間 |
 
-super_admin 只能在 Firebase 主控台建立或調整。一般管理員（admin）由 super_admin 在網站「管理員設定」指定或停用；停用時保留文件並將 status 改為 disabled。super_admin 可替一般管理員設定職稱，職稱不影響權限。
+super_admin 只能在 Firebase 主控台建立或調整。admin 由 super_admin 在「系統設定」指定或停用；停用時保留文件、status 改為 disabled。
 
 ### 3.5 tasks/{taskId}
 
@@ -115,271 +108,241 @@ super_admin 只能在 Firebase 主控台建立或調整。一般管理員（admi
 | title | string | 任務名稱 |
 | description | string | 任務說明 |
 | location | string | 地點 |
-| status | string | draft / published / closed（draft 志工看不到；closed 在畫面上稱「已關閉封存」，R19） |
+| status | string | draft / published / closed（畫面稱「已關閉封存」） |
+| kind | string | fixed（固定班次）/ flexible（彈性時段）；沒有欄位視為 fixed；建立後不能變更 |
+| totalCapacity | number | 彈性時段：合計名額（總人次，1～5000） |
+| minHours / maxHours | number | 彈性時段：值勤時數區間，1～8 整數小時 |
 | publishedAt | timestamp | 發布時間 |
-| createdBy | string | 管理員 LINE sub |
-| copiedFrom | string | 複製來源任務 ID，可選 |
-| createdAt / updatedAt | timestamp | 建立及更新時間 |
-| firstShiftAt | timestamp / null | 第一個未取消班次的開始時間（R19，只在關閉封存時寫入） |
-| lastShiftEndAt | timestamp / null | 最後一個未取消班次的結束時間（R19，只在關閉封存時寫入） |
-| shiftCount | number | 未取消的班次數（R19，只在關閉封存時寫入） |
-| periodStoredAt | timestamp | 上面三個欄位的寫入時間（R19） |
-| kind | string | fixed（固定班次）／flexible（彈性時段）（R20；沒有欄位視為 fixed，建立後不能變更） |
-| totalCapacity | number | 彈性時段：合計名額＝整段期間的總人次（R20） |
-| minHours / maxHours | number | 彈性時段：每位志工的值勤時數區間，1～8 整數小時（R20；修改時複製到每個時段的 durationHours／durationMaxHours） |
+| copiedFrom | string | 複製來源任務 ID（可選） |
+| firstShiftAt | timestamp / null | 關閉封存時寫入：第一個未取消班次的開始時間 |
+| lastShiftEndAt | timestamp / null | 關閉封存時寫入：最後一個未取消班次的結束時間 |
+| shiftCount | number | 關閉封存時寫入：未取消的班次數 |
+| periodStoredAt | timestamp | 上面三個欄位的寫入時間 |
+| createdBy | string | 建立的管理員 LINE sub |
+| createdAt / updatedAt | timestamp | 建立與更新時間 |
 
-R19 起任務列表顯示任務期間、是否已結束與待確認出勤人數：未封存的任務每次由班次即時計算；關閉封存時把期間存在任務上，之後不再查它的班次（R19 之前已關閉的任務第一次列出時補存）。見 D-051。
+未封存任務的期間、是否已結束與待確認出勤人數，每次列表時由班次與登記即時計算；封存的任務改用存在任務上的期間，不再查它的班次（D-051）。
 
 ### 3.6 shifts/{shiftId}
 
 | 欄位 | 型別 | 說明 |
 |---|---|---|
 | taskId | string | 所屬任務 |
-| startAt | timestamp | 開始時間（整點或半點）|
-| endAt | timestamp | 開始時間＋最長時間長度（由後端計算）；彈性時段為時段結束時間 |
-| durationHours | number | 時間長度，1～8 整數小時（R20 前為 1～24）；彈性時段＝任務的最少值勤時數 |
-| durationMaxHours | number | 時間長度上限，區間時才有，否則為 null；彈性時段＝任務的最多值勤時數（與最少相同時為 null） |
-| capacity | number / null | 名額上限；彈性時段為時段人數上限，null 表示不限（只受任務合計名額限制） |
-| flexible | boolean | 彈性時段的時段（R20）：startAt＝最早可到、endAt＝結束，志工自選開始時間 |
-| registeredCount | number | 正式報名人數（status active） |
-| status | string | open / closed / cancelled |
-| signupOpensAt | timestamp | 開放報名時間（可選，整點；留空則不限制） |
-| signupClosesAt | timestamp | 報名截止時間（可選，整點；留空則不限制） |
+| startAt | timestamp | 開始時間（整點或半點）；彈性時段為「最早可到」 |
+| endAt | timestamp | 固定班次：開始時間＋最長時間長度（後端計算）；彈性時段：時段結束時間 |
+| durationHours | number | 時間長度 1～8 整數小時；彈性時段＝任務的最少值勤時數 |
+| durationMaxHours | number / null | 時間長度上限，區間時才有；彈性時段＝任務的最多值勤時數（與最少相同時為 null） |
+| flexible | boolean | 彈性時段的時段為 true |
+| capacity | number / null | 名額 1～500；彈性時段為時段人數上限，null 表示不限（只受合計名額限制） |
+| registeredCount | number | 正式登記人數 |
 | waitlistCount | number | 候補人數 |
-| location | string | 班次地點，可留空 |
-| note | string | 班次說明，例如集合時間 |
+| status | string | open / closed（停止登記）/ cancelled |
+| signupOpensAt | timestamp / null | 開始登記時間（整點；null 表示發布後即可登記） |
+| signupClosesAt | timestamp / null | 登記截止時間（整點；null 表示到班次開始） |
+| location | string | 班次地點（可空） |
+| note | string | 班次說明（可空） |
 | createdBy | string | 建立者 LINE sub |
-| createdAt / updatedAt | timestamp | 建立及更新時間 |
+| createdAt / updatedAt | timestamp | 建立與更新時間 |
 
-R11 之前建立的班次沒有 durationHours／durationMaxHours，由 startAt 與 endAt 換算。
+最早期建立的班次沒有 durationHours，由 startAt 與 endAt 換算（換算時不受 8 小時限制）。
 
 ### 3.7 registrations/{shiftId}__{lineSub}
 
-建議使用可重現的文件 ID，避免同一志工對同一班次產生重複報名。
+文件 ID 固定，同一人同一班次只有一份。
 
 | 欄位 | 型別 | 說明 |
 |---|---|---|
 | shiftId | string | 班次 ID |
 | taskId | string | 任務 ID |
 | volunteerSub | string | 志工 LINE sub |
-| realName | string | 報名當下的志工姓名 |
+| realName | string | 登記當下的姓名 |
 | status | string | active / waitlisted / cancelled |
-| source | string | volunteer / admin |
-| registeredAt | timestamp | 報名時間 |
-| cancelledAt | timestamp | 取消時間（可選） |
-| waitlistedAt | timestamp | 加入候補時間，可選 |
-| cancelledBy | string | 取消者 LINE sub，可選 |
+| source | string | volunteer / admin（代排） |
+| startAt | timestamp | 彈性時段：志工選的開始時間；固定班次沒有此欄位 |
+| registeredAt | timestamp | 登記時間 |
+| waitlistedAt | timestamp | 加入候補時間（可選） |
+| cancelledAt / cancelledBy | timestamp / string | 取消時間與取消者（可選） |
+| managedBy | string | 遞補、代排、取消或改開始時間的管理員 LINE sub（可選） |
+| attendance | string / null | present / absent；null 或沒有欄位表示未確認 |
+| serviceHours | number / null | 只有 present 才有值，1～8 整數小時（舊資料可能是小數） |
+| attendanceBy / attendanceAt | string / timestamp | 標記出勤的管理員與時間 |
 | updatedAt | timestamp | 更新時間 |
-| managedBy | string | 遞補、代排或取消的管理員 LINE sub（可選） |
-| attendance | string | 出勤（R13）：present / absent；null 或沒有欄位表示未確認 |
-| serviceHours | number | 服務時數（R13）：只有 present 才有值；R20 起為 1～8 整數小時（之前可為 0.5～24 的小數，舊資料照原值保存）；其他情況為 null |
-| startAt | timestamp | 彈性時段：志工選的開始時間（R20；整點或半點，在最早可到～結束減最少時數之間）；固定班次沒有此欄位 |
-| attendanceBy | string | 標記出勤的管理員 LINE sub（R13） |
-| attendanceAt | timestamp | 標記出勤時間（R13） |
 
-出勤只能在班次開始後標記；登記被取消或改為候補時，attendance、serviceHours、attendanceBy、attendanceAt 一起清為 null（D-033）。
+出勤只能在班次開始後標記；登記被取消或改為候補時，attendance、serviceHours、attendanceBy、attendanceAt 一起清為 null。
 
-R20 彈性時段：任務的已登記人次＝該任務所有未取消時段的 registeredCount 加總，不另存計數；登記、遞補、代排時在同一個交易讀取該任務所有時段（每個彈性時段任務最多 300 個時段）來檢查合計名額（D-052）。
+彈性時段任務的已登記人次＝該任務所有未取消時段的 registeredCount 加總，不另存計數；登記、遞補、代排時在同一個交易讀取該任務所有時段來檢查合計名額（D-052）。
 
-### 3.8 attendance（不建立）
-
-原規劃的 attendance 集合不建立。R13 起出勤與服務時數直接記在 registrations 文件（見 3.7、D-033），由管理員在班次開始後人工標記，不因登記成功而自動視為出勤。
-
-### 3.9 announcements/{announcementId}
+### 3.8 announcements/{announcementId}
 
 | 欄位 | 型別 | 說明 |
 |---|---|---|
 | title | string | 標題，最多 60 字 |
-| body | string | 內容。R17 起為清理過的 HTML（可見文字最多 5000 字、HTML 最多 20000 字元）；R17 之前為純文字 |
-| format | string | html（R17 起）；沒有此欄位表示舊的純文字內容，讀取時轉成 HTML |
-| audience | string | public（對外公開，首頁也看得到）/ volunteers（志工限定）；沒有此欄位視為 volunteers（R17） |
+| body | string | 清理過的 HTML（可見文字最多 5000 字、HTML 最多 20000 字元）；舊資料為純文字 |
+| format | string | html；沒有此欄位表示舊的純文字，讀取時轉成 HTML |
+| audience | string | public（對外公開）/ volunteers（志工限定）；沒有欄位視為 volunteers |
 | status | string | draft（草稿或已下架）/ published |
 | pinned | boolean | 是否置頂 |
-| publishedAt | timestamp | 第一次發布時間；草稿為 null |
+| publishedAt | timestamp / null | 第一次發布時間 |
 | createdBy | string | 建立的管理員 LINE sub |
-| createdAt | timestamp | 建立時間 |
-| updatedAt | timestamp | 更新時間 |
+| createdAt / updatedAt | timestamp | 建立與更新時間 |
 
-已核准志工與管理員可讀 published 公告（置頂在前、其餘最新在前，最多 50 則）；audience 為 public 的 published 公告也提供給未登入首頁（最多 10 則）。HTML 在存檔與讀取時都經白名單清理（D-044）。刪除為直接刪除文件（D-036）。
+刪除為直接刪除文件。
 
-### 3.10 photoUploads/{photoId}
+### 3.9 photoUploads/{uploadId}
 
 | 欄位 | 型別 | 說明 |
 |---|---|---|
-| driveFileId | string | Google Drive File ID |
-| fileName | string | Drive 上的檔名（已加識別碼，例如 IMG_1234_V012.JPG，D-038） |
-| originalFileName | string | 上傳者電腦或手機上的原始檔名（R14） |
+| driveFileId | string | Google Drive 檔案 ID |
+| fileName | string | Drive 上的檔名（已加識別碼，例如 IMG_1234_V012.JPG） |
+| originalFileName | string | 上傳者裝置上的原始檔名 |
 | mimeType | string | MIME type |
 | kind | string | photo / video |
 | sizeBytes | number | 檔案大小 |
 | date | string | 活動日期 YYYY-MM-DD（決定日期資料夾） |
 | folderId | string | 日期資料夾的 Drive ID |
-| uploadedBy | string | 上傳者 LINE sub（不回傳給前端） |
-| uploaderName | string | 上傳當下的姓名（R14） |
-| uploaderCode | string | 上傳當下的識別碼：志工編號或 LINE sub 末 4 碼（R14） |
+| uploadedBy | string | 上傳者 LINE sub（不回傳前端） |
+| uploaderName | string | 上傳當下的姓名 |
+| uploaderCode | string | 上傳當下的識別碼（志工編號或 LINE sub 末 4 碼） |
 | uploadedAt | timestamp | 上傳完成時間 |
-| status | string | completed（上傳完成才建立此文件） |
+| status | string | completed（上傳完成才建立） |
 
-文件 ID 與 driveUploadSessions 的 uploadId 相同。原規劃的 taskId、shiftId、visibility 未使用；照片只依活動日期分資料夾。上傳清單的搜尋與篩選在 Worker 處理（D-041）。
+文件 ID 與 driveUploadSessions 的 uploadId 相同。不保存 OAuth Token 或公開下載連結。
 
-不得將 Google OAuth Access Token、Refresh Token 或未受控的公開下載連結寫入此文件。
-
-### 3.11 sessions/{sessionHash}
+### 3.10 driveFolders/{date}
 
 | 欄位 | 型別 | 說明 |
 |---|---|---|
-| userSub | string | LINE sub |
-| createdAt | timestamp | Session 建立時間 |
-| expiresAt | timestamp | 絕對到期時間（建立後 30 天） |
-| lastSeenAt | timestamp | 最近使用時間，每小時最多更新一次 |
-| revokedAt | timestamp | 撤銷時間（可選） |
-| userAgentHash | string | 可選的風險偵測資訊 |
+| folderId | string | 日期子資料夾 ID |
+| parentFolderId | string | 主資料夾 ID |
+| createdAt | timestamp | 建立時間 |
 
-瀏覽器 Cookie 使用 32 bytes 隨機 Session ID；Firestore 文件 ID 為 `HMAC-SHA256(SESSION_HASH_SECRET, "session:"+sessionId)`，不保存原始 Session ID。Session 閒置 14 天即失效。TTL 僅作為清理機制，API 仍須自行檢查 expiresAt、lastSeenAt 與 revokedAt。
-
-### 3.12 driveUploadSessions/{uploadId}
+### 3.11 driveUploadSessions/{uploadId}
 
 | 欄位 | 型別 | 說明 |
 |---|---|---|
 | ownerSub | string | 上傳者 LINE sub；續傳與取消只限本人 |
-| driveSessionUriEncrypted | string | 加密保存的 Drive Session URI |
-| fileName | string | Drive 上的檔名（已加識別碼） |
-| originalFileName | string | 原始檔名（R14） |
-| uploaderCode | string | 識別碼（R14） |
-| uploaderName | string | 上傳者姓名（R14） |
-| mimeType | string | MIME type |
-| kind | string | photo / video |
-| date | string | 活動日期 YYYY-MM-DD |
-| folderId | string | 日期資料夾的 Drive ID |
-| totalBytes | number | 總大小 |
-| uploadedBytes | number | 已確認上傳位置 |
-| driveFileId | string | 完成後的 Drive File ID |
-| createdAt | timestamp | 建立時間 |
-| updatedAt | timestamp | 更新時間 |
-| completedAt | timestamp | 完成時間 |
-| expiresAt | timestamp | 工作階段到期時間（建立後 6 天） |
+| driveSessionUriEncrypted | string | 加密保存的 Drive 上傳工作階段網址 |
+| fileName / originalFileName | string | Drive 檔名與原始檔名 |
+| uploaderCode / uploaderName | string | 識別碼與姓名 |
+| mimeType / kind | string | 類型 |
+| date / folderId | string | 活動日期與日期資料夾 |
+| totalBytes / uploadedBytes | number | 總大小與已確認上傳的位置 |
+| driveFileId | string | 完成後的 Drive 檔案 ID |
 | status | string | active / completed / cancelled / expired / failed |
+| createdAt / updatedAt / completedAt | timestamp | 時間 |
+| expiresAt | timestamp | 建立後 6 天過期 |
 
-Drive Session URI 視為敏感資料，只能由 Worker 存取，禁止回傳前端或寫入一般 Log。
+Drive 上傳工作階段網址視為敏感資料，只在 Worker 使用，不回傳前端、不寫入記錄。
 
-### 3.13 systemIntegrations/googleDrive
+### 3.12 sessions/{sessionHash}
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| userSub | string | LINE sub |
+| createdAt | timestamp | 建立時間 |
+| expiresAt | timestamp | 絕對到期時間（建立後 30 天） |
+| lastSeenAt | timestamp | 最近使用時間（每小時最多更新一次；閒置 14 天失效） |
+| revokedAt | timestamp | 登出時間（可選） |
+
+瀏覽器 Cookie 存 32 bytes 隨機 Session ID；文件 ID 為 `HMAC-SHA256(SESSION_HASH_SECRET, "session:"+sessionId)`，不保存原始 Session ID（D-016）。
+
+### 3.13 system/bootstrap
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| completedAt | timestamp | 第一位超級管理員建立時間 |
+| completedBySub | string | 建立者 LINE sub |
+
+2026-12-03 在 Firebase 主控台手動建立；網站沒有重新初始化的途徑（D-017）。
+
+### 3.14 systemIntegrations/googleDrive
 
 | 欄位 | 型別 | 說明 |
 |---|---|---|
 | status | string | connected / reauth_required |
-| connectedEmail | string | 已連線帳號（小寫） |
-| scope | string | Token 回應的 scope 字串 |
-| refreshTokenEncrypted | string | 加密 Refresh Token，格式 `v1.<iv>.<密文>` |
-| folderId | string | Drive 專用資料夾 ID |
-| folderName | string | 資料夾名稱 |
-| connectedAt | timestamp | 連線時間 |
-| connectedBySub | string | 連線操作者 LINE sub |
-| updatedAt | timestamp | 最近更新時間（可選） |
+| connectedEmail | string | 已連線的帳號（超級管理員的 Google 帳號） |
+| scope | string | 授權範圍 |
+| refreshTokenEncrypted | string | AES-256-GCM 加密的 Refresh Token，格式 `v1.<iv>.<密文>` |
+| folderId / folderName | string | 主資料夾「Volunteer Flow Sync 照片」 |
+| connectedAt / connectedBySub | timestamp / string | 連線時間與操作者 |
+| updatedAt | timestamp | 更新時間（可選） |
 
-保存 Google Drive 連線狀態及經加密的 OAuth Refresh Token。加密金鑰由 Cloudflare Secret 提供；不得把明文 Token 提交 GitHub。
-
-### 3.14 auditLogs/{logId}
+### 3.15 systemIntegrations/googleSheetsExport
 
 | 欄位 | 型別 | 說明 |
 |---|---|---|
-| action | string | 操作類型 |
-| actorSub | string | 操作者 LINE sub |
-| targetSub | string | 操作目標 LINE sub |
-| createdAt | timestamp | 操作時間 |
-
-記錄操作者、操作類型、目標文件、時間、結果及必要的修改摘要。避免記錄密碼、Token、完整個資或照片內容。
-
-
-### 3.15 system/bootstrap
-
-| 欄位 | 型別 | 說明 |
-|---|---|---|
-| completedAt | timestamp | 第一次超級管理員初始化完成時間 |
-| completedBySub | string | 執行初始化者的 LINE sub |
-
-第一位 super_admin 初始化的完成紀錄，2026-12-03 由專案擁有者在 Firebase 主控台手動建立。原初始化端點已於 R05 移除，之後不得再提供重新初始化的途徑。
-
-### 3.16 driveFolders/{date}
-
-| 欄位 | 型別 | 說明 |
-|---|---|---|
-| folderId | string | Drive 日期子資料夾 ID |
-| parentFolderId | string | 主資料夾 ID |
-| createdAt | timestamp | 建立時間 |
-
-### 3.17 systemIntegrations/googleSheetsExport
-
-| 欄位 | 型別 | 說明 |
-|---|---|---|
-| spreadsheetId | string | 匯出試算表的 Drive File ID |
+| spreadsheetId | string | 試算表的 Drive 檔案 ID |
 | url | string | 試算表網址 |
 | lastSyncedAt | timestamp | 最近同步時間 |
 | lastSyncedBy | string | 最近同步的管理員 LINE sub |
 
-R13 起「報表」的同步狀態（D-037）。
+試算表在主資料夾裡；被移到垃圾桶時，下次同步會重新建立並更新這份文件。
 
-### 3.18 issueReports/{reportId}
+### 3.16 issueReports/{reportId}
 
 | 欄位 | 型別 | 說明 |
 |---|---|---|
 | category | string | login / shift / photo / ui / other |
-| message | string | 內容，5～2000 字，可換行 |
+| message | string | 內容，5～2000 字 |
 | contact | string | 聯絡方式（選填，100 字以內） |
-| page | string | 送出時的頁面（路徑與 # 分頁） |
+| page | string | 送出時的頁面 |
 | userAgent | string | 瀏覽器資訊（最多 300 字） |
 | status | string | new / done |
-| reporterSub | string | 已登入時為回報者 LINE sub，未登入為 null（不回傳給前端） |
+| reporterSub | string / null | 已登入時為 LINE sub（不回傳前端） |
 | reporterName | string | 已登入時的姓名或 LINE 名稱 |
 | createdAt | timestamp | 送出時間 |
-| handledAt | timestamp | 標記已處理的時間（可選） |
-| handledBy | string | 標記已處理的超級管理員 LINE sub（可選） |
+| handledAt / handledBy | timestamp / string | 標記已處理的時間與超級管理員（可選） |
 
-R17 起頁尾「問題回報」寫入（D-045），只有超級管理員可讀與改狀態，R18 起也可刪除（D-050）；不保存網路位址。
+不保存網路位址。只有超級管理員可讀、改狀態與刪除。
 
-### 3.19 issueReportLimits/{key}
+### 3.17 issueReportLimits/{key}
 
 | 欄位 | 型別 | 說明 |
 |---|---|---|
 | windowStart | string | 目前計數的整點開始時間（ISO 文字；只用於每個位址的文件） |
-| count | number | 該時段（或該日）已送出的筆數 |
+| count | number | 該時段或當天已送出的筆數 |
 | updatedAt | timestamp | 更新時間 |
 
-文件 ID 為網路位址的 HMAC 雜湊（同一位址每小時最多 5 筆）或 `day-YYYY-MM-DD`（全站每天最多 200 筆，台灣日期）。試算表在超級管理員連線的 Drive 資料夾；被移到垃圾桶時下次同步會重新建立並更新此文件。
+文件 ID 為網路位址的 HMAC 雜湊（每小時最多 5 筆）或 `day-YYYY-MM-DD`（全站每天最多 200 筆，台灣日期）。
+
+### 3.18 auditLogs/{logId}
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| action | string | 操作類型（清單見 [SECURITY](SECURITY.md) 第 8 節） |
+| actorSub | string | 操作者 LINE sub |
+| target | string | 操作對象（文件路徑或 ID；部分操作才有） |
+| targetSub | string | 操作對象的 LINE sub（部分操作才有） |
+| createdAt | timestamp | 操作時間 |
+
+不記錄真實姓名、Token、完整個資或照片內容。目前沒有查閱介面，需要時在 Firebase 主控台查看。
 
 ## 4. 查詢與索引
 
-所有查詢都只用單一欄位條件，或不加條件，排序與篩選在 Worker 內完成，Firestore 自動建立的單欄位索引即可，不需要建立複合索引：
+所有查詢只用單一欄位條件或不加條件，排序與篩選在 Worker 內完成；Firestore 自動建立的單欄位索引即可，不需要複合索引。
 
-- shifts：endAt（大於等於現在，同欄位排序）、taskId（R19 起任務列表與封存用 taskId IN，每次最多 30 個任務）
-- registrations：volunteerSub、shiftId、taskId（R19 起也用 IN 計算待確認出勤）、attendance（= present，名冊累計時數）
-- volunteers：status、volunteerCode（檢查是否重複）
+- shifts：endAt（大於等於現在）、taskId（含 `taskId IN`，每次最多 30 個任務）
+- registrations：volunteerSub、shiftId、taskId（含 IN）、attendance（= present）
+- volunteers：status、volunteerCode（檢查重複）
 - announcements：status（= published）
-- photoUploads：uploadedBy（我上傳的檔案）；管理員清單不加條件（R15 只讀列表需要的欄位，D-041）
-- issueReports：不加條件，在 Worker 內依狀態篩選與排序（R17）
-- 報表同步與名冊會讀整個 tasks、shifts、registrations、volunteers、photoUploads 集合
+- photoUploads：uploadedBy（我上傳的檔案）；管理員清單不加條件，只讀列表需要的欄位
+- issueReports：不加條件
+- 報表同步與志工名冊會讀整個 tasks、shifts、registrations、volunteers、photoUploads 集合
 
-日後若改用多欄位條件或排序，再依 Firestore 錯誤訊息建立複合索引。資料量變大時（例如 photoUploads 超過 5,000 筆），改為依月份等條件分段查詢。
+日後若需要多欄位條件或排序，再依 Firestore 錯誤訊息建立複合索引。資料量變大時（例如 photoUploads 超過 5,000 筆），改為依月份等條件分段查詢。
 
-## 5. 交易與一致性要求
+## 5. 交易與一致性
 
-### 報名
-- 同一 transaction 驗證志工有效狀態、班次開放狀態、名額及重複報名。
-- 成功時建立報名文件並更新班次 registeredCount。
-- transaction retry 時不可產生重複報名。
+- 登記：同一個交易確認志工啟用、任務已發布、班次開放且在登記時間內、名額與是否已登記，再建立或更新登記並更新班次計數；交易衝突自動重試最多 4 次，仍失敗回 `503 BUSY_TRY_AGAIN`。
+- 取消：同一個交易確認是本人（或管理員）、期限，更新狀態並扣回計數；重複取消不會重複釋出名額。
+- 候補與遞補：加入候補只增加 waitlistCount；遞補須有空位，並在同一個交易把 waitlistCount 減 1、registeredCount 加 1。有人取消時不自動遞補。
+- 代排：與登記相同的名額檢查，記錄來源與管理員。
+- 彈性時段：登記、遞補、代排在同一個交易讀取該任務所有時段，合計名額與時段上限都要有空位。
+- 管理員的修改（審核、名冊、註銷、問題回報）以 Firestore `updateTime` 作為前置條件，避免同時操作互相覆寫。
 
-### 取消
-- 同一 transaction 驗證報名屬於本人或操作者具管理權限。
-- 更新狀態為 cancelled，並扣回 registeredCount。
-- 重複取消不得重複釋出名額。
+## 6. 保存與刪除
 
-### 管理員代排
-- 使用相同容量檢查及交易流程。
-- 記錄操作來源及管理員身份。
-
-### 候補與遞補
-- 加入候補只增加 `waitlistCount`；遞補須有空位，並在同一 transaction 內把 `waitlistCount` 減 1、`registeredCount` 加 1。
-- 有人取消時不自動遞補。
-
-## 6. 個資與保存期限
-
-申請資料、聯絡資訊、出勤紀錄及照片皆可能包含個人資料。正式上線前需決定資料保存期限、刪除或匿名化流程、管理員可見範圍及使用者個資告知內容。
+- 個人資料在網站營運期間保存，停止使用網站時全部刪除（D-055）。
+- 封測資料在正式上線前清空一次，範圍與步驟見 [操作手冊](OPERATIONS.md)（D-054）。
+- 網站沒有刪除個人資料的功能；個別刪除要求由專案擁有者依操作手冊處理。
+- Firestore 沒有設定正式備份；同步到 Google 試算表的內容可作為快照。

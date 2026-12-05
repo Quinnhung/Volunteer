@@ -13,6 +13,7 @@ import { handleLogout, handleMe } from "./auth-api";
 import { getFirestoreContext } from "./gcp";
 import { batchGet, commit, toFields } from "./firestore";
 import { createSessionWrites, isSessionConfigured, sessionCookie } from "./session";
+import { errorCodeOf, logEntry } from "./requestLog";
 
 interface OAuthState {
   state: string;
@@ -384,96 +385,111 @@ async function completeLineLogin(request: Request, env: Env): Promise<Response> 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-
-    if (url.pathname === "/api/health" && request.method === "GET") {
-      return json({ status: "ok", service: "volunteer-flow-sync-api" });
+    const started = Date.now();
+    try {
+      const response = await route(request, env, url);
+      if (url.pathname.startsWith("/api/")) {
+        const error = await errorCodeOf(response);
+        console.log(JSON.stringify(logEntry(request.method, url.pathname, response.status, Date.now() - started, error)));
+      }
+      return response;
+    } catch {
+      // The error itself is not logged: its message can contain Firestore paths with LINE sub values.
+      console.error(JSON.stringify(logEntry(request.method, url.pathname, 500, Date.now() - started, "UNCAUGHT")));
+      return json({ error: "INTERNAL_ERROR" }, 500);
     }
-
-    if (url.pathname === "/api/auth/line/config" && request.method === "GET") {
-      return json({ configured: isLineConfigured(env) });
-    }
-
-    if (url.pathname === "/api/auth/line/diagnostics" && request.method === "GET") {
-      return json({
-        channelIdPresent: Boolean(env.LINE_LOGIN_CHANNEL_ID?.trim()),
-        channelSecretPresent: Boolean(env.LINE_LOGIN_CHANNEL_SECRET?.trim()),
-        callbackUrlPresent: Boolean(env.LINE_LOGIN_CALLBACK_URL?.trim()),
-        stateSecretPresent: Boolean(env.LINE_OAUTH_STATE_SECRET),
-        stateSecretLengthValid: (env.LINE_OAUTH_STATE_SECRET?.length ?? 0) >= 32,
-        configured: isLineConfigured(env),
-      });
-    }
-
-    if (url.pathname === "/api/auth/line/start" && request.method === "GET") {
-      return startLineLogin(request, env);
-    }
-
-    if (url.pathname === "/api/auth/line/callback" && request.method === "GET") {
-      return completeLineLogin(request, env);
-    }
-
-    if (url.pathname === "/api/me" && request.method === "GET") {
-      return handleMe(request, env);
-    }
-
-    if (url.pathname === "/api/auth/logout" && request.method === "POST") {
-      return handleLogout(request, env, url);
-    }
-
-    if (url.pathname.startsWith("/api/shifts") || url.pathname.startsWith("/api/admin/tasks") ||
-      url.pathname.startsWith("/api/admin/shifts/") || url.pathname === "/api/admin/volunteers") {
-      const schedulingResponse = await handleSchedulingRequest(request, env, url);
-      if (schedulingResponse) return schedulingResponse;
-    }
-
-    // R13: volunteer roster, announcements, Google Sheets export
-    if (url.pathname.startsWith("/api/admin/volunteer-roster")) {
-      const rosterResponse = await handleRosterRequest(request, env, url);
-      if (rosterResponse) return rosterResponse;
-    }
-    if (url.pathname === "/api/announcements" || url.pathname === "/api/public/announcements" || url.pathname.startsWith("/api/admin/announcements")) {
-      const announcementResponse = await handleAnnouncementRequest(request, env, url);
-      if (announcementResponse) return announcementResponse;
-    }
-    // R17: problem reports from the page footer (public form) and the super admin's list
-    if (url.pathname === "/api/issue-reports" || url.pathname.startsWith("/api/admin/issue-reports")) {
-      const issueResponse = await handleIssueRequest(request, env, url);
-      if (issueResponse) return issueResponse;
-    }
-    if (url.pathname.startsWith("/api/admin/reports/")) {
-      const sheetsResponse = await handleSheetsRequest(request, env, url);
-      if (sheetsResponse) return sheetsResponse;
-    }
-
-    if (url.pathname.startsWith("/api/admin/accounts")) {
-      const accountsResponse = await handleAdminAccountsRequest(request, env, url);
-      if (accountsResponse) return accountsResponse;
-    }
-
-    if (url.pathname.startsWith("/api/applications") || url.pathname.startsWith("/api/admin/applications")) {
-      const applicationResponse = await handleApplicationRequest(request, env, url);
-      if (applicationResponse) return applicationResponse;
-    }
-
-    if (url.pathname.startsWith("/api/admin/drive/")) {
-      const driveResponse = await handleDriveRequest(request, env, url);
-      if (driveResponse) return driveResponse;
-    }
-
-    if (url.pathname.startsWith("/api/photos/") || url.pathname === "/api/admin/photos") {
-      const photoResponse = await handlePhotoRequest(request, env, url);
-      if (photoResponse) return photoResponse;
-    }
-
-    if (url.pathname.startsWith("/api/dev/")) {
-      const devResponse = await handleDevRequest(request, env, url);
-      if (devResponse) return devResponse;
-    }
-
-    if (url.pathname.startsWith("/api/")) {
-      return json({ error: "NOT_FOUND" }, 404);
-    }
-
-    return new Response("Not Found", { status: 404 });
   },
 };
+
+async function route(request: Request, env: Env, url: URL): Promise<Response> {
+  if (url.pathname === "/api/health" && request.method === "GET") {
+    return json({ status: "ok", service: "volunteer-flow-sync-api" });
+  }
+
+  if (url.pathname === "/api/auth/line/config" && request.method === "GET") {
+    return json({ configured: isLineConfigured(env) });
+  }
+
+  if (url.pathname === "/api/auth/line/diagnostics" && request.method === "GET") {
+    return json({
+      channelIdPresent: Boolean(env.LINE_LOGIN_CHANNEL_ID?.trim()),
+      channelSecretPresent: Boolean(env.LINE_LOGIN_CHANNEL_SECRET?.trim()),
+      callbackUrlPresent: Boolean(env.LINE_LOGIN_CALLBACK_URL?.trim()),
+      stateSecretPresent: Boolean(env.LINE_OAUTH_STATE_SECRET),
+      stateSecretLengthValid: (env.LINE_OAUTH_STATE_SECRET?.length ?? 0) >= 32,
+      configured: isLineConfigured(env),
+    });
+  }
+
+  if (url.pathname === "/api/auth/line/start" && request.method === "GET") {
+    return startLineLogin(request, env);
+  }
+
+  if (url.pathname === "/api/auth/line/callback" && request.method === "GET") {
+    return completeLineLogin(request, env);
+  }
+
+  if (url.pathname === "/api/me" && request.method === "GET") {
+    return handleMe(request, env);
+  }
+
+  if (url.pathname === "/api/auth/logout" && request.method === "POST") {
+    return handleLogout(request, env, url);
+  }
+
+  if (url.pathname.startsWith("/api/shifts") || url.pathname.startsWith("/api/admin/tasks") ||
+    url.pathname.startsWith("/api/admin/shifts/") || url.pathname === "/api/admin/volunteers") {
+    const schedulingResponse = await handleSchedulingRequest(request, env, url);
+    if (schedulingResponse) return schedulingResponse;
+  }
+
+  // R13: volunteer roster, announcements, Google Sheets export
+  if (url.pathname.startsWith("/api/admin/volunteer-roster")) {
+    const rosterResponse = await handleRosterRequest(request, env, url);
+    if (rosterResponse) return rosterResponse;
+  }
+  if (url.pathname === "/api/announcements" || url.pathname === "/api/public/announcements" || url.pathname.startsWith("/api/admin/announcements")) {
+    const announcementResponse = await handleAnnouncementRequest(request, env, url);
+    if (announcementResponse) return announcementResponse;
+  }
+  // R17: problem reports from the page footer (public form) and the super admin's list
+  if (url.pathname === "/api/issue-reports" || url.pathname.startsWith("/api/admin/issue-reports")) {
+    const issueResponse = await handleIssueRequest(request, env, url);
+    if (issueResponse) return issueResponse;
+  }
+  if (url.pathname.startsWith("/api/admin/reports/")) {
+    const sheetsResponse = await handleSheetsRequest(request, env, url);
+    if (sheetsResponse) return sheetsResponse;
+  }
+
+  if (url.pathname.startsWith("/api/admin/accounts")) {
+    const accountsResponse = await handleAdminAccountsRequest(request, env, url);
+    if (accountsResponse) return accountsResponse;
+  }
+
+  if (url.pathname.startsWith("/api/applications") || url.pathname.startsWith("/api/admin/applications")) {
+    const applicationResponse = await handleApplicationRequest(request, env, url);
+    if (applicationResponse) return applicationResponse;
+  }
+
+  if (url.pathname.startsWith("/api/admin/drive/")) {
+    const driveResponse = await handleDriveRequest(request, env, url);
+    if (driveResponse) return driveResponse;
+  }
+
+  if (url.pathname.startsWith("/api/photos/") || url.pathname === "/api/admin/photos") {
+    const photoResponse = await handlePhotoRequest(request, env, url);
+    if (photoResponse) return photoResponse;
+  }
+
+  if (url.pathname.startsWith("/api/dev/")) {
+    const devResponse = await handleDevRequest(request, env, url);
+    if (devResponse) return devResponse;
+  }
+
+  if (url.pathname.startsWith("/api/")) {
+    return json({ error: "NOT_FOUND" }, 404);
+  }
+
+  return new Response("Not Found", { status: 404 });
+}

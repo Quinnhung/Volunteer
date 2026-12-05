@@ -360,7 +360,7 @@ export default function App() {
             <label className="field">真實姓名
               <input className="input" type="text" maxLength={30} value={applicationName} onChange={event => setApplicationName(event.target.value)} />
             </label>
-            <p className="application-privacy">本平台僅蒐集您的真實姓名與 LINE 顯示名稱、LINE 帳號識別碼，用於確認志工身分、排班聯繫及服務紀錄，不會提供給第三方。資料保存在本平台的雲端資料庫，您可以隨時聯絡管理員查詢、更正或刪除您的資料。</p>
+            <p className="application-privacy">本平台蒐集您的真實姓名、LINE 顯示名稱與 LINE 帳號識別碼，以及您的班次登記、出勤與服務時數、上傳的照片與影片（檔名會加上您的志工編號），用於確認志工身分、排班聯繫、服務與活動紀錄，不會提供給第三方。資料保存在本平台使用的 Google 雲端資料庫，管理員可匯出到管理用的 Google 試算表與雲端硬碟。資料在本平台營運期間保存，停止使用本平台時將全部刪除；您可以隨時聯絡管理員查詢、更正或刪除您的資料。</p>
             <label className="check">
               <input type="checkbox" checked={applicationConsent} onChange={event => setApplicationConsent(event.target.checked)} />
               <span>我已閱讀並同意上述個人資料蒐集說明</span>

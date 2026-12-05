@@ -10,5 +10,21 @@
       "/api/*"
     ]
   },
-  "keep_vars": true
+  "keep_vars": true,
+  // R21: Workers Logs for the pilot. Cloudflare's invocation logs are off because they record full
+  // URLs (LINE sub values in admin paths, one-time login codes in callback query strings); the
+  // Worker writes its own line per API request instead (worker/requestLog.ts). Traces stay off
+  // because they would record Firestore and Google Drive request URLs.
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "redact_query_string": true,
+    "logs": {
+      "enabled": true,
+      "invocation_logs": false
+    },
+    "traces": {
+      "enabled": false
+    }
+  }
 }
