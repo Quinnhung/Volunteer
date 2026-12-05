@@ -3,7 +3,8 @@ import { getFirestoreContext } from "./gcp";
 import { FirestoreError, commit, fromFields, getDocument, listDocuments, toFields } from "./firestore";
 import { readSession, verifyCsrf } from "./session";
 
-export const CONSENT_VERSION = "2026-12-03-v1";
+// R21: bump whenever the notice text on the application form (src/App.tsx) changes.
+export const CONSENT_VERSION = "2026-12-05-v2";
 export const REAL_NAME_MAX = 30;
 
 const JSON_HEADERS = {
