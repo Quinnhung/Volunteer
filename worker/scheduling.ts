@@ -987,11 +987,29 @@ async function updateSlot(ctx: FirestoreContext, who: Who, shiftId: string, body
     ? await runQuery(ctx, "registrations", { filters: [{ field: "shiftId", op: "EQUAL", value: shiftId }], select: ["status", "startAt"], limit: 1000 })
     : [];
   const path = "shifts/" + shiftId;
-  return inTransaction(ctx, [path], (docs, now) => {
+  // R25: reopening a cancelled slot that still has sign-ups counts them against the task's total again, so the
+  // task and all its slots are read in the transaction to check the total
+  let extra: string[] = [];
+  if (input.status !== undefined && input.status !== "cancelled") {
+    const before = await getDocument(ctx, path);
+    const beforeValues = fromFields(before.fields);
+    if (before.exists && beforeValues.status === "cancelled" && num(beforeValues.registeredCount) > 0 && str(beforeValues.taskId)) {
+      extra = ["tasks/" + str(beforeValues.taskId), ...(await taskShiftPaths(ctx, str(beforeValues.taskId))).filter((p) => p !== path)];
+    }
+  }
+  return inTransaction(ctx, [path, ...extra], (docs, now) => {
     const doc = docs.get(path);
     if (!doc?.exists) return fail("NOT_FOUND", 404);
     const current = fromFields(doc.fields);
     if (!isFlexibleShift(current)) return fail("NOT_FLEXIBLE", 409);
+    if (current.status === "cancelled" && input.status !== undefined && input.status !== "cancelled" && num(current.registeredCount) > 0) {
+      const taskPath = "tasks/" + str(current.taskId);
+      // the slot was cancelled after the paths were chosen: ask to try again
+      if (extra[0] !== taskPath) return fail("SHIFT_CHANGED", 409);
+      const capacity = num(fromFields(docs.get(taskPath)?.fields).totalCapacity);
+      const total = taskActiveTotal(docs, extra.slice(1)) + num(current.registeredCount);
+      if (total > capacity) return fail("TASK_TOTAL_EXCEEDED", 409, { total, capacity, registeredCount: num(current.registeredCount) });
+    }
     const asDate = (value: unknown): Date | null => (timeMs(value) === null ? null : new Date(timeMs(value)!));
     const startAt = input.startAt ?? asDate(current.startAt)!;
     const endAt = input.endAt ?? asDate(current.endAt)!;
@@ -1241,11 +1259,15 @@ async function listShiftRegistrations(ctx: FirestoreContext, shiftId: string): P
   ]);
   if (!shift.exists) return fail("NOT_FOUND", 404);
   const shiftValues = fromFields(shift.fields);
+  // R25: show the current roster name (an admin may have corrected it after the sign-up); the saved name otherwise
+  const subs = [...new Set(regs.map((reg) => str(fromFields(reg.fields).volunteerSub)).filter(Boolean))];
+  const people = subs.length ? await batchGet(ctx, subs.map((sub) => "volunteers/" + sub)) : new Map();
   const order: Record<string, number> = { active: 0, waitlisted: 1, cancelled: 2 };
   const items = regs.map((reg) => {
     const v = fromFields(reg.fields);
+    const current = str(fromFields(people.get("volunteers/" + str(v.volunteerSub))?.fields).realName);
     return {
-      volunteerId: str(v.volunteerSub), realName: str(v.realName), status: str(v.status), source: str(v.source),
+      volunteerId: str(v.volunteerSub), realName: current || str(v.realName), status: str(v.status), source: str(v.source),
       registeredAt: v.registeredAt ?? null, waitlistedAt: v.waitlistedAt ?? null, cancelledAt: v.cancelledAt ?? null,
       attendance: v.status === "active" && (v.attendance === "present" || v.attendance === "absent") ? v.attendance : null,
       serviceHours: v.status === "active" && v.attendance === "present" && typeof v.serviceHours === "number" ? v.serviceHours : null,

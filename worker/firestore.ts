@@ -113,16 +113,24 @@ export async function getDocument(
   return { exists: true, fields: data.fields, updateTime: data.updateTime };
 }
 
+/** Every document of a collection. R25: follows nextPageToken (pages of 300, at most 20 pages) instead of
+ * stopping at the first 100 documents. */
 export async function listDocuments(
   ctx: FirestoreContext, collectionPath: string,
 ): Promise<Array<{ id: string; fields: Record<string, FsValue> | undefined }>> {
-  const response = await requestJson(
-    ctx, "listDocuments", pathUrl(ctx, collectionPath) + "?pageSize=100", { method: "GET" },
-  ) as { documents?: Array<{ name?: string; fields?: Record<string, FsValue> }> };
-  return (response.documents ?? []).map((doc) => ({
-    id: doc.name?.split("/").pop() ?? "",
-    fields: doc.fields,
-  }));
+  const out: Array<{ id: string; fields: Record<string, FsValue> | undefined }> = [];
+  let pageToken = "";
+  for (let page = 0; page < 20; page += 1) {
+    const params = new URLSearchParams({ pageSize: "300" });
+    if (pageToken) params.set("pageToken", pageToken);
+    const response = await requestJson(
+      ctx, "listDocuments", pathUrl(ctx, collectionPath) + "?" + params.toString(), { method: "GET" },
+    ) as { documents?: Array<{ name?: string; fields?: Record<string, FsValue> }>; nextPageToken?: string };
+    for (const doc of response.documents ?? []) out.push({ id: doc.name?.split("/").pop() ?? "", fields: doc.fields });
+    pageToken = response.nextPageToken ?? "";
+    if (!pageToken) break;
+  }
+  return out;
 }
 
 export async function commit(

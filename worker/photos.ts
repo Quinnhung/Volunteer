@@ -23,6 +23,8 @@ type Meta = Record<string, string | number | boolean | Date | null>;
 type UploadDoc = Meta & { ownerSub?: string; driveSessionUriEncrypted?: string; fileName?: string; originalFileName?: string; uploaderCode?: string; uploaderName?: string; mimeType?: string; kind?: string; totalBytes?: number; uploadedBytes?: number; date?: string; folderId?: string; status?: string; expiresAt?: string; driveFileId?: string };
 const TYPES: Record<string, { kind: "photo" | "video"; mimeType: string }> = {
   ".jpg": { kind: "photo", mimeType: "image/jpeg" }, ".jpeg": { kind: "photo", mimeType: "image/jpeg" },
+  // R25: some Android gallery apps name JPEG files .jfif; the first chunk is still checked for the JPEG header
+  ".jfif": { kind: "photo", mimeType: "image/jpeg" },
   ".png": { kind: "photo", mimeType: "image/png" }, ".heic": { kind: "photo", mimeType: "image/heic" },
   ".heif": { kind: "photo", mimeType: "image/heif" }, ".mp4": { kind: "video", mimeType: "video/mp4" },
   ".mov": { kind: "video", mimeType: "video/quicktime" },
