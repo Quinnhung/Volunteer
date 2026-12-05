@@ -1,0 +1,238 @@
+# 操作手冊（OPERATIONS）
+
+- 更新日期：2026-12-05
+- 給專案擁有者（超級管理員）與接手的開發者。各輪測試結果見 [TEST_RECORD](TEST_RECORD.md)；舊的 Phase 0 手冊原文在 [archive/PHASE0_RUNBOOK.md](archive/PHASE0_RUNBOOK.md)。
+- 截圖或貼到對話前，請先遮住所有 Secret、Token 與金鑰。
+
+## 1. 系統一覽
+
+| 項目 | 內容 |
+|---|---|
+| 網站 | https://volunteer-flow-sync.q-7e3.workers.dev |
+| 原始碼 | GitHub `Quinnhung/Volunteer`，正式分支 `main` |
+| 執行環境 | Cloudflare Worker `volunteer-flow-sync`（同一個 Worker 提供網頁與 `/api/*`） |
+| 資料庫 | Firebase／Google Cloud 專案 `volunteer-flow-sync`，Firestore `(default)`，asia-east1 |
+| 照片與報表 | 超級管理員的 Google 帳號 My Drive：資料夾「Volunteer Flow Sync 照片」，試算表「Volunteer Flow Sync 資料」在同一資料夾 |
+| 登入 | LINE Login Channel（與既有 Messaging API Channel 同一個 Provider） |
+
+## 2. 本機開發與測試
+
+需求：Node.js 22.12.0 以上、npm 10 以上。
+
+```bash
+npm ci                     # 依 package-lock.json 安裝
+cp .env.example .dev.vars  # 本機才需要，填入測試用值，不要提交
+npm run dev                # http://localhost:5173
+npm test                   # 模擬測試（不需網路與帳號），見 TEST_RECORD
+npm run build              # typecheck + 建置
+npx wrangler deploy --dry-run
+```
+
+修改依賴時，`package.json` 與 `package-lock.json` 必須在同一個 commit 更新（D-013）。
+
+## 3. 部署
+
+- Cloudflare Workers Builds 連接 GitHub，`main` 有新 commit 就自動部署：依 lockfile 安裝（npm ci）→ `npm run build` → `npx wrangler deploy`，Root directory 為 `/`。
+- 合併 PR 後，到 Cloudflare 主控台 →「Workers 和 Pages」→ `volunteer-flow-sync` →「部署」確認最新一筆成功。
+- 功能一律在功能分支開發，經 Draft PR 與 Claude 複查後，由專案擁有者以「Create a merge commit」合併並刪除分支；不直接 commit 到 `main`（唯一例外是專案擁有者上傳 `claude/` 的暫用檔）。
+- `wrangler.jsonc` 設有 `keep_vars: true`，部署時保留主控台設定的變數（D-010）。
+
+## 4. Cloudflare 變數
+
+位置：Cloudflare 主控台 →「Workers 和 Pages」→ `volunteer-flow-sync` →「設定」→「變數和祕密」（英文介面為 Variables and Secrets）。名稱必須完全一致。
+
+| 名稱 | 類型 | 用途 |
+|---|---|---|
+| `LINE_LOGIN_CHANNEL_ID` | 文字 | LINE Login Channel ID |
+| `LINE_LOGIN_CHANNEL_SECRET` | 祕密 | LINE Login Channel Secret |
+| `LINE_LOGIN_CALLBACK_URL` | 文字 | `https://<網站網址>/api/auth/line/callback` |
+| `LINE_OAUTH_STATE_SECRET` | 祕密 | 登入 state Cookie 簽章，獨立隨機值至少 32 字元 |
+| `SESSION_HASH_SECRET` | 祕密 | Session 雜湊與 CSRF Token，獨立隨機值至少 32 字元 |
+| `GCP_SERVICE_ACCOUNT_JSON` | 祕密 | Worker 服務帳號的完整金鑰 JSON（只有 Firestore 權限） |
+| `GOOGLE_OAUTH_CLIENT_ID` | 文字 | Google OAuth 用戶端 ID |
+| `GOOGLE_OAUTH_CLIENT_SECRET` | 祕密 | Google OAuth 用戶端密鑰 |
+| `GOOGLE_OAUTH_CALLBACK_URL` | 文字 | `https://<網站網址>/api/admin/drive/callback` |
+| `DRIVE_TOKEN_ENCRYPTION_KEY` | 祕密 | 32 bytes 隨機值的 base64，用於加密 Refresh Token 與上傳工作階段 |
+| `DRIVE_OWNER_EMAIL` | 文字 | 允許連線雲端硬碟的帳號（超級管理員的 Google 帳號） |
+| `DEV_ENDPOINTS_ENABLED` | 文字 | 測試端點開關，平時一定是 `false` |
+| `DEV_API_TOKEN` | 祕密 | 測試端點的 Token；只在開啟測試端點時使用 |
+
+產生隨機值：`openssl rand -base64 32`。各 Secret 不可共用。診斷：開啟 `/api/auth/line/diagnostics`，六項都應為 true（只回傳布林值）。
+
+## 5. 外部後台設定
+
+### LINE Developers
+- LINE Login Channel 啟用 Web App；Callback URL 登記網站的 `/api/auth/line/callback`（本機測試可另加 `http://localhost:5173/api/auth/line/callback`）。
+- scope：`openid profile`。
+- Channel 狀態必須是 **Published**；Developing 狀態只有 Channel 管理者與測試者能登入。
+
+### Google Cloud（專案 volunteer-flow-sync）
+- Firestore：Native mode、`(default)`、asia-east1；Security Rules 全部拒絕。
+- 服務帳號：Worker 服務帳號，只有 `roles/datastore.user`；金鑰只放在 Cloudflare 的 `GCP_SERVICE_ACCOUNT_JSON`。
+- 已啟用 API：Google Drive API、Google Sheets API。
+- OAuth 同意畫面：Internal；Web 應用程式 OAuth 用戶端，已授權的重新導向 URI 為網站的 `/api/admin/drive/callback`。
+
+### 雲端硬碟連線
+1. 用超級管理員帳號登入網站 →「系統設定」→ 雲端硬碟區塊 →「連線」。
+2. 在 Google 畫面選 `DRIVE_OWNER_EMAIL` 指定的帳號並同意。
+3. 回到「系統設定」顯示已連線與資料夾名稱即完成；之後照片與報表都用這個連線。
+4. 狀態變成「需要重新連線」時，重做第 1～3 步，會沿用原本的資料夾。
+
+## 6. 超級管理員手動初始化（只在重建時需要）
+
+第一位超級管理員已於 2026-12-03 建立。只有在重建資料庫時才需要：
+
+1. 專案擁有者先用 LINE 登入一次，讓 `users` 產生自己的文件。
+2. Firebase 主控台 →「Firestore Database」→「資料」→ 根層「新增集合」，集合 ID `admins`（根層，不是在 users 底下）。
+3. 文件 ID 用 `users` 裡自己的文件 ID，欄位：`lineSub`（string，同文件 ID）、`role`（string，`super_admin`）、`status`（string，`active`）、`grantedAt`（timestamp）、`grantedBy`（string，`manual-console`）。值不要加引號。
+4. 根層建立 `system` 集合，文件 ID `bootstrap`，欄位 `completedAt`（timestamp）、`completedBySub`（string，自己的文件 ID）。
+5. 回網站重新整理，身分顯示「超級管理員」。
+
+## 7. Worker 記錄
+
+封測期間用來查錯誤（D-056）。
+
+- 位置：Cloudflare 主控台 →「Workers 和 Pages」→ `volunteer-flow-sync` → 上方「Observability」分頁（中文介面可能顯示為「可觀察性」）→ 事件／記錄。保留 7 天。
+- 每個 API 請求一行，例如：`{"method":"POST","path":"/api/shifts/:id/register","status":409,"error":"SHIFT_FULL","ms":85}`。
+- 常見代碼：`SHIFT_FULL`／`TASK_FULL`（額滿，正常）、`SIGNUP_NOT_OPEN`、`SIGNUP_CLOSED`、`CANCEL_DEADLINE_PASSED`（時間限制，正常）、`BUSY_TRY_AGAIN`（同時太多人，重試即可；常出現再回報）、`LOGIN_REQUIRED`（未登入或登入過期）、`FORBIDDEN`（沒有權限）、`CONSENT_VERSION_CHANGED`（申請者填寫時個資告知剛改過，重新勾選即可）。
+- 要處理的：status 500 以上，或代碼是 `UNCAUGHT`、結尾是 `_INTERNAL_ERROR`、`_FAILED`、`FIRESTORE_ERROR`、`DRIVE_STORAGE_FULL`、`DRIVE_REAUTH_REQUIRED`。把那一行（時間、path、status、error）貼給 Claude 即可，不需要截整個畫面。
+- 抽查內容（每週一次）：隨機看幾行，`path` 只應有英文單字與 `:id`；不應出現 U 開頭的長串英數字（LINE sub）、`code=`、`state=`、姓名或 Email。發現就停止截圖並告訴 Claude。
+- 記錄不含是誰操作；要追查人時在 Firebase 主控台看 `auditLogs`。
+
+## 8. 封測流程
+
+約 5 位志工、約一週；管理員只有專案擁有者（D-054）。
+
+### 8.1 開始前
+1. 確認 R21、R22 已合併並部署成功；在「網站設定」確認網站名稱、首頁文字、聯絡方式與個資告知是要給志工看的內容（第 13 節），之後封測期間不再修改，以免畫面變動影響測試判斷。
+2. 「公告管理」新增置頂、志工限定公告，說明封測資料會在正式上線前清除，以及照片只上傳不含人物或個資的內容。範例：
+   > 【封測說明】這一週是網站封測，登記、時數、上傳的照片都是測試資料，正式上線前會全部清除（志工資格會保留）。上傳照片請用風景等不含人物或個資的內容。遇到問題請按頁面最下方的「問題回報」，或在群組告訴我。
+3. 建立模擬任務（名稱都加「【測試】」）：
+   - **固定班次任務**：
+     - 班次 A：封測第 2～3 天開始，名額 5——讓大家先登記，時間過後標出席、看時數。
+     - 班次 B：名額 1——測額滿、候補、遞補。
+     - 班次 C：3～4 天後開始——測開始前 24 小時內不能自行取消。
+   - **彈性時段任務**：上班日上午、下午兩個時段（例如 08:30～12:00、13:30～17:00），合計名額 3，每個時段上限 1——測合計名額、時段上限、修改開始時間。
+4. 建立臨時 LINE 群組；在任務管理用「LINE 宣傳（多個任務）」勾選兩個測試任務，複製貼到群組。
+5. 請志工用 LINE 開連結（LINE 內建瀏覽器可用）→ 登入 → 送出志工申請；在「志工名冊」核准並填志工編號。
+
+### 8.2 期間每天
+- 選單「志工名冊」旁的數字：有待審核就處理。
+- 選單「系統設定」旁的數字：看問題回報，依第 9 節 D 分類。
+- 遞補、代排、取消登記、改開始時間後，在群組告知當事人（系統不會通知）。
+- 班次開始後在名單標出席；看名冊、我的班表、報表三邊的時數是否一致。
+- Worker 記錄有沒有 500 或 UNCAUGHT（第 7 節）。
+
+### 8.3 每週
+- 「報表」→「立即同步」一次，作為快照（Firestore 沒有正式備份）。
+- 抽查 Worker 記錄內容（第 7 節）。
+
+## 9. 封測檢核表
+
+### A 志工端（每位志工都要能自己完成）
+- [ ] 用 LINE 內建瀏覽器登入
+- [ ] 送出申請，核准後看到志工功能
+- [ ] 登記固定班次，並在開始前 24 小時以前取消
+- [ ] 登記彈性時段、選開始時間，再修改開始時間
+- [ ] 額滿時加入候補
+- [ ] 上傳照片與短影片，並在清單看到
+- [ ] 看到公告
+- [ ] 在「我的班表」看到出席與時數
+- [ ] 送出問題回報
+
+### B 管理端
+- [ ] 審核並填志工編號
+- [ ] 建立固定與彈性任務（含批次）
+- [ ] LINE 宣傳文的連結可以登記
+- [ ] 遞補、代排、改開始時間
+- [ ] 標出席（預設取最高時數，可改）
+- [ ] 同步報表，且與網站一致
+- [ ] 關閉封存與一鍵封存
+- [ ] 處理問題回報
+- [ ] 修改網站設定，並確認首頁、選單、個資告知正確顯示
+
+### C 資料正確性（任一項不通過就不上線）
+- [ ] 名額不超收：彈性時段合計、時段上限、固定班次
+- [ ] 時數與出席次數在志工名冊、我的班表、報表三邊一致
+- [ ] 志工看不到他人的資料、他人的照片清單與管理功能
+- [ ] 上傳不遺失，中斷後可續傳
+
+### D 回饋處理
+- [ ] 每則意見都分成「上線前必修／上線後再改／不改」
+- [ ] 必修項目已修正並重測
+
+### 判斷原則
+- A、C 全部通過，且 D 的必修項目處理完，就可以上線。
+- 教過一次就會的操作問題不擋上線，但要加強說明（例如寫進置頂公告）。
+- 資料錯誤、權限問題、上傳遺失一律擋上線。
+- 無法判斷時把情況整理給 Claude。
+
+## 10. 上線前清空
+
+封測資料不保留（D-054）。依下列順序做，先在網站刪、再到 Firebase 刪，網站操作留下的紀錄才會一起清掉。
+
+1. **網站**：
+   - 「公告管理」：刪除所有公告（包含封測置頂公告）。
+   - 「系統設定」→ 問題回報：逐筆刪除。
+2. **雲端硬碟**：打開「Volunteer Flow Sync 照片」資料夾，把裡面所有日期資料夾（YYYY-MM-DD）移到垃圾桶；**保留**主資料夾本身與試算表「Volunteer Flow Sync 資料」。需要時再清空垃圾桶。
+3. **Firebase 主控台** →「Firestore Database」→「資料」：點集合名稱 → 該欄上方的「⋮」→「刪除集合」→ 輸入集合 ID 確認。刪除：
+   - `tasks`、`shifts`、`registrations`
+   - `photoUploads`、`driveFolders`（與第 2 步同一次做）
+   - `auditLogs`
+   - 建議一併刪除：`driveUploadSessions`（封測的上傳工作階段）、`issueReportLimits`（問題回報次數計數）、`_poc_` 開頭的測試集合
+   - **不要刪**：`users`、`volunteers`、`volunteerApplications`、`admins`、`sessions`、`system`（含網站設定）、`systemIntegrations`、`privacyNotices`（個資告知各版本全文，申請紀錄的同意版本要對得上）（封測志工的志工資格沿用到正式上線）
+4. **網站**：「報表」→「立即同步」一次，讓試算表也變成正式上線的起點。
+5. **檢查**：任務管理沒有任務；志工名冊的志工都在、出席與時數為 0；「我的班表」與上傳清單是空的；首頁沒有封測公告。
+
+## 11. 上線檢查
+
+- [ ] 第 9 節判斷可以上線，第 10 節清空完成。
+- [ ] Cloudflare 變數 `DEV_ENDPOINTS_ENABLED` 為 `false`。
+- [ ] LINE Login Channel 為 Published。
+- [ ] 「系統設定」的雲端硬碟顯示已連線。
+- [ ] 「網站設定」：網站名稱、單位名稱、頁尾文字（例如拿掉「試營運」）、聯絡方式都是正式內容；個資告知為正式版本。
+- [ ] Worker 記錄抽查沒有 LINE sub、登入參數或姓名（第 7 節）。
+- [ ] [SECURITY](SECURITY.md) 第 12 節全部勾選。
+- [ ] 若改用正式網域：LINE Callback URL、Google OAuth 重新導向 URI、Cloudflare 的 `LINE_LOGIN_CALLBACK_URL` 與 `GOOGLE_OAUTH_CALLBACK_URL` 都要一起改，改完重測登入與雲端硬碟連線。
+- [ ] （選擇）發一則正式上線公告。
+
+## 12. 個人資料刪除要求
+
+網站沒有刪除個人資料的功能（D-055）。收到志工要求時：
+
+1. 先在網站處理：把他目前登記中或候補中的班次在名單上「取消登記」（直接刪資料庫的登記會讓班次人數不準）；在志工名冊「註銷志工資格」。
+2. Firebase 主控台找出他的 LINE sub：`volunteerApplications` 依 `realName` 篩選，文件 ID 就是 LINE sub。
+3. 刪除文件：`users/{sub}`、`volunteerApplications/{sub}`；`registrations`、`photoUploads`、`sessions`、`issueReports` 依 `volunteerSub`／`uploadedBy`／`userSub`／`reporterSub` 篩選後刪除。
+4. 雲端硬碟刪除檔名結尾是他識別碼的照片與影片。
+5. 之後同步一次試算表。
+
+停止使用網站時，刪除整個 Firestore 資料庫、雲端硬碟資料夾與試算表即可。
+
+## 13. 網站設定
+
+超級管理員選單的「網站設定」（D-058、D-059）。每個欄位下方顯示預設值；留空就用預設。
+
+1. **品牌**：網站名稱（16 字）、副標或英文名稱（40 字，可勾「不顯示」）、單位名稱（30 字）、標誌字（1～2 字）。
+2. **主題色**：點一組配色。森林綠是原本的配色。
+3. **首頁**：導語、「第一次使用」說明、三個特色的標題與說明、頁尾文字、聯絡方式（電話、LINE 官方帳號、Email）。聯絡方式會**公開**顯示在首頁與每頁最下方，只填可以公開的內容。按「預覽首頁」可以先看效果（還沒儲存）。
+4. **功能表名稱**：10 個分頁與 3 個群組的名稱（各 8 字）。網站裡提到這些名稱的說明會跟著改，但本手冊與給志工的說明仍用預設名稱。
+5. 前四區改好後按最下方的「**儲存網站設定**」。標紅色的欄位要先修正。儲存後你的畫面立即套用；其他人約 1 分鐘內更新（已開著的頁面重新整理後生效）。
+6. **個資告知**：在編輯器修改後按「儲存並產生新版本」。每次儲存都會產生新版本（例如 `2026-12-06-v3`）並保留全文，可在下方「歷史版本」查看。已經同意的人不需要重新同意；但若要**增加蒐集的資料或改變用途**，可能需要請已同意的人重新同意，修改前先確認。「恢復預設文字」會把內建文字放回編輯器，儲存後同樣產生新版本。
+7. 修改紀錄：頁面上方顯示最後修改的時間與人；每次儲存也寫入 auditLogs（`site_settings_update`、`privacy_notice_update`）。
+
+注意：
+- 瀏覽器分頁標題第一次開網站時會先顯示「Volunteer Flow Sync｜志工服務平台」，載入後換成設定的名稱；用 LINE 分享網址時的預覽標題目前固定是這個（之後再評估）。
+- 雲端硬碟資料夾「Volunteer Flow Sync 照片」與試算表「Volunteer Flow Sync 資料」的名稱不跟著改。
+
+## 14. 新單位建置（一個單位一套部署）
+
+每個單位各自一套：網站（Cloudflare Worker）、資料庫（Firebase 專案）、LINE Login Channel、超級管理員的 Google 雲端硬碟。程式碼相同，不需要修改。
+
+1. **原始碼**：把 GitHub repo 複製（fork 或匯入）到該單位的 GitHub 帳號。
+2. **Firebase／Google Cloud**：建立新專案，照第 5 節建立 Firestore（Native、asia-east1、Rules 全部拒絕）、Worker 服務帳號與金鑰、啟用 Drive 與 Sheets API、OAuth 同意畫面與 OAuth 用戶端。
+3. **LINE Developers**：建立 LINE Login Channel，Callback URL 為新網站的 `/api/auth/line/callback`，狀態改為 Published。
+4. **Cloudflare**：Workers 和 Pages → 建立 → 連接該單位的 GitHub repo，正式分支 `main`；Worker 名稱若不同，記得改 `wrangler.jsonc` 的 `name`。照第 4 節設定所有變數（Secret 全部重新產生，不要沿用其他單位的值）。
+5. **第一位超級管理員**：照第 6 節在 Firebase 主控台建立。
+6. **網站設定**：用超級管理員登入 →「網站設定」填網站名稱、單位名稱、標誌字、配色、首頁文字、聯絡方式；確認個資告知內容符合該單位（例如資料保存方式），儲存。
+7. **雲端硬碟**：「系統設定」→ 連線雲端硬碟（第 5 節）。
+8. 照 [TEST_RECORD](TEST_RECORD.md) 最新一節與第 11 節做一次上線檢查。
