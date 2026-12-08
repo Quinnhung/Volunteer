@@ -2,7 +2,8 @@ import type { Env } from "./env";
 import { getFirestoreContext } from "./gcp";
 import { FirestoreError, commit, fromFields, getDocument, listDocuments, toFields } from "./firestore";
 import { readSession, verifyCsrf } from "./session";
-import { SETTINGS_PATH, privacyOf } from "./siteSettings";
+import { SETTINGS_PATH, gateClosedOf, privacyOf } from "./siteSettings";
+import { boundInvite, useBoundInvite } from "./invites";
 import { DEFAULT_PRIVACY_VERSION } from "../src/siteConfig";
 
 // R22: the privacy notice is edited in 網站設定 and every change gets a new version (worker/siteSettings.ts).
@@ -86,15 +87,19 @@ async function getMyApplication(
   ctx: { projectId: string; token: string },
   userSub: string,
 ): Promise<Response> {
-  const [doc, settings] = await Promise.all([
+  const [doc, settings, invite] = await Promise.all([
     getDocument(ctx, "volunteerApplications/" + userSub),
     getDocument(ctx, SETTINGS_PATH),
+    boundInvite(ctx, userSub),
   ]);
   // R22: the notice to show on the form, with its version (sent back when the applicant agrees)
-  const notice = privacyOf(fromFields(settings.fields));
+  const settingValues = fromFields(settings.fields);
+  const notice = privacyOf(settingValues);
   const consent = { version: notice.version, html: notice.html };
+  // R32: whether the form can be sent (gate closed and no invitation: no) and whether it is approved at once
+  const access = { gateClosed: gateClosedOf(settingValues), invited: invite !== null };
   if (!doc.exists) {
-    return json({ status: "none", realName: null, appliedAt: null, rejectedCount: 0, lastRejectedAt: null, consent });
+    return json({ status: "none", realName: null, appliedAt: null, rejectedCount: 0, lastRejectedAt: null, consent, ...access });
   }
   const values = fromFields(doc.fields);
   return json({
@@ -104,6 +109,7 @@ async function getMyApplication(
     rejectedCount: typeof values.rejectedCount === "number" ? values.rejectedCount : 0,
     lastRejectedAt: values.lastRejectedAt ?? null,
     consent,
+    ...access,
   });
 }
 
@@ -122,9 +128,14 @@ async function submitApplication(
 
   // R22: the applicant agrees to the version shown on their form. A page opened before R22 sends no version; it
   // showed the built-in text. If the notice changed in between, they are asked to read the new one first.
-  const notice = privacyOf(fromFields((await getDocument(ctx, SETTINGS_PATH)).fields));
+  const [settings, user] = await Promise.all([getDocument(ctx, SETTINGS_PATH), getDocument(ctx, "users/" + userSub)]);
+  const invite = await boundInvite(ctx, userSub, user.fields ?? {});
+  const settingValues = fromFields(settings.fields);
+  const notice = privacyOf(settingValues);
   const agreedTo = typeof body.consentVersion === "string" ? body.consentVersion : DEFAULT_PRIVACY_VERSION;
   if (agreedTo !== notice.version) return json({ error: "CONSENT_VERSION_CHANGED", consentVersion: notice.version }, 409);
+  // R32 (D-073): while the gate is closed only invited people may apply
+  if (gateClosedOf(settingValues) && !invite) return json({ error: "MEMBER_GATE_CLOSED" }, 403);
 
   const volunteer = await getDocument(ctx, "volunteers/" + userSub);
   if (volunteer.exists) {
@@ -141,7 +152,6 @@ async function submitApplication(
   // R18: a revoked volunteer ("註銷志工資格") may apply again, like a rejected applicant
   if (application.exists && oldValues.status !== "rejected" && oldValues.status !== "revoked") return json({ error: "APPLICATION_CHANGED" }, 409);
 
-  const user = await getDocument(ctx, "users/" + userSub);
   const userValues = fromFields(user.fields);
   const now = new Date();
   const rejectedCount = application.exists && typeof oldValues.rejectedCount === "number"
@@ -152,20 +162,25 @@ async function submitApplication(
     : oldValues.status === "revoked"
       ? (typeof oldValues.lastRejectedAt === "string" ? new Date(oldValues.lastRejectedAt) : null)
       : (typeof oldValues.reviewedAt === "string" ? new Date(oldValues.reviewedAt) : null);
+  const displayName = typeof userValues.displayName === "string" ? userValues.displayName : "";
+  // R32: an invited person is approved at once; the invitation is used up in the same commit
+  const inviteWrites = invite ? useBoundInvite(ctx, userSub, invite, now) : null;
+  const approvedBy = inviteWrites && invite && typeof invite.values.createdBy === "string" ? invite.values.createdBy : "";
   const writes: Array<Record<string, unknown>> = [
     {
       update: {
         name: documentName(ctx, "volunteerApplications/" + userSub),
         fields: toFields({
           lineSub: userSub,
-          displayName: typeof userValues.displayName === "string" ? userValues.displayName : "",
+          displayName,
           realName,
-          status: "pending",
+          status: inviteWrites ? "approved" : "pending",
           appliedAt: now,
           consentVersion: notice.version,
           consentedAt: now,
           rejectedCount,
           lastRejectedAt,
+          ...(inviteWrites ? { reviewedAt: now, reviewedBy: approvedBy, reviewNote: "邀請連結", viaInvite: true } : {}),
         }),
       },
       currentDocument: application.exists
@@ -186,9 +201,26 @@ async function submitApplication(
     },
   ];
 
+  if (inviteWrites) {
+    writes.push(
+      {
+        update: {
+          name: documentName(ctx, "volunteers/" + userSub),
+          fields: toFields({
+            lineSub: userSub, realName, displayName, status: "active",
+            approvedAt: now, approvedBy, viaInvite: true, updatedAt: now,
+          }),
+        },
+        // an old suspended record (R13～R17) was rejected above as ALREADY_VOLUNTEER; anything else is replaced
+        currentDocument: volunteer.exists && volunteer.updateTime ? { updateTime: volunteer.updateTime } : volunteer.exists ? { exists: true } : { exists: false },
+      },
+      ...inviteWrites,
+    );
+  }
+
   try {
     await commit(ctx, writes);
-    return json({ status: "pending" }, 201);
+    return json({ status: inviteWrites ? "approved" : "pending" }, 201);
   } catch (error) {
     if (isConflict(error)) return json({ error: "APPLICATION_CHANGED" }, 409);
     throw error;

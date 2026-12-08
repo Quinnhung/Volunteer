@@ -186,7 +186,7 @@ export async function batchGetInTransaction(
 export async function batchGet(
   ctx: FirestoreContext,
   paths: string[],
-): Promise<Map<string, { exists: boolean; fields: Record<string, FsValue> | undefined }>> {
+): Promise<Map<string, { exists: boolean; fields: Record<string, FsValue> | undefined; updateTime?: string }>> {
   const response = await requestJson(
     ctx,
     "batchGet",
@@ -198,20 +198,22 @@ export async function batchGet(
       }),
     },
   ) as Array<{
-    found?: { name?: string; fields?: Record<string, FsValue> };
+    found?: { name?: string; fields?: Record<string, FsValue>; updateTime?: string };
     missing?: string;
   }>;
 
+  // R32: updateTime is passed on, so a later write can use it as a precondition
   const docs = new Map<string, {
     exists: boolean;
     fields: Record<string, FsValue> | undefined;
+    updateTime?: string;
   }>();
   for (const item of response) {
     const name = item.found?.name ?? item.missing;
     if (!name) continue;
     const marker = name.indexOf("/documents/");
     const path = marker >= 0 ? name.slice(marker + "/documents/".length) : name;
-    docs.set(path, { exists: Boolean(item.found), fields: item.found?.fields });
+    docs.set(path, { exists: Boolean(item.found), fields: item.found?.fields, updateTime: item.found?.updateTime });
   }
   return docs;
 }

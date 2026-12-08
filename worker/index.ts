@@ -12,9 +12,10 @@ import { handleSheetsRequest } from "./sheets";
 import { handleBackupRequest, runAutoBackup } from "./backup";
 import { handleSiteSettingsRequest } from "./siteSettings";
 import { handleLineBotRequest } from "./line-bot";
+import { INVITE_TOKEN, decideLogin, handleInviteRequest, inviteHash, loginPaths } from "./invites";
 import { handleLogout, handleMe } from "./auth-api";
 import { getFirestoreContext } from "./gcp";
-import { batchGet, commit, toFields } from "./firestore";
+import { FirestoreError, batchGet, commit, toFields } from "./firestore";
 import { createSessionWrites, isSessionConfigured, sessionCookie } from "./session";
 import { errorCodeOf, logEntry } from "./requestLog";
 
@@ -23,6 +24,8 @@ interface OAuthState {
   nonce: string;
   codeVerifier: string;
   expiresAt: number;
+  /** R32: invitation token from "/?invite=", carried through LINE inside this signed, HttpOnly cookie */
+  invite?: string;
 }
 
 interface LineTokenResponse {
@@ -143,7 +146,8 @@ async function readOAuthStateCookie(
       typeof payload.state !== "string" ||
       typeof payload.nonce !== "string" ||
       typeof payload.codeVerifier !== "string" ||
-      typeof payload.expiresAt !== "number"
+      typeof payload.expiresAt !== "number" ||
+      (payload.invite !== undefined && (typeof payload.invite !== "string" || !INVITE_TOKEN.test(payload.invite)))
     ) {
       return null;
     }
@@ -214,6 +218,9 @@ async function startLineLogin(request: Request, env: Env): Promise<Response> {
     codeVerifier: randomToken(32),
     expiresAt: Date.now() + STATE_TTL_SECONDS * 1000,
   };
+  // R32: an invitation link logs in with "?invite=<token>"; a malformed one is ignored (plain login)
+  const invite = new URL(request.url).searchParams.get("invite");
+  if (invite && INVITE_TOKEN.test(invite)) state.invite = invite;
 
   const challenge = await createPkceChallenge(state.codeVerifier);
   const signedState = await signOAuthState(state, env.LINE_OAUTH_STATE_SECRET!);
@@ -339,44 +346,65 @@ async function completeLineLogin(request: Request, env: Env): Promise<Response> 
         ? claims.picture
         : "";
       const userPath = "users/" + userSub;
-      const userDocs = await batchGet(ctx, [userPath]);
-      const existingUser = userDocs.get(userPath);
-      const now = new Date();
+      const hash = savedState.invite ? await inviteHash(savedState.invite) : null;
+      // R32 (D-073): member gate and invitation. A second try re-reads everything when another login used the same
+      // invitation (or changed this person's records) at the same moment.
+      for (let attempt = 0; ; attempt += 1) {
+        const userDocs = await batchGet(ctx, [userPath, ...loginPaths(userSub, hash)]);
+        const existingUser = userDocs.get(userPath);
+        const now = new Date();
+        const decision = decideLogin(ctx, userDocs, userSub, hash, now);
+        if (!decision.allowed) {
+          // the gate is closed and this LINE account is not a member and has no usable invitation: nothing is stored
+          return new Response(null, {
+            status: 302,
+            headers: { Location: "/?login=closed", "Cache-Control": "no-store", "Set-Cookie": clearStateCookie() },
+          });
+        }
 
-      const userWrite: Record<string, unknown> = existingUser?.exists
-        ? {
-            update: {
-              name: "projects/" + ctx.projectId +
-                "/databases/(default)/documents/" + userPath,
-              fields: toFields({ displayName, pictureUrl, lastLoginAt: now }),
-            },
-            updateMask: { fieldPaths: ["displayName", "pictureUrl", "lastLoginAt"] },
-          }
-        : {
-            update: {
-              name: "projects/" + ctx.projectId +
-                "/databases/(default)/documents/" + userPath,
-              fields: toFields({
-                lineSub: userSub,
-                displayName,
-                pictureUrl,
-                createdAt: now,
-                lastLoginAt: now,
-              }),
-            },
-            currentDocument: { exists: false },
-          };
+        const userWrite: Record<string, unknown> = existingUser?.exists
+          ? {
+              update: {
+                name: "projects/" + ctx.projectId +
+                  "/databases/(default)/documents/" + userPath,
+                fields: toFields({ displayName, pictureUrl, lastLoginAt: now, ...decision.userFields }),
+              },
+              updateMask: { fieldPaths: ["displayName", "pictureUrl", "lastLoginAt", ...Object.keys(decision.userFields)] },
+            }
+          : {
+              update: {
+                name: "projects/" + ctx.projectId +
+                  "/databases/(default)/documents/" + userPath,
+                fields: toFields({
+                  lineSub: userSub,
+                  displayName,
+                  pictureUrl,
+                  createdAt: now,
+                  lastLoginAt: now,
+                  ...decision.userFields,
+                }),
+              },
+              currentDocument: { exists: false },
+            };
 
-      const session = await createSessionWrites(env, ctx, userSub);
-      await commit(ctx, [userWrite, session.write]);
+        const session = await createSessionWrites(env, ctx, userSub);
+        try {
+          await commit(ctx, [userWrite, session.write, ...decision.writes]);
+        } catch (error) {
+          const conflict = error instanceof FirestoreError &&
+            (error.grpcStatus === "FAILED_PRECONDITION" || error.grpcStatus === "ALREADY_EXISTS" || error.grpcStatus === "NOT_FOUND");
+          if (conflict && attempt === 0) continue;
+          throw error;
+        }
 
-      const headers = new Headers({
-        Location: "/",
-        "Cache-Control": "no-store",
-      });
-      headers.append("Set-Cookie", sessionCookie(session.sessionId));
-      headers.append("Set-Cookie", clearStateCookie());
-      return new Response(null, { status: 302, headers });
+        const headers = new Headers({
+          Location: "/" + (decision.joined ? "?joined=" + decision.joined : ""),
+          "Cache-Control": "no-store",
+        });
+        headers.append("Set-Cookie", sessionCookie(session.sessionId));
+        headers.append("Set-Cookie", clearStateCookie());
+        return new Response(null, { status: 302, headers });
+      }
     } catch {
       return htmlPage("登入服務暫時無法使用", "連線處理發生錯誤，請稍後重新嘗試。", 502);
     }
@@ -487,6 +515,12 @@ async function route(request: Request, env: Env, url: URL, exec?: ScheduledConte
   if (url.pathname.startsWith("/api/admin/reports/")) {
     const sheetsResponse = await handleSheetsRequest(request, env, url);
     if (sheetsResponse) return sheetsResponse;
+  }
+
+  // R32: invitation links (admins) and checking a link (public)
+  if (url.pathname === "/api/invites/check" || url.pathname === "/api/admin/invites" || url.pathname.startsWith("/api/admin/invites/")) {
+    const inviteResponse = await handleInviteRequest(request, env, url);
+    if (inviteResponse) return inviteResponse;
   }
 
   if (url.pathname.startsWith("/api/admin/accounts")) {

@@ -1,6 +1,6 @@
 # 系統架構（ARCHITECTURE）
 
-- 更新日期：2026-12-05
+- 更新日期：2026-12-08（R32）
 
 ## 1. 架構
 
@@ -42,7 +42,7 @@ Cloudflare Worker  volunteer-flow-sync
 
 | 檔案 | 負責 |
 |---|---|
-| `index.ts` | 路由、LINE 登入 start／callback、請求記錄 |
+| `index.ts` | 路由、LINE 登入 start／callback（含新成員門禁判斷與邀請連結，R32）、請求記錄 |
 | `session.ts`、`auth-api.ts` | Session 建立與驗證、`/api/me`、登出 |
 | `access.ts` | 取得登入者角色、Origin／CSRF 檢查、共用 auditLogs 寫入 |
 | `applications.ts` | 志工申請與審核 |
@@ -55,14 +55,15 @@ Cloudflare Worker  volunteer-flow-sync
 | `sheets.ts` | 試算表同步 |
 | `line-bot.ts` | LINE 機器人 webhook、指令解析（中文與英文別名）、群組綁定、Flex Message 卡片、管理員 /待辦 與 /查志工、超級管理員狀態面板（R26、R28）；查詢沿用 `scheduling.ts`、`announcements.ts`、`backup.ts` 的同一套計算 |
 | `backup.ts` | 系統紀錄試算表、JSON 備份（手動分批、每週排程）（R24） |
-| `siteSettings.ts` | 網站設定（公開讀取、超級管理員修改）、個資告知版本 |
+| `siteSettings.ts` | 網站設定（公開讀取、超級管理員修改）、個資告知版本、新成員門禁開關（R32） |
+| `invites.ts` | 一次性邀請連結（產生、清單、撤銷、公開檢查）、登入時的門禁與邀請判斷、受邀志工送出申請時用掉邀請（R32，D-073） |
 | `kv.ts` | Workers KV 讀寫（失敗時當作沒有快取） |
 | `requestLog.ts` | 不含個資的請求記錄 |
 | `dev-poc.ts` | 受保護的測試端點（平時關閉） |
 
 ## 4. 主要流程
 
-- **登入**：Worker 產生 state、nonce、PKCE，導向 LINE；callback 驗證後建立 Session（Firestore 只存雜湊），Cookie 為 `__Host-vfs_session`。角色每次請求重新從 Firestore 判斷。
+- **登入**：Worker 產生 state、nonce、PKCE，導向 LINE；callback 驗證後建立 Session（Firestore 只存雜湊），Cookie 為 `__Host-vfs_session`。角色每次請求重新從 Firestore 判斷。R32：邀請連結的隨機碼放在同一個簽章 Cookie 經過 LINE；callback 一次讀取門禁、此人的管理員／志工／申請文件與邀請，門禁關閉且不是成員又沒有可用邀請時不建立 Session；綁定或使用邀請與建立 Session 在同一次寫入（`invites.ts` 的 decideLogin）。
 - **登記**：Firestore transaction 讀取班次、任務、登記與志工文件，檢查後一起寫入；衝突自動重試最多 4 次。彈性時段另讀取同任務所有時段檢查合計名額。
 - **照片上傳**：瀏覽器以 8 MiB 分段送到 Worker，Worker 用超級管理員的 OAuth 轉送到 Drive Resumable Upload；上傳工作階段網址加密存在 Firestore，不給瀏覽器。中斷後瀏覽器以 localStorage 記住的 uploadId 續傳。
 - **報表**：管理員按同步，Worker 讀取 Firestore，用同一個 Drive 授權寫入「報表」資料夾裡的試算表。

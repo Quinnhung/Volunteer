@@ -21,6 +21,9 @@ import type { SiteSettings } from "../src/siteConfig";
 // - POST /api/admin/site-settings/privacy: super admin. A changed privacy notice (HTML, cleaned by the announcement
 //   sanitizer) becomes a new version; the full text of every version is kept in privacyNotices/{version}.
 // - GET /api/admin/site-settings/privacy/{version}: full text of one version.
+// - POST /api/admin/site-settings/member-gate: super admin (R32, D-073). {closed: true|false} closes or opens the door
+//   for new members. Stored as memberGate in the same document and shown to everyone through /api/public/site (the
+//   home page then says that only members can log in). The login itself always reads the document, not the copies.
 
 export const SETTINGS_PATH = "system/siteSettings";
 const KV_KEY = "public:site:v1";
@@ -36,6 +39,16 @@ function overridesOf(values: ReturnType<typeof fromFields>): Record<string, stri
   for (const field of TEXT_FIELDS) if (typeof values[field.key] === "string") result[field.key] = values[field.key] as string;
   if (typeof values.theme === "string") result.theme = values.theme;
   return result;
+}
+
+/** R32: is the door closed for new members (only members and invited people may log in)? */
+export function gateClosedOf(values: ReturnType<typeof fromFields>): boolean {
+  return values.memberGate === "closed";
+}
+
+/** What everyone sees: the display texts and colour set, plus the member gate (R32). */
+function publicOf(values: ReturnType<typeof fromFields>): SiteSettings {
+  return mergeSettings({ ...overridesOf(values), memberGate: gateClosedOf(values) ? "closed" : "open" });
 }
 
 export type PrivacyNotice = { version: string; seq: number; html: string; isDefault: boolean };
@@ -68,7 +81,7 @@ export async function publicSettings(env: Env, fresh: boolean): Promise<SiteSett
     }
   }
   const doc = await getDocument(await getFirestoreContext(env), SETTINGS_PATH);
-  const settings = mergeSettings(overridesOf(fromFields(doc.fields)));
+  const settings = publicOf(fromFields(doc.fields));
   cache = { at: Date.now(), settings };
   if (!fresh) await kvPutJson(env, KV_KEY, settings, KV_FILL_SECONDS);
   return settings;
@@ -150,10 +163,40 @@ async function saveSettings(env: Env, ctx: FirestoreContext, actor: string, body
     if (isConflict(error)) return fail("SITE_SETTINGS_CHANGED", 409);
     throw error;
   }
-  const settings = mergeSettings(fields);
+  // R32: the member gate is not part of this form; keep it as it is
+  const settings = mergeSettings({ ...fields, memberGate: gateClosedOf(fromFields(doc.fields)) ? "closed" : "open" });
   cache = { at: Date.now(), settings };
   await kvPutJson(env, KV_KEY, settings); // R23: kept until the next save
   return json({ ok: true, settings });
+}
+
+/** R32: close or open the door for new members (super admin). */
+async function saveMemberGate(env: Env, ctx: FirestoreContext, actor: string, body: Record<string, unknown>): Promise<Response> {
+  if (typeof body.closed !== "boolean") return fail("INVALID_REQUEST", 400);
+  const doc = await getDocument(ctx, SETTINGS_PATH);
+  const values = fromFields(doc.fields);
+  if (gateClosedOf(values) === body.closed) return json({ ok: true, changed: false, settings: publicOf(values) });
+  const now = new Date();
+  try {
+    await commit(ctx, [
+      {
+        update: {
+          name: docName(ctx, SETTINGS_PATH),
+          fields: toFields({ memberGate: body.closed ? "closed" : "open", memberGateUpdatedAt: now, memberGateUpdatedBy: actor }),
+        },
+        updateMask: { fieldPaths: ["memberGate", "memberGateUpdatedAt", "memberGateUpdatedBy"] },
+        currentDocument: precondition(doc),
+      },
+      auditWrite(ctx, actor, body.closed ? "member_gate_close" : "member_gate_open", SETTINGS_PATH, now),
+    ]);
+  } catch (error) {
+    if (isConflict(error)) return fail("SITE_SETTINGS_CHANGED", 409);
+    throw error;
+  }
+  const settings = publicOf({ ...values, memberGate: body.closed ? "closed" : "open" });
+  cache = { at: Date.now(), settings };
+  await kvPutJson(env, KV_KEY, settings);
+  return json({ ok: true, changed: true, settings });
 }
 
 async function savePrivacy(ctx: FirestoreContext, actor: string, body: Record<string, unknown>): Promise<Response> {
@@ -231,11 +274,12 @@ export async function handleSiteSettingsRequest(request: Request, env: Env, url:
   if (path !== "/api/admin/site-settings" && !path.startsWith("/api/admin/site-settings/")) return null;
   const versionMatch = path.match(/^\/api\/admin\/site-settings\/privacy\/([^/]+)$/);
   const isPrivacy = path === "/api/admin/site-settings/privacy";
+  const isGate = path === "/api/admin/site-settings/member-gate";
   const isMain = path === "/api/admin/site-settings";
-  if (!isMain && !isPrivacy && !versionMatch) return fail("NOT_FOUND", 404);
+  if (!isMain && !isPrivacy && !isGate && !versionMatch) return fail("NOT_FOUND", 404);
   if (versionMatch && !PRIVACY_VERSION_PATTERN.test(versionMatch[1])) return fail("NOT_FOUND", 404);
   const method = request.method;
-  if ((isPrivacy && method !== "POST") || (versionMatch && method !== "GET") || (isMain && method !== "GET" && method !== "POST")) {
+  if (((isPrivacy || isGate) && method !== "POST") || (versionMatch && method !== "GET") || (isMain && method !== "GET" && method !== "POST")) {
     return fail("METHOD_NOT_ALLOWED", 405);
   }
   try {
@@ -248,6 +292,7 @@ export async function handleSiteSettingsRequest(request: Request, env: Env, url:
     if (blocked) return blocked;
     const body = await readJson(request);
     if (!body) return fail("INVALID_JSON", 400);
+    if (isGate) return await saveMemberGate(env, ctx, caller.userSub, body);
     return isPrivacy ? await savePrivacy(ctx, caller.userSub, body) : await saveSettings(env, ctx, caller.userSub, body);
   } catch {
     return fail("SITE_INTERNAL_ERROR", 500);

@@ -80,6 +80,12 @@ export function snapTime(time: string, step: 30 | 60): string {
 }
 
 export const ERROR_TEXT: Record<string, string> = {
+  // R32: member gate and invitation links
+  MEMBER_GATE_CLOSED: "目前僅限受邀的新成員申請，請向管理員索取邀請連結",
+  INVITE_ADMIN_SUPER_ONLY: "只有超級管理員可以邀請或撤銷管理員",
+  INVALID_INVITE: "邀請內容不正確：有效時間只能選 24、48 或 72 小時，對象最多 30 字、職稱最多 20 字",
+  INVITE_NOT_ACTIVE: "這個邀請連結已經使用、過期或撤銷",
+  INVITE_CHANGED: "邀請連結剛被變更，請重新整理後再試",
   SHIFT_FULL: "名額已滿",
   // R31
   ASSIGN_FULL: "名額已滿。額滿時請讓志工候補；需要超額時請超級管理員代排",

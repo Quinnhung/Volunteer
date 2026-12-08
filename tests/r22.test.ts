@@ -149,7 +149,8 @@ const savePrivacy = (s: string, html: unknown) => J(post(s, "/api/admin/site-set
 clearSiteCache();
 let pub = await J(call("GET", "/api/public/site"));
 check("public: no login, 200, defaults", pub.status === 200 && JSON.stringify(pub.body.settings) === JSON.stringify(defaultSettings()), pub.body);
-check("public: only display texts and the colour set", JSON.stringify(Object.keys(pub.body.settings).sort()) === JSON.stringify([...TEXT_KEYS, "theme"].sort()) && Object.keys(pub.body).length === 1);
+// R32: plus the member gate ("open" / "closed"), which the home page shows
+check("public: only display texts, the colour set and the member gate", JSON.stringify(Object.keys(pub.body.settings).sort()) === JSON.stringify([...TEXT_KEYS, "theme", "memberGate"].sort()) && Object.keys(pub.body).length === 1);
 check("public: POST -> 405", (await call("POST", "/api/public/site", { Origin: ORIGIN }, "{}")).status === 405);
 
 // ================================================================ admin access
@@ -193,7 +194,7 @@ check("save: earlier fields not sent are removed (all fields are replaced)", d.l
 check("save: modifier, time and audit", d.updatedBy?.stringValue === SUPER && !!d.updatedAt?.timestampValue && audits("site_settings_update") === auditsBefore + 1);
 pub = await site(false);
 check("public: new values right away in the Worker that saved", pub.settings.siteName === "新店志工隊" && pub.settings.groupAdmin === "幹部" && pub.settings.theme === "harbor" && pub.settings.footer === "");
-check("public: still nothing but display texts", JSON.stringify(Object.keys(pub.settings).sort()) === JSON.stringify([...TEXT_KEYS, "theme"].sort()) &&
+check("public: still nothing but display texts", JSON.stringify(Object.keys(pub.settings).sort()) === JSON.stringify([...TEXT_KEYS, "theme", "memberGate"].sort()) &&
   !JSON.stringify(pub).includes(SUPER) && !("updatedBy" in pub.settings) && !("privacyHtml" in pub.settings));
 check("site name empty -> default (it cannot be hidden)", (await saveSite(SUPER, { siteName: "", subtitle: "" })).body.settings.siteName === "志工服務平台" &&
   settingsDoc().siteName === undefined && settingsDoc().subtitle?.stringValue === "");

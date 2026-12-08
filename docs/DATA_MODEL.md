@@ -1,6 +1,6 @@
 # Firestore 資料模型（DATA_MODEL）
 
-- 更新日期：2026-12-05
+- 更新日期：2026-12-08（R32）
 - 本文件寫的是目前實際使用的集合與欄位。變更經過見 [DECISIONS](DECISIONS.md)。
 
 ## 1. 設計原則
@@ -33,6 +33,7 @@
 | `system` | 初始化紀錄（bootstrap）、網站設定（siteSettings）、備份狀態（backupStatus，R24） |
 | `privacyNotices` | 個資告知每個版本的全文 |
 | `systemIntegrations` | 雲端硬碟連線（googleDrive）與試算表匯出狀態（googleSheetsExport） |
+| `invites` | 一次性邀請連結（R32，只存連結的雜湊） |
 | `issueReports` | 問題回報 |
 | `issueReportLimits` | 問題回報次數計數 |
 | `auditLogs` | 管理與敏感操作紀錄 |
@@ -48,6 +49,9 @@
 | pictureUrl | string | LINE 頭像網址（可空） |
 | createdAt | timestamp | 第一次登入時間 |
 | lastLoginAt | timestamp | 最近登入時間 |
+| inviteHash | string | 用志工邀請連結登入時，綁定的邀請文件 ID（R32，可選；送出申請時用來找邀請） |
+
+新成員門禁關閉時（R32），不是成員又沒有可用邀請的人登入會被擋下，不會建立這份文件。
 
 ### 3.2 volunteerApplications/{lineSub}
 
@@ -67,6 +71,7 @@
 | reviewNote | string | 拒絕原因（選填） |
 | revokedAt | timestamp | 志工資格被註銷的時間（可選） |
 | revokedBy | string | 註銷者 LINE sub；自己取消時為本人（可選） |
+| viaInvite | boolean | 用志工邀請連結送出、直接核准（R32，可選）；此時 reviewedBy 為產生連結的管理員、reviewNote 為「邀請連結」 |
 
 每個 LINE 帳號一份申請文件。被拒或被註銷後可重新申請，覆寫為新的 pending 申請並保留 rejectedCount。
 
@@ -84,6 +89,7 @@
 | suspendedAt / suspendedBy | timestamp / string | 舊的停權紀錄（可選） |
 | restoredAt / restoredBy | timestamp / string | 舊的恢復紀錄（可選） |
 | updatedAt | timestamp | 最近更新時間 |
+| viaInvite | boolean | 用志工邀請連結加入（R32，可選）；approvedBy 為產生連結的管理員 |
 
 核准時建立。「註銷志工資格」會刪除這份文件（志工編號一併刪除），該人不再列在名冊（D-046）。舊的 suspended 志工可在名冊「恢復」或「註銷志工資格」。
 
@@ -99,8 +105,9 @@
 | grantedBy | string | 授權者 LINE sub；手動建立為 `manual-console` |
 | revokedAt / revokedBy | timestamp / string | 停用時間與停用者 |
 | updatedAt | timestamp | 更新時間 |
+| viaInvite | boolean | 用管理員邀請連結成為管理員（R32，可選）；grantedBy 為產生連結的超級管理員 |
 
-super_admin 只能在 Firebase 主控台建立或調整。admin 由 super_admin 在「系統設定」指定或停用；停用時保留文件、status 改為 disabled。
+super_admin 只能在 Firebase 主控台建立或調整。admin 由 super_admin 在「系統設定」指定或停用，或由超級管理員的管理員邀請連結授予（停用過的會重新啟用）；停用時保留文件、status 改為 disabled。
 
 ### 3.5 tasks/{taskId}
 
@@ -272,6 +279,8 @@ Drive 上傳工作階段網址視為敏感資料，只在 Worker 使用，不回
 | updatedAt、updatedBy | timestamp、string | 上次儲存前四區的時間與超級管理員 LINE sub |
 | privacyVersion、privacySeq、privacyHtml | string、number、string | 目前的個資告知版本、序號與 HTML（沒有時用內建版本） |
 | privacyUpdatedAt、privacyUpdatedBy | timestamp、string | 上次修改個資告知的時間與人 |
+| memberGate | string | 新成員門禁（R32）：`closed`＝只限成員與受邀者登入；沒有這個欄位或 `open`＝開放。公開給首頁（/api/public/site），不在網站設定表單裡 |
+| memberGateUpdatedAt、memberGateUpdatedBy | timestamp、string | 上次切換門禁的時間與超級管理員 LINE sub |
 
 欄位名稱、字數上限與預設值在 `src/siteConfig.ts`。上線前清空時保留（在 `system` 集合裡）。
 
@@ -335,6 +344,24 @@ Drive 上傳工作階段網址視為敏感資料，只在 Worker 使用，不回
 
 Channel secret 與 access token 不在這裡（只在 Cloudflare 祕密）。這份文件和其他 systemIntegrations 一樣不放進備份。
 
+### 3.15b invites/{hash}（R32）
+
+一次性邀請連結（D-073）。文件 ID 是連結隨機碼（32 位元組亂數）的 SHA-256（64 個十六進位字元）；隨機碼本身不存。
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| role | string | volunteer / admin |
+| title | string | 管理員職稱（管理員邀請，選填，最多 20 字） |
+| note | string | 對象備註（選填，最多 30 字，例如姓名） |
+| status | string | active（未使用）/ bound（志工邀請已綁定登入的人，待送出申請）/ used / revoked；active 超過 expiresAt 即視為過期 |
+| createdBy、createdAt | string、timestamp | 產生的管理員 LINE sub 與時間 |
+| expiresAt | timestamp | 到期時間（產生後 24、48 或 72 小時）；綁定後不再過期 |
+| boundSub、boundAt | string、timestamp | 志工邀請綁定的 LINE sub 與時間 |
+| usedBy、usedAt | string、timestamp | 使用的人（管理員：登入時；志工：送出申請時）與時間 |
+| revokedBy、revokedAt | string、timestamp | 撤銷者與時間 |
+
+清單讀整個集合（不加條件），在 Worker 內排序與篩選（未完成的，與最近 30 天結束的）。不放進 JSON 備份與系統紀錄試算表；上線前清空時可一併刪除。
+
 ### 3.16 issueReports/{reportId}
 
 | 欄位 | 型別 | 說明 |
@@ -370,7 +397,7 @@ Channel secret 與 access token 不在這裡（只在 Cloudflare 祕密）。這
 | actorSub | string | 操作者 LINE sub |
 | target | string | 操作對象（文件路徑或 ID；部分操作才有） |
 | targetSub | string | 操作對象的 LINE sub（部分操作才有） |
-| targetName | string | 補充說明（可選）：photo_delete 記檔名與活動日期（紀錄已刪除）；registration_assign_over 記超額幾人（例如「班次超額 1 人」） |
+| targetName | string | 補充說明（可選）：photo_delete 記檔名與活動日期（紀錄已刪除）；registration_assign_over 記超額幾人（例如「班次超額 1 人」）；邀請連結的操作記角色與對象（例如「志工：王小明」「管理員（活動組長）」） |
 | createdAt | timestamp | 操作時間 |
 
 不記錄真實姓名、Token、完整個資或照片內容。目前沒有查閱介面，需要時在 Firebase 主控台查看。
@@ -386,6 +413,7 @@ Channel secret 與 access token 不在這裡（只在 Cloudflare 祕密）。這
 - photoUploads：uploadedBy（我上傳的檔案）；管理員清單不加條件，只讀列表需要的欄位
 - issueReports：不加條件
 - privacyNotices：不加條件（最多 100 筆，在 Worker 內依序號排序）
+- invites：不加條件（R32）；受邀志工送出申請時由 users 的 inviteHash 直接讀邀請文件，不用查詢
 - 報表同步與志工名冊會讀整個 tasks、shifts、registrations、volunteers、photoUploads 集合
 - R24 備份依文件名稱（`__name__`）排序、每頁 1,000 筆分頁讀取各集合；系統紀錄試算表讀各集合全部，以及 auditLogs 的 createdAt（大於等於 12 個月前）
 
@@ -399,13 +427,14 @@ Channel secret 與 access token 不在這裡（只在 Cloudflare 祕密）。這
 - 代排：與登記相同的名額檢查，記錄來源與管理員。
 - 彈性時段：登記、遞補、代排在同一個交易讀取該任務所有時段，合計名額與時段上限都要有空位。
 - 管理員的修改（審核、名冊、註銷、問題回報）以 Firestore `updateTime` 作為前置條件，避免同時操作互相覆寫。
+- 邀請連結（R32）：登入時綁定或使用邀請、授予管理員，與建立登入狀態在同一次寫入，邀請文件以 `updateTime` 為前置條件；兩人同時用同一個連結時只有一人成功，另一人重新讀取後再判斷一次。受邀志工送出申請時，申請、志工、邀請改為已使用與操作紀錄在同一次寫入。
 
 ## 6. 保存與刪除
 
 - 個人資料在網站營運期間保存，停止使用網站時全部刪除（D-055）。
 - 封測資料在正式上線前清空一次，範圍與步驟見 [操作手冊](OPERATIONS.md)（D-054）。`system`（含網站設定）與 `privacyNotices` 保留。
 - 網站沒有刪除個人資料的功能；個別刪除要求由專案擁有者依操作手冊處理。
-- R24 起每週日凌晨 3 點自動備份成 JSON（另可手動備份），存在超級管理員雲端硬碟的「系統紀錄與備份」資料夾，自動、手動各保留最近 4 份（D-064）。不含 sessions、systemIntegrations、issueReportLimits、driveUploadSessions 與 POC 測試集合。還原原則見操作手冊。
+- R24 起每週日凌晨 3 點自動備份成 JSON（另可手動備份），存在超級管理員雲端硬碟的「系統紀錄與備份」資料夾，自動、手動各保留最近 4 份（D-064）。不含 sessions、systemIntegrations、issueReportLimits、driveUploadSessions、invites（R32）與 POC 測試集合。還原原則見操作手冊。
 
 ## 7. Workers KV（快取，不是資料來源）
 

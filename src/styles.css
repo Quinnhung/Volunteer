@@ -765,3 +765,41 @@ textarea.input { min-height: 84px; resize: vertical; }
 .shift-pending { border-color: #f0c56c; box-shadow: inset 3px 0 0 #e7a520; }
 .shift-card { scroll-margin-top: 76px; }
 .tag-over { background: #fdecea; color: #9b2c22; } /* R31 */
+
+/* R32: member gate (系統設定) and invitation links (系統設定, 志工名冊) */
+.gate-status {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; padding: 12px 14px; border-radius: 12px;
+  border: 1px solid #cfe6d8; background: #f1faf4; overflow-wrap: anywhere;
+}
+.gate-status.gate-closed { border-color: #f0d9a8; background: #fffaf0; }
+.gate-status strong { color: #223b2c; font-size: 15px; }
+.invite-fold { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; padding: 10px 14px; border: 1px solid var(--brand-line); border-radius: 12px; background: var(--brand-faint); }
+.invite-toggle {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; padding: 4px 2px; border: 0; background: none;
+  color: var(--brand-ink); font: inherit; font-size: 15px; font-weight: 700; text-align: left; cursor: pointer;
+}
+.invite-panel { gap: 12px; }
+.invite-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr)); gap: 10px 14px; min-width: 0; }
+.invite-fields > * { min-width: 0; }
+.invite-created { border-color: #f0c56c; background: #fffaf0; }
+.invite-created .input { width: 100%; max-width: 100%; }
+.invite-once { margin: 0; }
+.invite-message { min-height: 120px; resize: vertical; }
+.invite-heading { margin: 4px 0 0; color: #223b2c; font-size: 14px; }
+.invite-lists { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
+.invite-rows { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.invite-row {
+  display: grid; grid-template-columns: minmax(0, 1.2fr) auto minmax(0, 2fr) auto; align-items: center; gap: 6px 12px; min-width: 0;
+  padding: 8px 12px; border: 1px solid #e2eae2; border-radius: 10px; background: #fff;
+}
+.invite-row > * { min-width: 0; overflow-wrap: anywhere; }
+.invite-who { display: grid; gap: 2px; }
+.invite-actions { justify-self: end; }
+.invite-landing { margin: 0; }
+.invite-signed-in { border-color: #f0c56c; background: #fffaf0; }
+@media (max-width: 719px) {
+  .invite-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .invite-when { grid-column: 1 / -1; }
+  .invite-actions { grid-column: 2; grid-row: 1; }
+  .invite-row > .chip { grid-column: 1; justify-self: start; }
+}
