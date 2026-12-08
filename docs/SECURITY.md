@@ -30,7 +30,7 @@
 | 已登入、非志工 | 送出與查看自己的申請 | 志工功能、志工限定公告、上傳 |
 | 已核准志工（active） | 登記、取消、修改自己的登記；看自己的班表與出勤；讀志工限定公告；上傳並看自己的上傳清單 | 看別人的登記、出勤、上傳；任何管理 API |
 | 管理員（admin） | 任務、班次、登記、出勤、志工名冊（含個別志工的班次與出勤）、申請審核、公告、報表、全部上傳紀錄 | 管理員設定、雲端硬碟連線、問題回報清單、網站設定；變更超級管理員 |
-| 超級管理員（super_admin） | 管理員的全部，加上指定／停用管理員與職稱、雲端硬碟連線、問題回報、網站設定與個資告知 | 在網站變更自己或其他超級管理員的管理員身分 |
+| 超級管理員（super_admin） | 管理員的全部，加上指定／停用管理員與職稱、雲端硬碟連線、問題回報、網站設定與個資告知、額滿時超額代排 | 在網站變更自己或其他超級管理員的管理員身分 |
 
 補充：
 - 舊的停權志工（suspended）與被註銷志工資格的人（volunteers 文件已刪除）不能登記、讀志工限定公告或上傳；已有的登記不自動取消。
@@ -77,6 +77,7 @@
 - Drive 上傳工作階段網址以 AES-256-GCM 加密保存（與 Refresh Token 使用不同的 AAD），不傳給瀏覽器。
 - 上傳前檢查檔案大小、類型與檔頭，不只相信瀏覽器提供的 MIME type；上傳工作階段只有建立者本人可續傳與取消。
 - 刪除上傳的檔案（DELETE /api/photos/files/{id}，CSRF＋同源）：志工只能刪自己的、且在上傳後 24 小時內（時間以伺服器記錄的上傳完成時間計算）；別人的檔案對志工一律回 404，不透露是否存在。管理員可刪任何檔案。雲端檔案只移到垃圾桶不永久刪除，寫入 auditLogs（photo_delete）。建立日期資料夾（POST /api/photos/folders）的權限與上傳相同。
+- 超額代排（R31，D-072）：POST /api/admin/shifts/{id}/assign 帶 allowOverCapacity 時，後端檢查呼叫者為超級管理員，否則回 403 OVER_CAPACITY_SUPER_ONLY；名額檢查與計數更新都在同一個 Firestore 交易中，同時多筆超額代排不會算錯。超額期間遞補由後端拒絕（OVER_CAPACITY）。每次超額代排寫 auditLogs（registration_assign_over）。
 - Drive 檔名與檔案說明只寫姓名、識別碼與原始檔名，不寫 LINE sub。
 - 試算表寫入使用 USER_ENTERED，以 `=`、`+`、`-`、`@` 開頭的文字前面加單引號，避免被當成公式。試算表在超級管理員的雲端硬碟，其他人需手動共用。
 
@@ -91,7 +92,7 @@
 | 志工名冊 | volunteer_rename、volunteer_code、volunteer_revoke、volunteer_suspend、volunteer_restore |
 | 任務 | task_create、task_update、task_copy、task_delete、task_archive |
 | 班次 | shift_create、shift_batch_create、shift_update、shift_delete |
-| 登記與出勤 | registration_assign、registration_promote、registration_admin_cancel、registration_start_change、attendance_mark |
+| 登記與出勤 | registration_assign、registration_assign_over（超額代排，只限超級管理員；記錄超額幾人）、registration_promote、registration_admin_cancel、registration_start_change、attendance_mark |
 | 公告 | announcement_create、announcement_update、announcement_delete |
 | 問題回報 | issue_report_status、issue_report_delete |
 | 外部服務 | drive_connect、sheets_sync |
