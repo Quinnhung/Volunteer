@@ -177,7 +177,8 @@ check("uploadName: unknown type and no extension -> rejected", uploadName({ name
 const photos = readFile(joinPath(root, "worker", "photos.ts"), "utf8");
 check("server accepts .jfif as JPEG; the JPEG header check still applies", /"\.jfif": \{ kind: "photo", mimeType: "image\/jpeg" \}/.test(photos) && photos.includes('if (mime === "image/jpeg") return eq([0xff, 0xd8, 0xff]);'));
 const pu = readFile(joinPath(root, "src", "PhotoUpload.tsx"), "utf8");
-check("upload starts right after choosing files (queue picks up files added later)", /if \(next\.length\) void drain\(\);/.test(pu) && pu.includes("tasksRef.current.find(t => t.state === WAITING)") && !pu.includes("開始／繼續上傳"));
+// R29: the queue became pump() with up to 3 files at once
+check("upload starts right after choosing files (queue picks up files added later)", /if \(next\.length\) void pump\(\);/.test(pu) && pu.includes("nextTask(tasksRef.current, runningRef.current)") && !pu.includes("開始／繼續上傳"));
 check("while uploading: banner and a leave-page warning", pu.includes('addEventListener("beforeunload"') && pu.includes("請不要關閉或離開這個頁面") && pu.includes("fileName: task.name"));
 
 // ================================================================ 2. reopening a cancelled flexible slot checks the task total

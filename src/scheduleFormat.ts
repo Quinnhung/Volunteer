@@ -171,6 +171,8 @@ export const ERROR_TEXT: Record<string, string> = {
   INVALID_DATE: "活動日期不正確（不能晚於明天）",
   FILE_SIGNATURE_MISMATCH: "檔案內容和副檔名不符",
   DRIVE_STORAGE_FULL: "雲端硬碟空間已滿，請聯絡超級管理員",
+  DELETE_WINDOW_PASSED: "上傳超過 24 小時，不能自己刪除了，請聯絡管理員",
+  DRIVE_DELETE_FAILED: "雲端硬碟暫時無法刪除這個檔案，請稍後再試",
   DRIVE_SESSION_FAILED: "暫時無法開始上傳，請稍後再試",
   DRIVE_UPLOAD_FAILED: "上傳中斷，請按「繼續」",
   DRIVE_FOLDER_FAILED: "暫時無法建立資料夾，請稍後再試",

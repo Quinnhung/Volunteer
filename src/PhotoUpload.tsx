@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ChangeEvent } from "react";
+import type { ChangeEvent, DragEvent } from "react";
 import { StatusChip } from "./Feedback";
 import UploadList from "./UploadList";
 import type { UploadListResponse } from "./UploadList";
@@ -9,6 +9,10 @@ import { errorText } from "./scheduleFormat";
 // Files go to the super admin's Drive in date folders; the server adds the uploader's code to each file name.
 // The resumable-upload logic below is unchanged from R07 / R11.
 // R15: the two lists (mine / everyone's) moved to UploadList.tsx with search and filters.
+// R29 (2026-12-08, D-070): files can also be dragged in (only where there is a mouse — phones keep the file button);
+// the date folder is made first, then up to 3 files upload at the same time (at most 1 video); one progress card for
+// the whole batch with the file list folded away; the screen is kept on while uploading (where the browser allows);
+// paused files continue by themselves when the page is shown again.
 type PhotoTask = { file: File; name: string; key: string; date: string; id?: string; sent: number; state: string; error?: string };
 type Mine = Pick<UploadListResponse, "all" | "uploaderCode" | "driveConnected">;
 
@@ -27,6 +31,18 @@ export function uploadName(file: { name: string; type: string }): string | null 
 const isPhotoName = (name: string) => PHOTO_EXT.includes(name.slice(name.lastIndexOf(".")).toLowerCase());
 // states that the queue picks up by itself (paused / failed ones wait for 繼續)
 const WAITING = "待上傳";
+/** R29: files uploading at the same time (videos: one at a time, they are large) */
+export const PARALLEL = 3;
+const BATCH_DETAIL_OPEN = 3;
+type WakeLockLike = { released: boolean; release: () => Promise<void> };
+const canDrop = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+/** R29: the next file to start, or null: photos in the order chosen, a video only when no other video is uploading. */
+export function nextTask<T extends { key: string; name: string; state: string }>(tasks: T[], running: Set<string>, max = PARALLEL): T | null {
+  const busy = tasks.filter(task => running.has(task.key));
+  if (busy.length >= max) return null;
+  const videoBusy = busy.some(task => !isPhotoName(task.name));
+  return tasks.find(task => task.state === WAITING && !running.has(task.key) && (isPhotoName(task.name) || !videoBusy)) ?? null;
+}
 
 const withCode = (name: string, code: string) => { const dot = name.lastIndexOf("."); return dot < 0 ? name + "_" + code : name.slice(0, dot) + "_" + code + name.slice(dot); };
 
@@ -39,9 +55,15 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
     tasksRef.current = update(tasksRef.current);
     setTasksState(tasksRef.current);
   }, []);
-  const runningRef = useRef(false);
+  const runningRef = useRef(new Set<string>());
+  const pumpingRef = useRef(false);
+  const pumpAgainRef = useRef(false);
+  const foldersRef = useRef(new Set<string>());
   const [photoErrors, setPhotoErrors] = useState<string[]>([]);
-  const [photoBusy, setPhotoBusy] = useState(false);
+  const [showDetails, setShowDetails] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const [dropEnabled] = useState(canDrop);
+  const [deletedCount, setDeletedCount] = useState(0);
   const [mine, setMine] = useState<Mine | null>(null);
   const [showAll, setShowAll] = useState(false);
   const onMine = useCallback((data: UploadListResponse) => {
@@ -52,9 +74,14 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
   const doneCount = photoTasks.filter(task => task.state === "完成").length;
 
   function changePhotoFiles(event: ChangeEvent<HTMLInputElement>) {
+    addFiles(Array.from(event.target.files ?? []));
+    event.target.value = "";
+  }
+  /** Files from the file button or dropped on the page: checked, added to the list, and the queue starts. */
+  function addFiles(files: File[], extraErrors: string[] = []) {
     const next: PhotoTask[] = [];
-    const errors: string[] = [];
-    for (const file of Array.from(event.target.files ?? [])) {
+    const errors: string[] = [...extraErrors];
+    for (const file of files) {
       const name = uploadName(file);
       if (!name) { errors.push(file.name + "：不支援的格式"); continue; }
       if (isPhotoName(name) && file.size > 31457280) { errors.push(file.name + "：照片超過 30 MiB"); continue; }
@@ -62,9 +89,34 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
       if (tasksRef.current.some(task => task.key === key && task.state !== "已取消") || next.some(task => task.key === key)) { errors.push(file.name + "：已在上傳清單中"); continue; }
       next.push({ file, name, key, date: photoDate, id: localStorage.getItem(key) ?? undefined, sent: 0, state: WAITING });
     }
-    setPhotoErrors(errors); setPhotoTasks(old => [...old, ...next]); event.target.value = "";
+    setPhotoErrors(errors); setPhotoTasks(old => [...old, ...next]);
     // R25: start right away (choosing the files was the step people thought finished the upload)
-    if (next.length) void drain();
+    if (next.length) void pump();
+  }
+  // R29: drag and drop (computers). Folders cannot be read reliably in every browser, so they are refused.
+  function onDragOver(event: DragEvent<HTMLDivElement>) {
+    if (!Array.from(event.dataTransfer.types).includes("Files")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = driveOff ? "none" : "copy";
+    setDragOver(true);
+  }
+  function onDrop(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    setDragOver(false);
+    if (driveOff) return;
+    const files: File[] = [];
+    let folders = 0;
+    const items = Array.from(event.dataTransfer.items ?? []);
+    if (items.length) {
+      for (const item of items) {
+        if (item.kind !== "file") continue;
+        const entry = (item as DataTransferItem & { webkitGetAsEntry?: () => { isDirectory: boolean } | null }).webkitGetAsEntry?.();
+        if (entry?.isDirectory) { folders += 1; continue; }
+        const file = item.getAsFile();
+        if (file) files.push(file);
+      }
+    } else files.push(...Array.from(event.dataTransfer.files));
+    addFiles(files, folders ? ["資料夾不能直接拖進來：請打開資料夾，選取裡面的照片或影片再拖進來"] : []);
   }
   function patchPhoto(key: string, fields: Partial<PhotoTask>) {
     setPhotoTasks(old => old.map(task => task.key === key ? { ...task, ...fields } : task));
@@ -123,25 +175,47 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
       localStorage.removeItem(task.key); patchPhoto(task.key, { state: "完成", sent: task.file.size, id });
     } catch (err) { patchPhoto(task.key, { state: "失敗", error: err instanceof Error ? err.message : "UPLOAD_FAILED", id, sent }); }
   }
-  /** Uploads waiting files one by one until none is left, including files added while it runs. */
-  async function drain() {
-    if (runningRef.current) return;
-    runningRef.current = true;
-    setPhotoBusy(true);
+  /** R29: makes the date folder before files of that date start, so parallel uploads do not each try to make it. */
+  async function prepareFolder(date: string): Promise<string | null> {
     try {
-      for (;;) {
-        const task = tasksRef.current.find(t => t.state === WAITING);
-        if (!task) break;
-        await runPhoto(task);
-      }
+      const res = await fetch("/api/photos/folders", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken }, body: JSON.stringify({ date }) });
+      if (res.ok) return null;
+      return (await res.json().catch(() => ({})) as { error?: string }).error ?? "DRIVE_FOLDER_FAILED";
+    } catch { return "NETWORK_ERROR"; }
+  }
+  /** Starts waiting files until PARALLEL are uploading (files added meanwhile join in); runs again when one ends. */
+  async function pump() {
+    if (pumpingRef.current) { pumpAgainRef.current = true; return; }
+    pumpingRef.current = true;
+    try {
+      do {
+        pumpAgainRef.current = false;
+        for (;;) {
+          const task = nextTask(tasksRef.current, runningRef.current);
+          if (!task) break;
+          if (!foldersRef.current.has(task.date)) {
+            const error = await prepareFolder(task.date);
+            if (error) {
+              const paused = error === "NETWORK_ERROR";
+              setPhotoTasks(old => old.map(t => t.state === WAITING && t.date === task.date ? { ...t, state: paused ? "已暫停" : "失敗", error } : t));
+              continue;
+            }
+            foldersRef.current.add(task.date);
+          }
+          runningRef.current.add(task.key);
+          void runPhoto(task).finally(() => { runningRef.current.delete(task.key); void pump(); });
+        }
+      } while (pumpAgainRef.current);
     } finally {
-      runningRef.current = false;
-      setPhotoBusy(false);
+      pumpingRef.current = false;
     }
   }
   function resume(keys: string[]) {
     setPhotoTasks(old => old.map(task => keys.includes(task.key) ? { ...task, state: WAITING, error: undefined } : task));
-    void drain();
+    void pump();
+  }
+  function clearFinished() {
+    setPhotoTasks(old => old.filter(task => !["完成", "已取消"].includes(task.state)));
   }
   async function cancelPhoto(task: PhotoTask) {
     if (task.id) {
@@ -150,6 +224,50 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
     }
     localStorage.removeItem(task.key); patchPhoto(task.key, { state: "已取消" });
   }
+
+  const photoBusy = photoTasks.some(task => task.state === WAITING || task.state === "上傳中");
+  const driveOff = mine !== null && !mine.driveConnected;
+
+  // R29: keep the screen on while uploading (phones stop the page when the screen turns off). Not every browser
+  // allows it (LINE's built-in browser may not); then nothing happens. The lock ends when the page is hidden, so it
+  // is asked for again when the page comes back.
+  useEffect(() => {
+    if (!photoBusy) return;
+    const nav = navigator as Navigator & { wakeLock?: { request: (type: "screen") => Promise<WakeLockLike> } };
+    if (!nav.wakeLock) return;
+    let lock: WakeLockLike | null = null;
+    let ended = false;
+    const ask = async () => {
+      if (document.visibilityState !== "visible" || (lock && !lock.released)) return;
+      try { lock = await nav.wakeLock!.request("screen"); if (ended) void lock.release().catch(() => undefined); } catch { /* not allowed here */ }
+    };
+    void ask();
+    const onShow = () => { void ask(); };
+    document.addEventListener("visibilitychange", onShow);
+    return () => { ended = true; document.removeEventListener("visibilitychange", onShow); if (lock && !lock.released) void lock.release().catch(() => undefined); };
+  }, [photoBusy]);
+
+  // R29: files paused while the page was in the background (screen off, another app) continue when it is shown again
+  const resumeRef = useRef(resume);
+  resumeRef.current = resume;
+  useEffect(() => {
+    const onShow = () => {
+      if (document.visibilityState !== "visible") return;
+      const paused = tasksRef.current.filter(task => task.state === "已暫停").map(task => task.key);
+      if (paused.length) resumeRef.current(paused);
+    };
+    document.addEventListener("visibilitychange", onShow);
+    return () => document.removeEventListener("visibilitychange", onShow);
+  }, []);
+
+  // R29: a file dropped next to the drop area must not open in the browser and leave the page
+  useEffect(() => {
+    if (!dropEnabled) return;
+    const stop = (event: globalThis.DragEvent) => { if (event.dataTransfer && Array.from(event.dataTransfer.types).includes("Files")) event.preventDefault(); };
+    window.addEventListener("dragover", stop);
+    window.addEventListener("drop", stop);
+    return () => { window.removeEventListener("dragover", stop); window.removeEventListener("drop", stop); };
+  }, [dropEnabled]);
 
   // R25: ask before leaving the page while a file is uploading (phones may ignore this; the banner and resuming cover them)
   useEffect(() => {
@@ -162,6 +280,15 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
   const stalled = photoTasks.filter(task => ["已暫停", "失敗"].includes(task.state));
   const remaining = photoTasks.filter(task => task.state === WAITING || task.state === "上傳中").length;
   const code = mine?.uploaderCode ?? "";
+  // R29: one card for the whole batch
+  const batch = photoTasks.filter(task => task.state !== "已取消");
+  const batchBytes = batch.reduce((sum, task) => sum + task.file.size, 0);
+  const batchSent = batch.reduce((sum, task) => sum + (task.state === "完成" ? task.file.size : task.sent), 0);
+  const batchDone = batch.filter(task => task.state === "完成").length;
+  const uploadingNow = photoTasks.filter(task => task.state === "上傳中").length;
+  const detailsOpen = showDetails || photoTasks.length <= BATCH_DETAIL_OPEN;
+  const shownTasks = detailsOpen ? photoTasks : stalled;
+  const mbText = (bytes: number) => (bytes / 1048576).toFixed(bytes >= 104857600 ? 0 : 1) + " MB";
   return (
     <div className="stack">
       <article className="card">
@@ -173,10 +300,32 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
         <p className="hint">照片（JPG、PNG、HEIC）每張 30 MB 以內，影片（MP4、MOV）不限大小，保留原始畫質。檔案會依你選的日期放進資料夾。</p>
         {code ? <p className="hint">你的識別碼是 <strong>{code}</strong>，檔名會自動加在後面，例如 {withCode("IMG_1234.JPG", code)}。</p> : null}
         <label className="field">活動日期<input className="input" type="date" value={photoDate} onChange={event => setPhotoDate(event.target.value)} /></label>
-        <label className="field">選擇照片或影片（可一次選多個，選好就會自動上傳）<input className="input" type="file" multiple disabled={mine !== null && !mine.driveConnected} accept="image/jpeg,image/png,image/heic,image/heif,video/mp4,video/quicktime,.jpg,.jpeg,.jfif,.png,.heic,.heif,.mp4,.mov" onChange={changePhotoFiles} /></label>
+        {dropEnabled ? (
+          <div className={"drop-zone" + (dragOver ? " drop-zone-over" : "") + (driveOff ? " drop-zone-off" : "")} onDragOver={onDragOver} onDragEnter={onDragOver}
+            onDragLeave={() => setDragOver(false)} onDrop={onDrop} aria-disabled={driveOff}>
+            <strong>{driveOff ? "雲端硬碟尚未連線，暫時不能上傳" : "把照片或影片拖到這裡"}</strong>
+            {driveOff ? null : <span className="hint">可以一次拖多個檔案，放開就會開始上傳；也可以用下面的按鈕選檔案</span>}
+          </div>
+        ) : null}
+        <label className="field">選擇照片或影片（可一次選多個，選好就會自動上傳）<input className="input" type="file" multiple disabled={driveOff} accept="image/jpeg,image/png,image/heic,image/heif,video/mp4,video/quicktime,.jpg,.jpeg,.jfif,.png,.heic,.heif,.mp4,.mov" onChange={changePhotoFiles} /></label>
         {photoErrors.map((error, i) => <p className="feedback feedback-error" key={i}>{error}</p>)}
         {photoBusy ? <p className="feedback feedback-warn upload-banner" role="status">上傳中（還有 {remaining} 個），請不要關閉或離開這個頁面</p> : null}
-        {photoTasks.map(task => (
+        {batch.length ? (
+          <div className="batch-card" aria-live="polite">
+            <div className="batch-card-head">
+              <strong>{photoBusy ? `正在上傳 ${uploadingNow} 個・完成 ${batchDone} / ${batch.length}` : batchDone === batch.length ? `全部完成（${batchDone} 個）` : `完成 ${batchDone} / ${batch.length}`}</strong>
+              <span className="hint">{mbText(batchSent)} / {mbText(batchBytes)}</span>
+            </div>
+            <progress className="photo-progress" max={Math.max(batchBytes, 1)} value={batchSent} />
+            <div className="actions">
+              {photoTasks.length > BATCH_DETAIL_OPEN ? (
+                <button className="btn btn-small" type="button" aria-expanded={detailsOpen} onClick={() => setShowDetails(open => !open)}>{detailsOpen ? "收合明細" : `顯示明細（${photoTasks.length} 個）`}</button>
+              ) : null}
+              {!photoBusy && photoTasks.some(task => ["完成", "已取消"].includes(task.state)) ? <button className="btn btn-small" type="button" onClick={clearFinished}>清除已完成</button> : null}
+            </div>
+          </div>
+        ) : null}
+        {shownTasks.map(task => (
           <div className="photo-upload-item" key={task.key}>
             <div className="photo-upload-heading"><strong>{task.name}</strong><span>{task.state}</span></div>
             <p className="hint">{(task.sent / 1048576).toFixed(2)} / {(task.file.size / 1048576).toFixed(2)} MB（{Math.floor(task.sent / Math.max(task.file.size, 1) * 100)}%）</p>
@@ -191,12 +340,12 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
         {stalled.length > 1 ? (
           <div className="actions"><button className="btn btn-primary" type="button" onClick={() => resume(stalled.map(task => task.key))}>全部繼續上傳（{stalled.length} 個）</button></div>
         ) : null}
-        <p className="hint">選好檔案就會依序自動上傳，上傳時請保持這個頁面開著；如果中斷，重新選同一個檔案、同一個日期，就會從中斷的地方繼續。</p>
+        <p className="hint">選好檔案就會自動上傳（同時最多 {PARALLEL} 個，影片一次 1 個），上傳時請保持這個頁面開著；切到別的 App 再回來，暫停的檔案會自己繼續。如果關掉了頁面，重新選同一個檔案、同一個日期，就會從中斷的地方繼續。</p>
       </article>
 
       <section className="task-group">
         <h3>我上傳的檔案</h3>
-        <UploadList admin={false} refreshKey={doneCount} onLoaded={onMine} />
+        <UploadList admin={false} refreshKey={doneCount + deletedCount} onLoaded={onMine} csrfToken={csrfToken} onDeleted={() => setDeletedCount(n => n + 1)} />
       </section>
 
       {isAdmin ? (
@@ -204,7 +353,7 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
           <h3>全部上傳紀錄（管理員）</h3>
           {showAll ? (
             <>
-              <UploadList admin refreshKey={doneCount} />
+              <UploadList admin refreshKey={doneCount + deletedCount} csrfToken={csrfToken} onDeleted={() => setDeletedCount(n => n + 1)} />
               <p className="hint">檔案存放在超級管理員的雲端硬碟；其他管理員要開啟，需由超級管理員共用資料夾。</p>
             </>
           ) : (

@@ -722,3 +722,26 @@ textarea.input { min-height: 84px; resize: vertical; }
   .roster-table td .input-name { flex: 1 1 140px; width: auto; }
 }
 
+
+/* R29: photo upload — drop area (computers only), batch card, date groups */
+.drop-zone { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .drop-zone {
+    display: grid; justify-items: center; gap: 4px; padding: 22px 16px; border: 2px dashed var(--brand-line); border-radius: 14px;
+    background: var(--brand-faint); color: var(--brand-ink); text-align: center; transition: background 120ms ease, border-color 120ms ease;
+  }
+  .drop-zone-over { border-color: var(--brand); background: var(--brand-soft); }
+  .drop-zone-off { border-color: #e0e4e1; background: #f5f6f5; color: #8a968e; }
+}
+.batch-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 12px 14px; border: 1px solid var(--brand-line); border-radius: 12px; background: #fff; }
+.batch-card-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.upload-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; }
+.upload-group-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; min-width: 0; }
+.upload-group-toggle {
+  display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; padding: 4px 2px; border: 0; background: none;
+  color: #223b2c; font: inherit; font-size: 14px; text-align: left; cursor: pointer;
+}
+.upload-group-toggle .hint { font-weight: 400; }
+.upload-group-link { color: var(--brand-ink); font-size: 13px; font-weight: 700; }
+.upload-group-row th { background: var(--brand-faint); white-space: normal; }
+.record-row .btn { flex: 0 0 auto; }
