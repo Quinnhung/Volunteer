@@ -18,7 +18,7 @@ import { errorOf } from "./scheduleFormat";
 import { mergeSettings } from "./siteConfig";
 import type { GroupKey, SiteSettings, TabKey } from "./siteConfig";
 import { applySite, currentSite, groupName, siteUrl, tabName } from "./siteState";
-import { clearData, prefetchData, wakeScreens } from "./dataCache";
+import { clearData, prefetchData, useData, wakeScreens } from "./dataCache";
 
 type ApiHealth = {
   status: string;
@@ -189,6 +189,10 @@ export default function App() {
     }
   }, []);
   useEffect(() => { if (isAdmin) void refreshPending(); else setPendingCount(0); }, [isAdmin, refreshPending]);
+  // R30: shifts whose attendance still needs marking, shown on the 任務管理 menu item; the same kept copy of the task
+  // list as the 任務管理 screen (loaded after sign-in), so marking attendance there changes this number too
+  const tasksSummary = useData<{ attention?: { pendingShifts?: number } }>(isAdmin ? "/api/admin/tasks" : null, 60_000);
+  const attendanceCount = isAdmin ? tasksSummary.data?.attention?.pendingShifts ?? 0 : 0;
 
   // R17: unhandled problem reports, shown on the 系統設定 menu item (super admin only)
   const isSuper = account?.authenticated === true && account.roles.admin === "super_admin";
@@ -468,6 +472,7 @@ export default function App() {
                     <button key={key} type="button" data-tab={key} aria-current={active === key ? "page" : undefined}
                       className={"nav-item" + (active === key ? " nav-item-active" : "")} onClick={() => chooseTab(key)}>
                       <span>{tabName(key)}</span>
+                      {key === "tasks" && attendanceCount > 0 ? <span className="nav-badge" aria-label={attendanceCount + " 班待確認出勤"} title={attendanceCount + " 班待確認出勤"}>{attendanceCount}</span> : null}
                       {key === "roster" && pendingCount > 0 ? <span className="nav-badge" aria-label={pendingCount + " 筆待審核"}>{pendingCount}</span> : null}
                       {key === "reports" && backupAlert ? <span className="nav-badge" aria-label="自動備份失敗" title="自動備份失敗">!</span> : null}
                       {key === "system" && issueCount > 0 ? <span className="nav-badge" aria-label={issueCount + " 筆未處理的問題回報"}>{issueCount}</span> : null}

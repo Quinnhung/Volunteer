@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import AdminShiftCard from "./AdminShiftCard";
 import type { AdminShift, Ctl } from "./AdminShiftCard";
 import BatchShiftForm from "./BatchShiftForm";
@@ -8,10 +8,24 @@ import LinePromo from "./LinePromo";
 import type { PromoOption } from "./LinePromo";
 import ShiftForm from "./ShiftForm";
 import type { ShiftPayload } from "./ShiftForm";
+import TaskAttention from "./TaskAttention";
+import type { Attention } from "./TaskAttention";
 import { addDays, errorOf, errorText, formatDate, formatTime, postJson, taipeiParts, todayTaipei } from "./scheduleFormat";
 import { fetchData, peekData, useData } from "./dataCache";
 
 const TASKS_URL = "/api/admin/tasks";
+export type TasksResponse = { items: Task[]; attention?: Attention };
+
+/** R30: when a shift ends (flexible slots: the slot's end; otherwise start + longest length) */
+const shiftEndMs = (shift: AdminShift) => shift.endAt ? Date.parse(shift.endAt) : Date.parse(shift.startAt) + (shift.durationMaxHours ?? shift.durationHours) * 3600_000;
+/** R30: past shifts with every attendance marked (and cancelled ones) are folded away in a task */
+export const isHandledPast = (shift: AdminShift, nowMs: number) =>
+  shift.status === "cancelled" || (shiftEndMs(shift) < nowMs && !(shift.pendingAttendance ?? 0));
+/** R30: where to scroll when a task is opened — the first shift with attendance to confirm, else today's or the next one */
+export function scrollTarget(shifts: AdminShift[], nowMs: number): AdminShift | null {
+  const shown = shifts.filter(shift => !isHandledPast(shift, nowMs));
+  return shown.find(shift => (shift.pendingAttendance ?? 0) > 0) ?? shown.find(shift => shiftEndMs(shift) >= nowMs) ?? null;
+}
 
 type TaskStatus = "draft" | "published" | "closed";
 type Task = {
@@ -97,7 +111,7 @@ function periodText(task: Task): string {
 /** Task list: every management action is on the task card or in its expanded shift list (R13: no separate detail page). */
 export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
   // R23: the task list is kept while the page is open (dataCache.ts), so coming back to this tab shows it at once
-  const tasksData = useData<{ items: Task[] }>(TASKS_URL);
+  const tasksData = useData<TasksResponse>(TASKS_URL);
   const tasks = tasksData.data?.items ?? [];
   const tasksLoading = tasksData.loading;
   const [shiftsRefreshing, setShiftsRefreshing] = useState<Record<string, boolean>>({});
@@ -117,7 +131,9 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
   const [newTask, setNewTask] = useState<TaskForm>(EMPTY_TASK);
   const [kindFilter, setKindFilter] = useState<KindFilter>("all");
   const [busy, setBusy] = useState(false);
+  const [scrollTask, setScrollTask] = useState<string | null>(null);
   const fb = useFeedback();
+  const loadedShifts = useRef(new Set<string>());
 
   const loadTasks = useCallback(async () => {
     try {
@@ -133,6 +149,7 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
     setShiftsRefreshing(old => ({ ...old, [taskId]: true }));
     try {
       const result = await fetchData<{ items: AdminShift[] }>(`/api/admin/tasks/${taskId}/shifts`);
+      loadedShifts.current.add(taskId);
       setShiftsByTask(old => ({ ...old, [taskId]: result.items }));
       return result.items;
     } finally {
@@ -162,11 +179,32 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
   const afterShiftChange = (taskId: string) => async () => {
     await Promise.all([loadShifts(taskId), loadTasks()]);
   };
+  // R30: a change in 待處理 also refreshes that task's shifts when they are on screen
+  const afterAttentionChange = async (taskId: string) => {
+    await Promise.all([loadTasks(), loadedShifts.current.has(taskId) ? loadShifts(taskId).then(() => undefined) : Promise.resolve()]);
+  };
+
+  // R30: after a task is opened, scroll to the shift that needs attention (once its shift list is final)
+  useEffect(() => {
+    if (!scrollTask) return;
+    const list = shiftsByTask[scrollTask];
+    if (!list || shiftsRefreshing[scrollTask]) return;
+    setScrollTask(null);
+    const target = scrollTarget(list, Date.now());
+    if (!target) return;
+    window.requestAnimationFrame(() => {
+      const element = document.getElementById("shift-" + target.id);
+      if (!element) return;
+      const top = element.getBoundingClientRect().top;
+      if (top < 80 || top > window.innerHeight * 0.6) element.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }, [scrollTask, shiftsByTask, shiftsRefreshing]);
 
   async function toggleExpand(task: Task) {
     fb.clear();
     if (expanded[task.id]) { setExpanded(old => ({ ...old, [task.id]: false })); return; }
     setExpanded(old => ({ ...old, [task.id]: true }));
+    setScrollTask(task.id);
     // R23: show the shifts already known (from an earlier visit, or sent with the task list) at once
     const known = peekData<{ items: AdminShift[] }>(`/api/admin/tasks/${task.id}/shifts`)?.data.items ?? shiftsByTask[task.id] ?? task.shiftPreview?.items;
     if (known) setShiftsByTask(old => ({ ...old, [task.id]: known }));
@@ -429,6 +467,7 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
 
   return (
     <div className="stack">
+      <TaskAttention attention={tasksData.data?.attention} ctl={ctl} afterChange={afterAttentionChange} />
       <div className="toolbar">
         <p className="section-intro">先建立任務（固定班次或彈性時段），再新增班次或時段（可一次建立多個日期）；按「發布」後志工才看得到。按「展開」可看名單、標出勤、代排、編輯與複製。</p>
         <div className="actions">
@@ -507,11 +546,11 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
       {tasksLoading ? <p className="hint">載入中…</p> : shown.length === 0 ? <p className="empty">{tasks.length === 0 ? "還沒有任務" : "沒有符合篩選的任務"}</p> : shown.map(task => {
         const isOpen = !!expanded[task.id];
         const all = shiftsByTask[task.id];
-        // shifts that ended within the last 7 days stay in the main list so attendance is easy to mark
-        const isPast = (shift: AdminShift) => shift.status === "cancelled" ||
-          Date.parse(shift.startAt) + (shift.durationMaxHours ?? shift.durationHours) * 3600_000 < nowMs - 7 * 86400_000;
-        const upcoming = (all ?? []).filter(shift => !isPast(shift));
-        const past = (all ?? []).filter(isPast).reverse();
+        // R30: past shifts stay in the main list until their attendance is all marked; then they are folded away
+        const upcoming = (all ?? []).filter(shift => !isHandledPast(shift, nowMs));
+        const past = (all ?? []).filter(shift => isHandledPast(shift, nowMs)).reverse();
+        const pastEnded = past.filter(shift => shift.status !== "cancelled").length;
+        const pastCancelled = past.length - pastEnded;
         const pastOpen = !!showPast[task.id];
         return (
           <article className={"card task-card task-" + task.status + (task.ended && task.status !== "closed" ? " task-ended" : "")} key={task.id}>
@@ -542,12 +581,12 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
             {isOpen ? (
               <div className="task-shifts">
                 <Refreshing on={!!all && !!shiftsRefreshing[task.id]} />
-                {!all ? <p className="hint">載入班次中…</p> : upcoming.length === 0 ? <p className="hint">沒有即將到來或最近 7 天內的班次</p> : upcoming.map(shift => (
+                {!all ? <p className="hint">載入班次中…</p> : upcoming.length === 0 ? <p className="hint">沒有即將到來或待確認出勤的班次</p> : upcoming.map(shift => (
                   <AdminShiftCard key={shift.id} taskId={task.id} shift={shift} ctl={ctl} defaultDate={lastShiftDate(task.id)} afterChange={afterShiftChange(task.id)} flexible={flexibleOf(task)} />
                 ))}
                 {past.length > 0 ? (
-                  <button className="link-button" type="button" onClick={() => setShowPast(old => ({ ...old, [task.id]: !pastOpen }))}>
-                    {pastOpen ? "隱藏較早與已取消的班次 ▲" : `顯示較早（7 天前結束）與已取消的班次（${past.length}）▼`}
+                  <button className="link-button" type="button" aria-expanded={pastOpen} onClick={() => setShowPast(old => ({ ...old, [task.id]: !pastOpen }))}>
+                    {pastOpen ? "收起已結束的班次 ▾" : [pastEnded ? `已結束 ${pastEnded} 班（已處理）` : "", pastCancelled ? `已取消 ${pastCancelled} 班` : ""].filter(Boolean).join("・") + " ▸"}
                   </button>
                 ) : null}
                 {pastOpen ? past.map(shift => (

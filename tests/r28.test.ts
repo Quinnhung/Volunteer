@@ -200,7 +200,7 @@ const sid = (n: number) => "S".repeat(18) + String(n).padStart(2, "0");
 const at = (ms: number) => new Date(ms);
 const task = (n: number, title: string, status = "published", extra: Record<string, any> = {}) => set("tasks/" + tid(n), { title, status, kind: "fixed", ...extra });
 task(1, "淨灘", "published", { location: "海邊" }); task(2, "環境教育"); task(3, "草稿任務", "draft"); task(4, "遠期任務"); task(5, "截止任務");
-task(6, "交通指揮"); task(7, "導覽"); task(8, "巡守");
+task(6, "交通指揮"); task(7, "導覽"); task(8, "巡守"); task(9, "近期任務"); // R30: own task, so it does not depend on the time of day the tests run
 const shift = (n: number, t: number, startMs: number, hours: number, capacity: number, registeredCount: number, extra: Record<string, any> = {}) =>
   set("shifts/" + sid(n), { taskId: tid(t), startAt: at(startMs), endAt: at(startMs + hours * HOUR), capacity, registeredCount, waitlistCount: 0, status: "open", durationHours: hours, ...extra });
 shift(1, 1, D0 + 10 * HOUR, 2, 2, 1);                       // today: 淨灘
@@ -210,7 +210,7 @@ shift(4, 6, NOW + 3 * DAY, 2, 1, 1, { waitlistCount: 1 });  // 交通指揮: ful
 shift(5, 4, NOW + 20 * DAY, 2, 5, 0);                       // beyond 14 days
 shift(6, 3, NOW + 2 * DAY, 2, 5, 0);                        // draft task
 shift(7, 5, NOW + 4 * DAY, 2, 5, 0, { status: "closed" });  // sign-up closed
-shift(8, 1, NOW + 10 * HOUR, 2, 2, 1);                      // LVOL, within 24 h
+shift(8, 9, NOW + 10 * HOUR, 2, 2, 1);                      // LVOL, within 24 h
 shift(9, 2, NOW + 5 * DAY, 2, 4, 1);                        // 環境教育: LVOL, 還缺 3
 shift(10, 7, NOW + 6 * DAY, 2, 2, 1, { waitlistCount: 1 }); // 導覽: one place left and one waiting
 shift(11, 1, NOW - 10 * DAY, 3, 5, 1); shift(12, 1, NOW - 5 * DAY, 3, 5, 1); shift(13, 1, NOW - 3 * DAY, 2, 5, 1); shift(14, 1, NOW - 2 * DAY, 2, 5, 1);
@@ -219,7 +219,7 @@ const reg = (n: number, t: number, who: string, status: string, extra: Record<st
   set("registrations/" + sid(n) + "__" + who, { shiftId: sid(n), taskId: tid(t), volunteerSub: who, status, realName: "舊名", registeredAt: new Date(NOW - DAY + (++regSeq) * 60e3), ...extra });
 reg(1, 1, LVOL2, "active", { attendance: "present" }); reg(2, 8, LVOL2, "active"); reg(3, 1, LVOL2, "active"); reg(4, 6, LVOL2, "active");
 reg(4, 6, LSUPER, "waitlisted", { waitlistedAt: new Date() }); reg(10, 7, LVOL2, "active"); reg(10, 7, LSUPER, "waitlisted", { waitlistedAt: new Date() });
-reg(8, 1, LVOL, "active"); reg(9, 2, LVOL, "active");
+reg(8, 9, LVOL, "active"); reg(9, 2, LVOL, "active");
 reg(11, 1, LVOL, "active", { attendance: "present", serviceHours: 3 }); reg(12, 1, LVOL, "active", { attendance: "present", serviceHours: 2.5 });
 reg(13, 1, LVOL, "active"); reg(14, 1, LVOL, "active", { attendance: "absent" });
 set("volunteers/" + "Utestc" + "7", { status: "active", realName: "陳小美", volunteerCode: "V011" });

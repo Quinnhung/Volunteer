@@ -76,6 +76,8 @@ Cloudflare Worker  volunteer-flow-sync
 
 細節見 [DATA_MODEL](DATA_MODEL.md)、[SECURITY](SECURITY.md)；後台設定與變數見 [OPERATIONS](OPERATIONS.md)。
 
+任務管理最上方的「待處理」區塊是 `src/TaskAttention.tsx`，資料來自任務列表 API 回應的 attention 欄位（`worker/scheduling.ts` 的 attentionOf，與任務列表同一次讀取），選單的待確認出勤數也用同一份網頁暫存資料（R30，D-071）。
+
 網站設定的欄位、字數上限、預設值與配色清單在 `src/siteConfig.ts`，網頁與 Worker 共用；網頁目前使用的設定在 `src/siteState.ts`（R22，D-058）。
 
 效能（R23，D-061、D-062）：存取權杖與公開資料（網站設定、對外公告）經 Workers KV（綁定 `VFS_CACHE`）快取，讀取順序為 Worker 記憶體 → KV → Firestore／Google，KV 失敗時直接查原來源；權限、名額、班表不快取。網頁端 `src/dataCache.ts` 把看過的資料留在當下網頁的記憶體，回到分頁立即顯示並在背景更新，登出或換人時清除。

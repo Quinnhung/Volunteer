@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { ReactNode } from "react";
 import BatchShiftForm from "./BatchShiftForm";
 import type { BatchPayload } from "./BatchShiftForm";
 import { Feedback, StatusChip } from "./Feedback";
@@ -7,7 +8,12 @@ import ShiftForm from "./ShiftForm";
 import type { ShiftLike, ShiftPayload } from "./ShiftForm";
 import { errorOf, formatDateTime, formatTime, getJson, postJson, shiftTimeText, startChoices } from "./scheduleFormat";
 
-export type AdminShift = ShiftLike & { id: string; registeredCount: number; waitlistCount: number; status: "open" | "closed" | "cancelled" };
+export type AdminShift = ShiftLike & {
+  id: string; registeredCount: number; waitlistCount: number; status: "open" | "closed" | "cancelled";
+  /** R30: active sign-ups without attendance on a started shift */
+  pendingAttendance?: number;
+  endAt?: string | null; kind?: "fixed" | "flexible";
+};
 type Registration = {
   volunteerId: string; realName: string; status: "active" | "waitlisted" | "cancelled"; source: string;
   attendance: "present" | "absent" | null; serviceHours: number | null;
@@ -30,7 +36,7 @@ const HOUR_CHOICES = Array.from({ length: 8 }, (_, i) => i + 1);
 const hourChoices = (current: number | null) => current !== null && !HOUR_CHOICES.includes(current) ? [...HOUR_CHOICES, current].sort((a, b) => a - b) : HOUR_CHOICES;
 
 /** One shift for admins: roster (attendance, waitlist, assigning), stop / reopen, edit, cancel and delete. */
-export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterChange, flexible }: {
+export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterChange, flexible, heading, tags, rosterOnly }: {
   taskId: string;
   shift: AdminShift;
   ctl: Ctl;
@@ -38,6 +44,10 @@ export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterC
   afterChange: () => Promise<void>;
   /** R20: this shift is a slot of a flexible task */
   flexible?: { minHours: number; maxHours: number };
+  /** R30 (待處理 block): task name above the time, extra labels, and only the roster button (edit and copy stay in the task) */
+  heading?: ReactNode;
+  tags?: ReactNode;
+  rosterOnly?: boolean;
 }) {
   const { csrfToken, busy, fb, run } = ctl;
   const [rosterOpen, setRosterOpen] = useState(false);
@@ -111,7 +121,8 @@ export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterC
     void run(`reg-${shift.id}-${reg.volunteerId}`, async () => {
       await postJson(`/api/admin/shifts/${shift.id}/registrations/${encodeURIComponent(reg.volunteerId)}/attendance`, csrfToken,
         attendance === "present" ? { attendance, hours: hours ?? null } : { attendance });
-      await loadRoster();
+      // R30: the 待處理 block, the task list and the number on the menu change with it
+      await refresh();
       return attendance === "present" ? "已標記出席" : attendance === "absent" ? "已標記缺席" : "已改回未確認";
     });
   }
@@ -133,7 +144,7 @@ export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterC
         const who = pending[done]?.realName || "（未填姓名）";
         throw new Error(`已標記 ${done} 位出席；${who} 沒有標記成功（${errorOf(caught)}）。名單已重新整理，請再按一次「未確認者全部標出席」。`);
       } finally {
-        try { await loadRoster(); } catch { /* the message above still says what happened */ }
+        try { await refresh(); } catch { /* the message above still says what happened */ }
       }
       return `已將 ${pending.length} 位標記出席`;
     });
@@ -176,10 +187,15 @@ export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterC
   const unconfirmed = roster.filter(reg => reg.status === "active" && reg.attendance === null).length;
 
   return (
-    <article className={"card shift-card shift-compact" + (shift.status === "cancelled" ? " card-muted" : "")}>
+    <article id={rosterOnly ? undefined : "shift-" + shift.id} className={"card shift-card shift-compact" + (shift.status === "cancelled" ? " card-muted" : "") + ((shift.pendingAttendance ?? 0) > 0 ? " shift-pending" : "")}>
+      {heading ? <div className="shift-heading">{heading}</div> : null}
       <div className="card-head">
         <strong>{shiftTimeText(shift)}</strong>
-        {shift.status === "open" ? <StatusChip tone="green">開放登記</StatusChip> : shift.status === "closed" ? <StatusChip tone="gray">停止登記</StatusChip> : <StatusChip tone="red">已取消</StatusChip>}
+        <span className="chips">
+          {tags}
+          {(shift.pendingAttendance ?? 0) > 0 ? <StatusChip tone="amber">待確認出勤 {shift.pendingAttendance} 人</StatusChip> : null}
+          {shift.status === "open" ? <StatusChip tone="green">開放登記</StatusChip> : shift.status === "closed" ? <StatusChip tone="gray">停止登記</StatusChip> : <StatusChip tone="red">已取消</StatusChip>}
+        </span>
       </div>
       <dl className="facts">
         <dt>{flexible ? "人數" : "名額"}</dt>
@@ -189,20 +205,24 @@ export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterC
             : `已登記 ${shift.registeredCount}／${shift.capacity}`}
           {shift.waitlistCount > 0 ? `；候補 ${shift.waitlistCount} 人` : ""}
         </dd>
-        <dt>登記</dt><dd>{shift.signupOpensAt ? formatDateTime(shift.signupOpensAt) + " 開始" : "立即開始"}，{shift.signupClosesAt ? formatDateTime(shift.signupClosesAt) + " 截止" : "不設截止"}</dd>
+        {rosterOnly ? null : <><dt>登記</dt><dd>{shift.signupOpensAt ? formatDateTime(shift.signupOpensAt) + " 開始" : "立即開始"}，{shift.signupClosesAt ? formatDateTime(shift.signupClosesAt) + " 截止" : "不設截止"}</dd></>}
         {shift.location ? <><dt>地點</dt><dd>{shift.location}</dd></> : null}
-        {shift.note ? <><dt>說明</dt><dd>{shift.note}</dd></> : null}
+        {shift.note && !rosterOnly ? <><dt>說明</dt><dd>{shift.note}</dd></> : null}
       </dl>
       <div className="actions">
         <button className="btn" type="button" disabled={busy} onClick={() => void toggleRoster()}>
           {rosterOpen ? "收起名單" : started ? `名單與出勤（${shift.registeredCount + shift.waitlistCount}）` : `名單與代排（${shift.registeredCount + shift.waitlistCount}）`}
         </button>
-        {shift.status !== "cancelled" ? <button className="btn" type="button" disabled={busy} onClick={() => { fb.clear(); setCopying(false); setEditing(!editing); }}>{editing ? "收起編輯" : "編輯"}</button> : null}
-        <button className="btn" type="button" disabled={busy} onClick={() => { fb.clear(); setEditing(false); setCopying(!copying); }}>{copying ? "收起複製" : "複製"}</button>
-        {shift.status === "open" ? <button className="btn" type="button" disabled={busy} onClick={() => changeStatus("closed")}>停止登記</button> : null}
-        {shift.status === "closed" ? <button className="btn" type="button" disabled={busy} onClick={() => changeStatus("open")}>重新開放</button> : null}
-        {shift.status !== "cancelled" ? <button className="btn btn-danger" type="button" disabled={busy} onClick={() => changeStatus("cancelled")}>取消班次</button> : null}
-        {shift.status === "cancelled" ? <button className="btn btn-danger" type="button" disabled={busy} onClick={() => remove("shift-" + shift.id)}>刪除班次</button> : null}
+        {rosterOnly ? null : (
+          <>
+            {shift.status !== "cancelled" ? <button className="btn" type="button" disabled={busy} onClick={() => { fb.clear(); setCopying(false); setEditing(!editing); }}>{editing ? "收起編輯" : "編輯"}</button> : null}
+            <button className="btn" type="button" disabled={busy} onClick={() => { fb.clear(); setEditing(false); setCopying(!copying); }}>{copying ? "收起複製" : "複製"}</button>
+            {shift.status === "open" ? <button className="btn" type="button" disabled={busy} onClick={() => changeStatus("closed")}>停止登記</button> : null}
+            {shift.status === "closed" ? <button className="btn" type="button" disabled={busy} onClick={() => changeStatus("open")}>重新開放</button> : null}
+            {shift.status !== "cancelled" ? <button className="btn btn-danger" type="button" disabled={busy} onClick={() => changeStatus("cancelled")}>取消班次</button> : null}
+            {shift.status === "cancelled" ? <button className="btn btn-danger" type="button" disabled={busy} onClick={() => remove("shift-" + shift.id)}>刪除班次</button> : null}
+          </>
+        )}
       </div>
       <Feedback state={fb.feedback} at={"shift-" + shift.id} />
 
