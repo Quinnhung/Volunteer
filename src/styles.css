@@ -640,3 +640,6 @@ textarea.input { min-height: 84px; resize: vertical; }
 .backup-files li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; padding: 4px 0; border-bottom: 1px solid var(--line, #e3e8e4); overflow-wrap: anywhere; }
 #system-backup .section-title { margin-top: 12px; }
 .upload-banner { font-weight: 600; }
+
+/* R26: LINE 機器人 */
+.mono-line { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; overflow-wrap: anywhere; background: var(--brand-faint, #f6faf6); border: 1px solid var(--line, #e3e8e4); border-radius: 6px; padding: 6px 8px; margin: 4px 0 8px; }

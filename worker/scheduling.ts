@@ -344,6 +344,81 @@ async function listVolunteerShifts(ctx: FirestoreContext, who: Who): Promise<Res
   return json({ items, cancelHours: CANCEL_HOURS });
 }
 
+// ---------------------------------------------------------------- R26: data for the LINE bot
+
+export type LineShift = {
+  id: string; taskTitle: string; location: string; startAt: string; endAt: string; flexible: boolean;
+  /** places left (fixed: shift capacity; flexible: slot limit and task total); null = no limit */
+  remaining: number | null;
+  registered: Array<{ name: string; startAt: string | null }>;
+  waitlisted: string[];
+};
+
+/** Published, not cancelled shifts starting in [fromMs, toMs), with the names of who signed up (current roster names). */
+export async function shiftsForLine(ctx: FirestoreContext, fromMs: number, toMs: number): Promise<LineShift[]> {
+  const shifts = await runQuery(ctx, "shifts", { filters: [
+    { field: "startAt", op: "GREATER_THAN_OR_EQUAL", value: new Date(fromMs) },
+    { field: "startAt", op: "LESS_THAN", value: new Date(toMs) },
+  ], orderBy: "startAt", limit: 300 });
+  const live = shifts.map((shift) => ({ id: shift.id, values: fromFields(shift.fields) }))
+    .filter(({ values }) => values.status !== "cancelled" && ID_PATTERN.test(str(values.taskId)));
+  if (live.length === 0) return [];
+  const taskIds = [...new Set(live.map(({ values }) => str(values.taskId)))];
+  const flexibleIds = [...new Set(live.filter(({ values }) => isFlexibleShift(values)).map(({ values }) => str(values.taskId)))];
+  const shiftIds = live.map(({ id }) => id);
+  const chunks: string[][] = [];
+  for (let i = 0; i < shiftIds.length; i += IN_LIMIT) chunks.push(shiftIds.slice(i, i + IN_LIMIT));
+  const [tasks, flexShifts, regLists] = await Promise.all([
+    batchGet(ctx, taskIds.map((id) => "tasks/" + id)),
+    flexibleIds.length ? queryByTaskIds(ctx, "shifts", flexibleIds, ["taskId", "status", "registeredCount"]) : Promise.resolve([]),
+    Promise.all(chunks.map((ids) => runQuery(ctx, "registrations", { filters: [{ field: "shiftId", op: "IN", value: ids }], limit: 5000 }))),
+  ]);
+  const totals = totalsFrom(flexibleIds, tasks, flexShifts);
+  const regs = regLists.flat().map((reg) => fromFields(reg.fields)).filter((reg) => reg.status === "active" || reg.status === "waitlisted");
+  const subs = [...new Set(regs.map((reg) => str(reg.volunteerSub)).filter(Boolean))];
+  const people = subs.length ? await batchGet(ctx, subs.map((sub) => "volunteers/" + sub)) : new Map<string, Doc>();
+  const nameOf = (reg: Values) => str(fromFields(people.get("volunteers/" + str(reg.volunteerSub))?.fields).realName) || str(reg.realName) || "（未填姓名）";
+  const out: LineShift[] = [];
+  for (const { id, values } of live) {
+    const task = tasks.get("tasks/" + str(values.taskId));
+    const taskValues = task?.exists ? fromFields(task.fields) : null;
+    if (!taskValues || taskValues.status !== "published") continue;
+    const view = shiftView(id, values, taskValues, null, Date.now(), { totals: totals.get(str(values.taskId)) });
+    const mine = regs.filter((reg) => reg.shiftId === id);
+    const byTime = (a: Values, b: Values) => (timeMs(a.registeredAt) ?? 0) - (timeMs(b.registeredAt) ?? 0);
+    out.push({
+      id, taskTitle: str(taskValues.title), location: view.location, startAt: str(values.startAt), endAt: str(values.endAt),
+      flexible: view.kind === "flexible", remaining: view.remaining,
+      registered: mine.filter((reg) => reg.status === "active").sort(byTime).map((reg) => ({ name: nameOf(reg), startAt: typeof reg.startAt === "string" ? reg.startAt : null })),
+      waitlisted: mine.filter((reg) => reg.status === "waitlisted").sort((a, b) => (timeMs(a.waitlistedAt) ?? 0) - (timeMs(b.waitlistedAt) ?? 0)).map(nameOf),
+    });
+  }
+  return out;
+}
+
+export type LineMyShift = { taskTitle: string; location: string; startAt: string; endAt: string; myStartAt: string | null; status: "active" | "waitlisted"; flexible: boolean };
+
+/** One volunteer's registrations (active or waitlisted) on shifts that have not ended, soonest first. */
+export async function myShiftsForLine(ctx: FirestoreContext, sub: string): Promise<LineMyShift[]> {
+  const regs = (await runQuery(ctx, "registrations", { filters: [{ field: "volunteerSub", op: "EQUAL", value: sub }], limit: 2000 }))
+    .map((reg) => fromFields(reg.fields))
+    .filter((reg) => (reg.status === "active" || reg.status === "waitlisted") && ID_PATTERN.test(str(reg.shiftId)));
+  if (regs.length === 0) return [];
+  const shiftDocs = await batchGet(ctx, [...new Set(regs.map((reg) => "shifts/" + str(reg.shiftId)))]);
+  const nowMs = Date.now();
+  const rows = regs.map((reg) => ({ reg, shift: fromFields(shiftDocs.get("shifts/" + str(reg.shiftId))?.fields) }))
+    .filter(({ shift }) => shift.status !== "cancelled" && (timeMs(shift.endAt) ?? 0) > nowMs && ID_PATTERN.test(str(shift.taskId)));
+  if (rows.length === 0) return [];
+  const tasks = await batchGet(ctx, [...new Set(rows.map(({ shift }) => "tasks/" + str(shift.taskId)))]);
+  return rows.map(({ reg, shift }) => {
+    const task = fromFields(tasks.get("tasks/" + str(shift.taskId))?.fields);
+    return {
+      taskTitle: str(task.title), location: str(shift.location) || str(task.location), startAt: str(shift.startAt), endAt: str(shift.endAt),
+      myStartAt: typeof reg.startAt === "string" ? reg.startAt : null, status: reg.status as "active" | "waitlisted", flexible: isFlexibleShift(shift),
+    };
+  }).sort((a, b) => (timeMs(a.startAt) ?? 0) - (timeMs(b.startAt) ?? 0));
+}
+
 // ---------------------------------------------------------------- volunteer actions
 
 /**

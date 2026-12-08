@@ -20,4 +20,7 @@ export interface Env {
   GOOGLE_OAUTH_CALLBACK_URL?: string;
   DRIVE_TOKEN_ENCRYPTION_KEY?: string;
   DRIVE_OWNER_EMAIL?: string;
+  /** R26: LINE Official Account (Messaging API channel in the same provider as LINE Login). Both Secret. Optional: without them the bot is off. */
+  LINE_MESSAGING_CHANNEL_SECRET?: string;
+  LINE_MESSAGING_ACCESS_TOKEN?: string;
 }

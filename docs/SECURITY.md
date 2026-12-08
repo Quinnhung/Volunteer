@@ -95,6 +95,7 @@
 | 問題回報 | issue_report_status、issue_report_delete |
 | 外部服務 | drive_connect、sheets_sync |
 | 系統紀錄與備份 | system_log_sync、backup_manual（自動備份不寫 auditLogs，結果記在 system/backupStatus） |
+| LINE 機器人 | line_group_bind（操作人為在群組傳指令的超級管理員）、line_group_unbind |
 | 網站設定 | site_settings_update、privacy_notice_update |
 
 只記操作者、操作類型、對象與時間；不記真實姓名、Token 或個人資料內容。系統紀錄試算表把這些代碼對應成中文（D-064）。
@@ -123,6 +124,14 @@
 - 手動備份分批時，每一頁都由伺服器用 `SESSION_HASH_SECRET` 簽章，工作一小時內有效、只限同一位超級管理員；存檔前檢查每頁的簽章、順序與是否缺頁，瀏覽器無法加入或修改內容。
 - 排程的記錄只寫一行（`{"method":"CRON","path":"/cron/backup","status":…,"error":…}`），不含姓名、LINE sub 或檔案內容。
 - 舊備份自動刪除是永久刪除；收到刪除個人資料要求時，最多約 4 週後所有含該資料的備份都會被取代刪除。
+
+## 9c. LINE 機器人（R26）
+
+- `/api/line/webhook` 是公開入口：每個請求都驗證 `X-Line-Signature`（以 Channel secret 計算的 HMAC-SHA256，固定時間比對）；沒有簽章或不符回 401，不處理內容。兩個祕密沒有設定時回 503。
+- 機器人只回覆（Reply API），不主動推播；回覆前在 Firestore 確認發言者：群組只認已綁定的群組＋啟用中的管理員，一對一只認啟用中的志工或管理員；其他人只收到「成員專用」說明，不會看到任何班表或姓名。
+- 綁定群組限超級管理員在群組裡傳指令；解除綁定限網站的超級管理員（CSRF＋同源）。都寫入 auditLogs。
+- Channel secret 與 Channel access token 只存在 Cloudflare 祕密，不寫入 Firestore、回應或記錄。請求記錄只有路徑與狀態，不含使用者 ID、群組 ID、訊息內容或 reply token。
+- 群組回覆會顯示已登記志工的姓名；群組成員由管理員在 LINE 管理，網站管不到。
 
 ## 10. 環境變數與機密
 

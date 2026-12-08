@@ -56,7 +56,8 @@ export async function readPrivacy(ctx: FirestoreContext): Promise<PrivacyNotice>
   return privacyOf(fromFields(doc.fields));
 }
 
-async function publicSettings(env: Env, fresh: boolean): Promise<SiteSettings> {
+/** Site settings as everyone sees them (memory → KV → Firestore). R26: also used by the LINE bot. */
+export async function publicSettings(env: Env, fresh: boolean): Promise<SiteSettings> {
   if (!fresh && cache && Date.now() - cache.at < CACHE_MS) return cache.settings;
   if (!fresh) {
     const stored = await kvGetJson<Record<string, unknown>>(env, KV_KEY);
