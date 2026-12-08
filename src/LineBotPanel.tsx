@@ -76,7 +76,8 @@ export default function LineBotPanel({ csrfToken }: { csrfToken: string }) {
         {status.group ? <button className="btn btn-small btn-danger" type="button" disabled={busy} onClick={() => void unbind()}>解除綁定</button> : null}
       </div>
       <Feedback state={fb.feedback} at="line" />
-      <p className="hint">群組指令（只有綁定的群組、管理員傳才回覆）：/本週班表、/下週班表。一對一聊天：志工與管理員傳「我的班表」查看自己的班次；其他人會收到「成員專用」的說明。機器人只回覆、不主動發訊息，不用到每月則數。</p>
+      <p className="hint">群組指令（只有綁定的群組、管理員傳才回覆）：/今日班表、/明日班表、/本週班表、/下週班表、/缺額班次、/群組指令。一對一聊天：志工與管理員可用「我的班表」「可登記班次」「我的時數」「最新公告」「上傳照片」「功能選單」；管理員另有 /待辦、/查志工 姓名或編號（只在私訊回覆，群組裡不回）。其他人會收到「成員專用」的說明。機器人只回覆、不主動發訊息，不用到每月則數。</p>
+      <p className="hint">圖文選單建議（在 LINE 官方帳號管理後台設定，動作選「文字」）：我的班表、可登記班次、我的時數、最新公告、上傳照片、功能選單。</p>
     </div>
   );
 }

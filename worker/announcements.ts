@@ -79,6 +79,15 @@ async function publishedItems(ctx: FirestoreContext, onlyPublic: boolean) {
   return items.slice(0, onlyPublic ? PUBLIC_MAX : 50);
 }
 
+/** R28 (LINE 最新公告): the announcements a signed-in volunteer sees, in the same order, as plain text. */
+export async function announcementsForLine(ctx: FirestoreContext, max: number): Promise<Array<{ title: string; text: string; pinned: boolean; publishedAt: string | null }>> {
+  const items = await publishedItems(ctx, false);
+  return items.slice(0, max).map((item) => ({
+    title: item.title, text: htmlText(item.body), pinned: item.pinned,
+    publishedAt: typeof item.publishedAt === "string" ? item.publishedAt : typeof item.updatedAt === "string" ? item.updatedAt : null,
+  }));
+}
+
 async function listPublished(ctx: FirestoreContext, onlyPublic: boolean): Promise<Response> {
   return json({ items: await publishedItems(ctx, onlyPublic) });
 }

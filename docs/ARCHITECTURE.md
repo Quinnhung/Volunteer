@@ -53,7 +53,7 @@ Cloudflare Worker  volunteer-flow-sync
 | `issues.ts` | 問題回報與次數限制 |
 | `drive.ts`、`photos.ts` | 雲端硬碟連線、照片上傳與清單 |
 | `sheets.ts` | 試算表同步 |
-| `line-bot.ts` | LINE 機器人 webhook、群組綁定、Flex Message 卡片、超級管理員狀態面板（R26） |
+| `line-bot.ts` | LINE 機器人 webhook、指令解析（中文與英文別名）、群組綁定、Flex Message 卡片、管理員 /待辦 與 /查志工、超級管理員狀態面板（R26、R28）；查詢沿用 `scheduling.ts`、`announcements.ts`、`backup.ts` 的同一套計算 |
 | `backup.ts` | 系統紀錄試算表、JSON 備份（手動分批、每週排程）（R24） |
 | `siteSettings.ts` | 網站設定（公開讀取、超級管理員修改）、個資告知版本 |
 | `kv.ts` | Workers KV 讀寫（失敗時當作沒有快取） |

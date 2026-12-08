@@ -1,28 +1,38 @@
 import type { Env } from "./env";
 import type { FirestoreContext } from "./firestore";
-import { batchGet, commit, fromFields, getDocument, toFields } from "./firestore";
+import { batchGet, commit, fromFields, getDocument, runQuery, toFields } from "./firestore";
 import { getFirestoreContext } from "./gcp";
-import { auditWrite, checkWrite, docName, fail, getCaller, json } from "./access";
-import { myShiftsForLine, shiftsForLine } from "./scheduling";
-import type { LineMyShift, LineShift } from "./scheduling";
+import { auditWrite, checkWrite, docName, fail, getCaller, json, uploaderCode } from "./access";
+import { CANCEL_HOURS, adminTodoForLine, myShiftsForLine, serviceRecords, shiftsForLine, volunteerShiftData, volunteerShiftItems } from "./scheduling";
+import type { LineMyShift, LineShift, VolunteerShiftItem } from "./scheduling";
+import { announcementsForLine } from "./announcements";
+import { STATUS_PATH, needsAttention } from "./backup";
 import { publicSettings } from "./siteSettings";
 import type { SiteSettings, ThemeId } from "../src/siteConfig";
 
 // R26 (2026-12-08, D-066): LINE bot on a LINE Official Account in the same provider as LINE Login, so a LINE user
 // ID in a webhook is the same as the LINE sub the site stores. Replies only (Reply API: no monthly message quota);
 // the bot never pushes. Every reply is a Flex Message.
+// R28 (2026-12-08, D-069): the full command set. LINE is for looking things up; signing up, cancelling and uploading
+// photos stay on the site (buttons at the bottom of the cards open the right tab). Chinese words for buttons and the
+// rich menu, English slash words for typing; English words ignore upper/lower case.
 //
 // - POST /api/line/webhook                 LINE Platform → here. Checks X-Line-Signature, answers 200 at once and
 //                                          handles the events afterwards (waitUntil).
-//   Group chat: only the bound group, and only when the sender is an active admin, answers /本週班表 (/weekList)
-//   and /下週班表 (/nextWeek). A super admin binds the group with /綁定群組. Anything else in a group: no reply.
-//   One-to-one chat: an active volunteer or admin gets 我的班表 (with a quick-reply button); anyone else gets a
-//   short card saying the account is only for the unit's members.
+//   Group chat (only the bound group, only an active admin; anything else gets no reply):
+//     /綁定群組 /bind (super admin) · /今日班表 /today · /明日班表 /tomorrow · /本週班表 /weekList ·
+//     /下週班表 /nextWeek · /缺額班次 /open · /群組指令 /adminHelp
+//   One-to-one chat, active volunteer or admin:
+//     我的班表 /my · 可登記班次 /shifts · 我的時數 /hours · 最新公告 /news · 上傳照片 /photo ·
+//     功能選單 說明 /help (and any other text)
+//   One-to-one chat, admins only (never answered in a group, so nothing private is posted there):
+//     /待辦 /管理 /status · /查志工 <姓名或編號> (/查 <…>) · the group schedule commands above
+//   Anyone else (not an active volunteer or admin) gets a short card saying the account is only for the unit's members.
 // - GET  /api/admin/line-bot/status        super admin: configured or not, bot name, webhook URL and whether LINE uses
 //                                          it, bound group
 // - POST /api/admin/line-bot/unbind        super admin: forget the bound group
 //
-// The request log keeps only the path (no user ID, group ID, text or reply token).
+// The request log keeps only the path (no user ID, group ID, text, name searched for or reply token).
 
 export const LINE_PATH = "systemIntegrations/lineMessaging";
 const LINE_API = "https://api.line.me/v2/bot";
@@ -33,6 +43,12 @@ const DAY_MS = 24 * 3600_000;
 const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
 const MAX_SHIFTS_PER_DAY = 8;
 const MAX_MY_SHIFTS = 10;
+/** R28: 缺額班次 and 可登記班次 look this many days ahead and list at most LIST_MAX shifts */
+export const LIST_DAYS = 14;
+export const LIST_MAX = 10;
+const HOURS_RECENT = 5;
+const NEWS_MAX = 5;
+export const LOOKUP_MAX = 5;
 const encoder = new TextEncoder();
 
 /** Main colour of each theme (same as --brand in styles.css), for card headers and buttons. */
@@ -40,12 +56,27 @@ export const THEME_COLORS: Record<ThemeId, string> = {
   forest: "#1e6746", harbor: "#1f5c8f", terracotta: "#9e4127", berry: "#77406f", graphite: "#34444f",
 };
 
+/** Command words. English words are matched without regard to upper/lower case. /查志工 takes a name or number after it. */
 export const COMMANDS = {
-  thisWeek: ["/本週班表", "/weekList", "/weeklist"],
-  nextWeek: ["/下週班表", "/nextWeek", "/nextweek"],
-  bind: ["/綁定群組"],
-  mine: ["我的班表", "/我的班表", "班表"],
+  bind: ["/綁定群組", "/bind"],
+  today: ["/今日班表", "/today"],
+  tomorrow: ["/明日班表", "/tomorrow"],
+  thisWeek: ["/本週班表", "/weekList"],
+  nextWeek: ["/下週班表", "/nextWeek"],
+  open: ["/缺額班次", "/open"],
+  groupHelp: ["/群組指令", "/adminHelp"],
+  mine: ["我的班表", "/我的班表", "班表", "/my"],
+  shifts: ["可登記班次", "/可登記班次", "/shifts"],
+  hours: ["我的時數", "/我的時數", "/hours"],
+  news: ["最新公告", "/最新公告", "/news"],
+  photo: ["上傳照片", "/上傳照片", "/photo"],
+  help: ["功能選單", "/功能選單", "說明", "/說明", "/help"],
+  todo: ["/待辦", "待辦", "/管理", "/status"],
+  lookup: ["/查志工", "/查"],
 };
+type CommandKey = keyof typeof COMMANDS;
+const GROUP_COMMANDS: CommandKey[] = ["bind", "today", "tomorrow", "thisWeek", "nextWeek", "open", "groupHelp"];
+const SCHEDULE_COMMANDS: CommandKey[] = ["today", "tomorrow", "thisWeek", "nextWeek", "open", "groupHelp"];
 
 type WaitUntil = (promise: Promise<unknown>) => void;
 type LineEvent = {
@@ -84,8 +115,15 @@ function taipeiParts(ms: number) {
   return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(), w: d.getUTCDay(), hh: d.getUTCHours(), mm: d.getUTCMinutes() };
 }
 const pad = (n: number) => String(n).padStart(2, "0");
-function hm(iso: string): string { const p = taipeiParts(Date.parse(iso)); return pad(p.hh) + ":" + pad(p.mm); }
+const iso = (value: unknown): string => (typeof value === "string" ? value : "");
+function hm(value: string): string { const p = taipeiParts(Date.parse(value)); return pad(p.hh) + ":" + pad(p.mm); }
 function dayLabel(ms: number): string { const p = taipeiParts(ms); return p.m + "/" + p.d + "（" + WEEKDAYS[p.w] + "）"; }
+function dateTime(value: string): string { return dayLabel(Date.parse(value)) + " " + hm(value); }
+/** 00:00 Taiwan time of the day containing `nowMs`, plus `days` days. */
+export function dayStart(nowMs: number, days = 0): number {
+  const p = taipeiParts(nowMs);
+  return Date.UTC(p.y, p.m - 1, p.d + days) - TAIPEI_MS;
+}
 /** Monday 00:00 Taiwan time of the week containing `nowMs`, plus `weeks` weeks (Taiwan weeks run Monday to Sunday). */
 export function weekStart(nowMs: number, weeks = 0): number {
   const p = taipeiParts(nowMs);
@@ -98,31 +136,54 @@ function text(value: string, max = 300): string {
   if (!clean) return "—";
   return clean.length > max ? clean.slice(0, max - 1) + "…" : clean;
 }
+function hoursText(hours: number): string {
+  const rounded = Math.round(hours * 10) / 10;
+  return (Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)) + " 小時";
+}
 function unitName(settings: SiteSettings): string {
   if (settings.orgName) return settings.orgName;
   if (settings.subtitle && settings.subtitle !== "Volunteer Flow Sync") return settings.subtitle;
   return settings.siteName;
 }
+const colorOf = (settings: SiteSettings) => THEME_COLORS[settings.theme] ?? THEME_COLORS.forest;
 
 // ---------------------------------------------------------------- Flex Message builders
 
+const GREY = "#666666", AMBER = "#b45309", GREEN = "#15803d";
 function span(t: string, extra: Flex = {}): Flex { return { type: "text", text: text(t), wrap: true, size: "sm", ...extra }; }
+function note(t: string): Flex { return span(t, { color: GREY, size: "xs" }); }
 function header(title: string, color: string, sub?: string): Flex {
   const contents: Flex[] = [{ type: "text", text: text(title, 60), weight: "bold", color: "#ffffff", size: "md", wrap: true }];
   if (sub) contents.push({ type: "text", text: text(sub, 60), color: "#ffffffcc", size: "xs", wrap: true });
   return { type: "box", layout: "vertical", backgroundColor: color, paddingAll: "12px", contents };
 }
-function button(label: string, uri: string, color: string): Flex {
-  return { type: "box", layout: "vertical", contents: [{ type: "button", style: "primary", color, height: "sm", action: { type: "uri", label: text(label, 20), uri } }] };
+/** Footer with one to three link buttons (the first one filled, the others outlined). */
+function buttons(color: string, links: Array<[string, string]>): Flex {
+  return { type: "box", layout: "vertical", spacing: "sm", contents: links.map(([label, uri], i): Flex => ({
+    type: "button", style: i === 0 ? "primary" : "secondary", ...(i === 0 ? { color } : {}), height: "sm",
+    action: { type: "uri", label: text(label, 20), uri },
+  })) };
 }
+function button(label: string, uri: string, color: string): Flex { return buttons(color, [[label, uri]]); }
 function bubble(head: Flex, body: Flex[], footer?: Flex): Flex {
   const out: Flex = { type: "bubble", size: "mega", header: head, body: { type: "box", layout: "vertical", spacing: "md", contents: body.length ? body : [span("—")] } };
   if (footer) out.footer = footer;
   return out;
 }
-function flex(altText: string, contents: Flex, quickReply = false): Flex {
+/** Rows with a separator between them. */
+function rows(items: Flex[]): Flex[] { return items.flatMap((item, i) => (i ? [{ type: "separator" } as Flex, item] : [item])); }
+function stack(contents: Flex[]): Flex { return { type: "box", layout: "vertical", spacing: "xs", contents }; }
+
+/** Quick-reply buttons under one-to-one answers (LINE allows 13; labels at most 20 characters). */
+const VOLUNTEER_QUICK = ["我的班表", "可登記班次", "我的時數", "最新公告", "上傳照片", "功能選單"];
+function quickItems(admin: boolean): Array<[string, string]> {
+  const items: Array<[string, string]> = VOLUNTEER_QUICK.map((word) => [word, word]);
+  if (admin) items.splice(5, 0, ["待辦", "/待辦"]);
+  return items;
+}
+function flex(altText: string, contents: Flex, quick?: Array<[string, string]>): Flex {
   const message: Flex = { type: "flex", altText: text(altText, 390), contents };
-  if (quickReply) message.quickReply = { items: [{ type: "action", action: { type: "message", label: "我的班表", text: "我的班表" } }] };
+  if (quick?.length) message.quickReply = { items: quick.slice(0, 13).map(([label, said]) => ({ type: "action", action: { type: "message", label: text(label, 20), text: said } })) };
   return message;
 }
 
@@ -133,16 +194,22 @@ function shiftBox(shift: LineShift): Flex {
   const contents: Flex[] = [
     span(time + "　" + shift.taskTitle, { weight: "bold" }),
     span("已登記（" + shift.registered.length + "）：" + (names || "尚無"), { color: "#444444" }),
-    span(need, { color: shift.remaining !== null && shift.remaining > 0 ? "#b45309" : "#666666", size: "xs" }),
+    span(need, { color: shift.remaining !== null && shift.remaining > 0 ? AMBER : GREY, size: "xs" }),
   ];
-  if (shift.waitlisted.length) contents.push(span("候補：" + shift.waitlisted.join("、"), { color: "#666666", size: "xs" }));
-  if (shift.location) contents.push(span("地點：" + shift.location, { color: "#666666", size: "xs" }));
-  return { type: "box", layout: "vertical", spacing: "xs", contents };
+  if (shift.waitlisted.length) contents.push(note("候補：" + shift.waitlisted.join("、")));
+  if (shift.location) contents.push(note("地點：" + shift.location));
+  return stack(contents);
 }
+function dayBody(list: LineShift[]): Flex[] {
+  const body = rows(list.slice(0, MAX_SHIFTS_PER_DAY).map(shiftBox));
+  if (list.length > MAX_SHIFTS_PER_DAY) body.push(note("還有 " + (list.length - MAX_SHIFTS_PER_DAY) + " 個班次，請到網站查看"));
+  return body;
+}
+function missingOf(shifts: LineShift[]): number { return shifts.reduce((sum, s) => sum + (s.remaining ?? 0), 0); }
 
 /** One card per day with shifts (a week has at most 7, under LINE's 12-card limit). */
 export function weekMessage(shifts: LineShift[], fromMs: number, label: string, settings: SiteSettings, site: string): Flex {
-  const color = THEME_COLORS[settings.theme] ?? THEME_COLORS.forest;
+  const color = colorOf(settings);
   const range = dayLabel(fromMs) + "～" + dayLabel(fromMs + 6 * DAY_MS);
   const link = button("到網站登記", site + "/#open", color);
   if (shifts.length === 0) {
@@ -150,58 +217,290 @@ export function weekMessage(shifts: LineShift[], fromMs: number, label: string, 
   }
   const days = new Map<number, LineShift[]>();
   for (const shift of shifts) {
-    const p = taipeiParts(Date.parse(shift.startAt));
-    const key = Date.UTC(p.y, p.m - 1, p.d) - TAIPEI_MS;
+    const key = dayStart(Date.parse(shift.startAt));
     days.set(key, [...(days.get(key) ?? []), shift]);
   }
-  const bubbles = [...days.entries()].sort((a, b) => a[0] - b[0]).map(([day, list]) => {
-    const body: Flex[] = list.slice(0, MAX_SHIFTS_PER_DAY).flatMap((shift, i) => (i ? [{ type: "separator" } as Flex, shiftBox(shift)] : [shiftBox(shift)]));
-    if (list.length > MAX_SHIFTS_PER_DAY) body.push(span("還有 " + (list.length - MAX_SHIFTS_PER_DAY) + " 個班次，請到網站查看", { color: "#666666", size: "xs" }));
-    return bubble(header(dayLabel(day), color, label), body, link);
-  });
-  const missing = shifts.reduce((sum, s) => sum + (s.remaining ?? 0), 0);
+  const bubbles = [...days.entries()].sort((a, b) => a[0] - b[0]).map(([day, list]) => bubble(header(dayLabel(day), color, label), dayBody(list), link));
+  const missing = missingOf(shifts);
   const alt = label + " " + range + "：" + shifts.length + " 個班次" + (missing ? "，還缺 " + missing + " 人" : "");
   return flex(alt, bubbles.length === 1 ? bubbles[0] : { type: "carousel", contents: bubbles });
 }
 
-export function myMessage(items: LineMyShift[], name: string, settings: SiteSettings, site: string): Flex {
-  const color = THEME_COLORS[settings.theme] ?? THEME_COLORS.forest;
-  const body: Flex[] = [];
-  for (const item of items.slice(0, MAX_MY_SHIFTS)) {
-    if (body.length) body.push({ type: "separator" });
-    const start = item.myStartAt ?? item.startAt;
-    const time = dayLabel(Date.parse(start)) + " " + hm(start) + "–" + hm(item.endAt);
-    const rows: Flex[] = [span(time, { weight: "bold" }), span(item.taskTitle)];
-    rows.push(span(item.status === "active" ? "已登記" : "候補中", { color: item.status === "active" ? "#15803d" : "#b45309", size: "xs" }));
-    if (item.location) rows.push(span("地點：" + item.location, { color: "#666666", size: "xs" }));
-    body.push({ type: "box", layout: "vertical", spacing: "xs", contents: rows });
-  }
-  if (items.length === 0) body.push(span("目前沒有登記的班次。"));
-  if (items.length > MAX_MY_SHIFTS) body.push(span("還有 " + (items.length - MAX_MY_SHIFTS) + " 個，請到網站查看", { color: "#666666", size: "xs" }));
-  const alt = "我的班表：" + (items.length ? items.length + " 個班次，最近 " + dayLabel(Date.parse(items[0].myStartAt ?? items[0].startAt)) : "目前沒有登記的班次");
-  return flex(alt, bubble(header("我的班表", color, text(name, 30)), body, button("到網站看我的班表", site + "/#mine", color)), true);
+/** R28: 今日班表 / 明日班表 — one card for one day. */
+export function dayMessage(shifts: LineShift[], dayMs: number, label: string, settings: SiteSettings, site: string): Flex {
+  const color = colorOf(settings);
+  const link = button("到網站登記", site + "/#open", color);
+  if (shifts.length === 0) return flex(label + " " + dayLabel(dayMs) + "：沒有排班", bubble(header(label, color, dayLabel(dayMs)), [span(label.slice(0, 2) + "沒有排班。")], link));
+  const missing = missingOf(shifts);
+  const alt = label + " " + dayLabel(dayMs) + "：" + shifts.length + " 個班次" + (missing ? "，還缺 " + missing + " 人" : "");
+  return flex(alt, bubble(header(label, color, dayLabel(dayMs)), dayBody(shifts), link));
 }
 
-export function helpMessage(settings: SiteSettings, site: string): Flex {
-  const color = THEME_COLORS[settings.theme] ?? THEME_COLORS.forest;
-  return flex("點「我的班表」查看自己的班次", bubble(header(unitName(settings), color), [
-    span("點下面的「我的班表」，或傳「我的班表」，就能查看自己接下來的班次。"),
-  ], button("開啟網站", site + "/", color)), true);
+type ListShift = Pick<VolunteerShiftItem, "taskTitle" | "location" | "startAt" | "endAt" | "remaining" | "kind" | "signupState" | "myStatus" | "latestStartAt">;
+function timeRange(item: Pick<ListShift, "startAt" | "endAt" | "kind">): string {
+  return dateTime(iso(item.startAt)) + "–" + hm(iso(item.endAt)) + (item.kind === "flexible" ? "（彈性時段）" : "");
+}
+
+/** R28: 缺額班次 (group, admins) — shifts in the next LIST_DAYS days that are open for sign-up and still need people. */
+export function openShifts(items: ListShift[], nowMs: number): ListShift[] {
+  const until = nowMs + LIST_DAYS * DAY_MS;
+  return items.filter((item) => item.signupState === "open" && item.remaining !== null && item.remaining > 0 && (Date.parse(iso(item.startAt)) || 0) < until);
+}
+export function openMessage(items: ListShift[], settings: SiteSettings, site: string): Flex {
+  const color = colorOf(settings);
+  const body = rows(items.slice(0, LIST_MAX).map((item) => stack([
+    span(timeRange(item), { weight: "bold" }), span(item.taskTitle), span("還缺 " + item.remaining + " 人", { color: AMBER, size: "xs" }),
+    ...(item.location ? [note("地點：" + item.location)] : []),
+  ])));
+  if (items.length === 0) body.push(span("未來 " + LIST_DAYS + " 天沒有缺人的班次。"));
+  if (items.length > LIST_MAX) body.push(note("還有 " + (items.length - LIST_MAX) + " 個，請點下方按鈕到網站看全部"));
+  const missing = items.reduce((sum, item) => sum + (item.remaining ?? 0), 0);
+  const alt = items.length ? "缺額班次：未來 " + LIST_DAYS + " 天有 " + items.length + " 個班次還缺 " + missing + " 人" : "缺額班次：未來 " + LIST_DAYS + " 天沒有缺人的班次";
+  return flex(alt, bubble(header("缺額班次", color, "未來 " + LIST_DAYS + " 天"), body, button("到網站登記", site + "/#open", color)));
+}
+
+/** R28: 可登記班次 (one-to-one) — shifts in the next LIST_DAYS days that are open for sign-up and that this person has
+ * not signed up for or joined the waitlist of (full ones can still be waitlisted). */
+export function signupShifts(items: ListShift[], nowMs: number): ListShift[] {
+  const until = nowMs + LIST_DAYS * DAY_MS;
+  return items.filter((item) => item.signupState === "open" && item.myStatus !== "active" && item.myStatus !== "waitlisted" && (Date.parse(iso(item.startAt)) || 0) < until);
+}
+export function shiftsMessage(items: ListShift[], settings: SiteSettings, site: string, quick: Array<[string, string]>): Flex {
+  const color = colorOf(settings);
+  const body = rows(items.slice(0, LIST_MAX).map((item) => {
+    const room = item.remaining === null ? ["可登記", GREEN] : item.remaining > 0 ? ["可登記（剩 " + item.remaining + " 位）", GREEN] : ["已額滿，可候補", AMBER];
+    return stack([span(timeRange(item), { weight: "bold" }), span(item.taskTitle), span(room[0], { color: room[1], size: "xs" }),
+      ...(item.location ? [note("地點：" + item.location)] : [])]);
+  }));
+  if (items.length === 0) body.push(span("未來 " + LIST_DAYS + " 天沒有可以登記的班次。"));
+  if (items.length > LIST_MAX) body.push(note("還有 " + (items.length - LIST_MAX) + " 個，請點下方按鈕到網站看全部"));
+  body.push(note("登記請到網站操作。"));
+  const alt = items.length ? "可登記班次：未來 " + LIST_DAYS + " 天有 " + items.length + " 個" : "可登記班次：未來 " + LIST_DAYS + " 天沒有可以登記的班次";
+  return flex(alt, bubble(header("可登記班次", color, "未來 " + LIST_DAYS + " 天"), body, button("到網站登記", site + "/#open", color)), quick);
+}
+
+export function myMessage(items: LineMyShift[], name: string, settings: SiteSettings, site: string, quick: Array<[string, string]> = quickItems(false), nowMs = Date.now()): Flex {
+  const color = colorOf(settings);
+  const body: Flex[] = [];
+  for (const item of items.slice(0, MAX_MY_SHIFTS)) {
+    const start = item.myStartAt ?? item.startAt;
+    const parts: Flex[] = [span(dateTime(start) + "–" + hm(item.endAt), { weight: "bold" }), span(item.taskTitle)];
+    parts.push(span(item.status === "active" ? "已登記" : "候補中", { color: item.status === "active" ? GREEN : AMBER, size: "xs" }));
+    if (item.status === "active") {
+      const deadline = Date.parse(start) - CANCEL_HOURS * 3600_000;
+      parts.push(note(nowMs < deadline ? "可取消到 " + dateTime(new Date(deadline).toISOString()) : "已過取消期限，要請假請聯絡管理員"));
+    }
+    if (item.location) parts.push(note("地點：" + item.location));
+    body.push(stack(parts));
+  }
+  const list = rows(body);
+  if (items.length === 0) list.push(span("目前沒有登記的班次。"));
+  if (items.length > MAX_MY_SHIFTS) list.push(note("還有 " + (items.length - MAX_MY_SHIFTS) + " 個，請到網站查看"));
+  const alt = "我的班表：" + (items.length ? items.length + " 個班次，最近 " + dayLabel(Date.parse(items[0].myStartAt ?? items[0].startAt)) : "目前沒有登記的班次");
+  return flex(alt, bubble(header("我的班表", color, text(name, 30)), list,
+    buttons(color, [["到網站看我的班表", site + "/#mine"], ["找可登記的班次", site + "/#open"]])), quick);
+}
+
+type Records = Awaited<ReturnType<typeof serviceRecords>>;
+/** R28: 我的時數 — the same totals as 我的服務紀錄 on the site, and the last few shifts. */
+export function hoursMessage(records: Records, name: string, settings: SiteSettings, site: string, quick: Array<[string, string]>): Flex {
+  const color = colorOf(settings);
+  const body: Flex[] = [stack([
+    span("累計出席 " + records.presentCount + " 次", { weight: "bold", size: "md" }),
+    span("服務時數 " + hoursText(records.totalHours), { weight: "bold", size: "md" }),
+  ])];
+  const recent = records.items.slice(0, HOURS_RECENT);
+  if (recent.length) {
+    body.push({ type: "separator" }, note("最近 " + recent.length + " 次"));
+    for (const item of recent) {
+      const state = item.attendance === "present" ? "出席" + (item.serviceHours !== null ? " " + hoursText(item.serviceHours) : "") : item.attendance === "absent" ? "未出席" : "待確認";
+      body.push(stack([span(dayLabel(Date.parse(iso(item.startAt))) + "　" + item.taskTitle),
+        span(state, { color: item.attendance === "present" ? GREEN : item.attendance === "absent" ? GREY : AMBER, size: "xs" })]));
+    }
+  } else {
+    body.push(note("還沒有服務紀錄。"));
+  }
+  const alt = "我的時數：出席 " + records.presentCount + " 次，" + hoursText(records.totalHours);
+  return flex(alt, bubble(header("我的時數", color, text(name, 30)), body, button("到網站看服務紀錄", site + "/#mine", color)), quick);
+}
+
+type NewsItem = { title: string; text: string; pinned: boolean; publishedAt: string | null };
+/** R28: 最新公告 — pinned announcements with a short summary, then the newest titles. */
+export function newsMessage(items: NewsItem[], settings: SiteSettings, site: string, quick: Array<[string, string]>): Flex {
+  const color = colorOf(settings);
+  const body = rows(items.slice(0, NEWS_MAX).map((item) => {
+    const parts: Flex[] = [span((item.pinned ? "📌 " : "") + item.title, { weight: "bold" })];
+    if (item.publishedAt) parts.push(note(dayLabel(Date.parse(item.publishedAt))));
+    if (item.pinned && item.text.trim()) parts.push(span(text(item.text, 80), { color: "#444444", size: "xs" }));
+    return stack(parts);
+  }));
+  if (items.length === 0) body.push(span("目前沒有公告。"));
+  const alt = items.length ? "最新公告：" + items[0].title : "最新公告：目前沒有公告";
+  return flex(alt, bubble(header("最新公告", color, unitName(settings)), body, button("到網站看全文", site + "/", color)), quick);
+}
+
+/** R28: 上傳照片 — the code added to the names of photos this person uploads, and a button to the upload page. */
+export function photoMessage(code: string, settings: SiteSettings, site: string, quick: Array<[string, string]>): Flex {
+  const color = colorOf(settings);
+  return flex("上傳照片：你的檔名識別碼是 " + code, bubble(header("上傳照片", color), [
+    span("你的檔名識別碼：" + code, { weight: "bold" }),
+    span("在網站上傳的照片，檔名會自動加上這個識別碼，方便管理員知道是誰拍的。"),
+    note("請用網站上傳原始檔；用 LINE 傳照片會被壓縮。"),
+  ], button("到網站上傳照片", site + "/#photos", color)), quick);
+}
+
+export function helpMessage(settings: SiteSettings, site: string, admin = false): Flex {
+  const color = colorOf(settings);
+  const line = (cmd: string, what: string) => stack([span(cmd, { weight: "bold" }), note(what)]);
+  const body: Flex[] = [
+    span("點下方按鈕，或直接傳下面的文字："),
+    line("我的班表", "接下來登記和候補的班次、可取消期限"),
+    line("可登記班次", "未來 " + LIST_DAYS + " 天還能登記或候補的班次"),
+    line("我的時數", "累計出席次數、服務時數與最近紀錄"),
+    line("最新公告", "置頂公告與最新公告"),
+    line("上傳照片", "檔名識別碼與上傳頁面"),
+  ];
+  if (admin) {
+    body.push({ type: "separator" }, note("管理員（只在私訊回覆）"),
+      line("/待辦", "待審核、待確認出勤、候補等待處理的數量"),
+      line("/查志工 姓名或編號", "某位志工的排班與累計時數"),
+      line("/今日班表 /明日班表 /本週班表 /下週班表 /缺額班次", "全隊排班"));
+  }
+  body.push(note("登記、取消與上傳照片請到網站操作。"));
+  return flex("功能選單：我的班表、可登記班次、我的時數、最新公告、上傳照片", bubble(header(unitName(settings), color, "功能選單"), body, button("開啟網站", site + "/", color)), quickItems(admin));
+}
+
+/** R28: /群組指令 — what admins can type in the bound group. */
+export function groupHelpMessage(settings: SiteSettings): Flex {
+  const color = colorOf(settings);
+  const line = (cmd: string, what: string) => stack([span(cmd, { weight: "bold" }), note(what)]);
+  return flex("群組指令：/今日班表 /明日班表 /本週班表 /下週班表 /缺額班次", bubble(header("群組指令", color, "管理員在這個群組輸入"), [
+    line("/今日班表（/today）", "今天的班次、地點與值勤人員"),
+    line("/明日班表（/tomorrow）", "明天的班次與值勤人員"),
+    line("/本週班表（/weekList）", "本週一到週日的排班"),
+    line("/下週班表（/nextWeek）", "下週排班與缺額"),
+    line("/缺額班次（/open）", "未來 " + LIST_DAYS + " 天還缺人的班次"),
+    note("只有管理員輸入才會回覆。/待辦、/查志工 請私訊機器人使用。"),
+  ]));
 }
 
 /** Answer to anyone who is not an active volunteer or admin of this unit. */
 export function outsiderMessage(settings: SiteSettings): Flex {
-  const color = THEME_COLORS[settings.theme] ?? THEME_COLORS.forest;
+  const color = colorOf(settings);
   const unit = unitName(settings);
   return flex("這是「" + unit + "」成員專用的帳號，外部人員無法使用。", bubble(header(unit, color), [
     span("這是「" + unit + "」成員專用的帳號，外部人員無法使用。"),
-    span("本隊志工若剛完成加入手續，請等管理員核准後再試。", { color: "#666666", size: "xs" }),
+    note("本隊志工若剛完成加入手續，請等管理員核准後再試。"),
   ]));
 }
 
-function noticeMessage(title: string, message: string, settings: SiteSettings): Flex {
-  const color = THEME_COLORS[settings.theme] ?? THEME_COLORS.forest;
-  return flex(message, bubble(header(title, color), [span(message)]));
+function noticeMessage(title: string, message: string, settings: SiteSettings, quick?: Array<[string, string]>): Flex {
+  return flex(message, bubble(header(title, colorOf(settings)), [span(message)]), quick);
+}
+
+// ---------------------------------------------------------------- admin: /待辦 and /查志工
+
+export type Todo = {
+  pendingApplications: number; pendingAttendance: number; waitlistShifts: number; waitlistWithRoom: number;
+  /** super admin only */
+  newIssues?: number; backup?: { at: string | null; ok: boolean | null; attention: boolean };
+};
+export function todoMessage(todo: Todo, settings: SiteSettings, site: string, quick: Array<[string, string]>): Flex {
+  const color = colorOf(settings);
+  const item = (label: string, count: number, unit: string, extra = "") => ({
+    type: "box", layout: "horizontal", contents: [
+      span(label, { flex: 5 }),
+      span(count + " " + unit + extra, { flex: 4, align: "end", weight: count ? "bold" : "regular", color: count ? AMBER : GREY }),
+    ],
+  } as Flex);
+  const body: Flex[] = [
+    item("待審核加入申請", todo.pendingApplications, "筆"),
+    item("待確認出勤", todo.pendingAttendance, "人次"),
+    item("有候補的班次", todo.waitlistShifts, "個"),
+  ];
+  if (todo.waitlistWithRoom) body.push(note("其中 " + todo.waitlistWithRoom + " 個已有空位，可以遞補候補的人。"));
+  const links: Array<[string, string]> = [["任務管理", site + "/#tasks"], ["志工名冊", site + "/#roster"]];
+  if (todo.newIssues !== undefined) {
+    body.push({ type: "separator" }, item("未處理問題回報", todo.newIssues, "筆"));
+    const b = todo.backup;
+    const backupText = !b || !b.at ? "還沒有執行過自動備份" : "上次自動備份 " + dateTime(b.at) + (b.ok === false ? " 失敗" : " 成功");
+    body.push(span(backupText, { color: b?.attention ? AMBER : GREY, size: "xs" }));
+    if (b?.attention) body.push(span("備份需要處理，請到「系統設定 → 系統紀錄與備份」查看。", { color: AMBER, size: "xs" }));
+    links.push(["系統設定", site + "/#system"]);
+  }
+  const total = todo.pendingApplications + todo.pendingAttendance + todo.waitlistShifts + (todo.newIssues ?? 0);
+  const alt = "待辦：申請 " + todo.pendingApplications + "、待確認出勤 " + todo.pendingAttendance + "、候補班次 " + todo.waitlistShifts +
+    (todo.newIssues !== undefined ? "、問題回報 " + todo.newIssues : "");
+  return flex(alt, bubble(header("待辦", color, total ? "有 " + total + " 項待處理" : "目前沒有待處理事項"), body, buttons(color, links)), quick);
+}
+
+export type Person = { sub: string; realName: string; code: string; status: string };
+function normalized(value: string): string { return value.replace(/\s+/g, "").toLowerCase(); }
+/** Volunteers whose number (exact) or real name (part of it) matches; exact number, then exact name, then the rest. */
+export function findPeople(people: Person[], query: string): Person[] {
+  const q = normalized(query);
+  if (!q) return [];
+  const rank = (p: Person) => (normalized(p.code) === q ? 0 : normalized(p.realName) === q ? 1 : normalized(p.realName).includes(q) ? 2 : 9);
+  return people.filter((p) => rank(p) < 9).sort((a, b) => rank(a) - rank(b) || a.realName.localeCompare(b.realName, "zh-Hant"));
+}
+type Detail = Awaited<ReturnType<typeof volunteerShiftData>>;
+export function lookupMessage(query: string, found: Person[], detail: Detail | null, settings: SiteSettings, site: string, quick: Array<[string, string]>): Flex {
+  const color = colorOf(settings);
+  const roster = button("到志工名冊", site + "/#roster", color);
+  if (found.length === 0) {
+    return flex("查志工：找不到「" + query + "」", bubble(header("查志工", color), [span("找不到符合「" + text(query, 30) + "」的志工。"), note("請輸入姓名的一部分或志工編號，例如：/查志工 王小明")], roster), quick);
+  }
+  if (found.length > 1 || !detail) {
+    const shown = found.slice(0, LOOKUP_MAX);
+    const body = rows(shown.map((p) => stack([span(p.realName || "（未填姓名）", { weight: "bold" }), note("編號 " + p.code + (p.status === "suspended" ? "・已停權" : ""))])));
+    if (found.length > LOOKUP_MAX) body.push(note("還有 " + (found.length - LOOKUP_MAX) + " 位符合，請輸入更完整的姓名或志工編號。"));
+    body.push(note("點下方按鈕查看其中一位。"));
+    const picks: Array<[string, string]> = shown.map((p) => [(p.realName || "未填姓名").slice(0, 12) + " " + p.code, "/查志工 " + p.code]);
+    return flex("查志工：「" + query + "」有 " + found.length + " 位符合", bubble(header("查志工", color, "有 " + found.length + " 位符合"), body, roster), [...picks, ...quick].slice(0, 13));
+  }
+  const person = found[0];
+  const body: Flex[] = [stack([
+    span("累計出席 " + detail.allPresentCount + " 次・" + hoursText(detail.allServiceHours), { weight: "bold" }),
+    note("編號 " + person.code + (person.status === "suspended" ? "・已停權" : "")),
+  ]), { type: "separator" }, note("接下來的班次")];
+  const upcoming = detail.upcoming.slice(0, LOOKUP_MAX);
+  for (const item of upcoming) {
+    const start = item.myStartAt ?? iso(item.startAt);
+    body.push(stack([span(dateTime(start) + "　" + item.taskTitle),
+      span(item.status === "waitlisted" ? "候補中" : item.started ? "進行中" : "已登記", { color: item.status === "waitlisted" ? AMBER : GREEN, size: "xs" })]));
+  }
+  if (upcoming.length === 0) body.push(span("沒有登記的班次。"));
+  if (detail.upcoming.length > LOOKUP_MAX) body.push(note("還有 " + (detail.upcoming.length - LOOKUP_MAX) + " 個，請到志工名冊查看"));
+  const alt = "查志工：" + (person.realName || person.code) + "，出席 " + detail.allPresentCount + " 次，接下來 " + detail.upcoming.length + " 個班次";
+  return flex(alt, bubble(header(person.realName || "（未填姓名）", color, "查志工"), body, roster), quick);
+}
+
+async function todoFor(ctx: FirestoreContext, superAdmin: boolean): Promise<Todo> {
+  const [applications, work, issues, backup] = await Promise.all([
+    runQuery(ctx, "volunteerApplications", { filters: [{ field: "status", op: "EQUAL", value: "pending" }], select: ["status"], limit: 1000 }),
+    adminTodoForLine(ctx),
+    superAdmin ? runQuery(ctx, "issueReports", { select: ["status"], limit: 1000 }) : Promise.resolve(null),
+    superAdmin ? getDocument(ctx, STATUS_PATH) : Promise.resolve(null),
+  ]);
+  const todo: Todo = { pendingApplications: applications.length, ...work };
+  if (superAdmin) {
+    // same rule as the problem report list: anything not marked done is new
+    todo.newIssues = (issues ?? []).filter((doc) => fromFields(doc.fields).status !== "done").length;
+    const values = fromFields(backup?.fields);
+    todo.backup = { at: typeof values.autoAt === "string" ? values.autoAt : null, ok: typeof values.autoOk === "boolean" ? values.autoOk : null, attention: needsAttention(values, Date.now()) };
+  }
+  return todo;
+}
+
+async function lookupFor(ctx: FirestoreContext, query: string): Promise<{ found: Person[]; detail: Detail | null }> {
+  const docs = await runQuery(ctx, "volunteers", { select: ["realName", "volunteerCode", "status"], limit: 5000 });
+  const people = docs.map((doc) => {
+    const v = fromFields(doc.fields);
+    return { sub: doc.id, realName: typeof v.realName === "string" ? v.realName : "", status: typeof v.status === "string" ? v.status : "",
+      code: uploaderCode({ userSub: doc.id, volunteerCode: typeof v.volunteerCode === "string" ? v.volunteerCode : "" }) };
+  });
+  const found = findPeople(people, query);
+  return { found, detail: found.length === 1 ? await volunteerShiftData(ctx, found[0].sub) : null };
 }
 
 // ---------------------------------------------------------------- webhook
@@ -218,8 +517,11 @@ async function reply(env: Env, replyToken: string, messages: Flex[]): Promise<bo
     return false;
   }
 }
+async function send(env: Env, token: string, message: Flex, done: string): Promise<string> {
+  return (await reply(env, token, [message])) ? done : "reply_failed";
+}
 
-type Member = { volunteer: boolean; admin: boolean; superAdmin: boolean; name: string };
+type Member = { volunteer: boolean; admin: boolean; superAdmin: boolean; name: string; code: string };
 async function memberOf(ctx: FirestoreContext, sub: string): Promise<Member> {
   const docs = await batchGet(ctx, ["volunteers/" + sub, "admins/" + sub, "users/" + sub]);
   const volunteer = fromFields(docs.get("volunteers/" + sub)?.fields);
@@ -227,15 +529,43 @@ async function memberOf(ctx: FirestoreContext, sub: string): Promise<Member> {
   const user = fromFields(docs.get("users/" + sub)?.fields);
   const isAdmin = admin.status === "active" && (admin.role === "admin" || admin.role === "super_admin");
   const name = (typeof volunteer.realName === "string" && volunteer.realName) || (typeof user.displayName === "string" && user.displayName) || "";
-  return { volunteer: volunteer.status === "active", admin: isAdmin, superAdmin: isAdmin && admin.role === "super_admin", name };
+  const code = uploaderCode({ userSub: sub, volunteerCode: typeof volunteer.volunteerCode === "string" ? volunteer.volunteerCode : "" });
+  return { volunteer: volunteer.status === "active", admin: isAdmin, superAdmin: isAdmin && admin.role === "super_admin", name, code };
 }
 
-function command(raw: string): keyof typeof COMMANDS | null {
-  const value = raw.trim();
-  for (const [key, words] of Object.entries(COMMANDS) as Array<[keyof typeof COMMANDS, string[]]>) {
-    if (words.includes(value)) return key;
+/** The command in a message and, for /查志工, what follows it. Full-width spaces count as spaces. */
+export function parseCommand(raw: string): { cmd: CommandKey; arg: string } | null {
+  const value = raw.replace(/　/g, " ").trim();
+  const lookup = value.match(/^(\/查志工|\/查)(?:\s+([\s\S]*))?$/);
+  if (lookup) return { cmd: "lookup", arg: (lookup[2] ?? "").trim().slice(0, 30) };
+  const lower = value.toLowerCase();
+  for (const [key, words] of Object.entries(COMMANDS) as Array<[CommandKey, string[]]>) {
+    if (key !== "lookup" && words.some((word) => word.toLowerCase() === lower)) return { cmd: key, arg: "" };
   }
   return null;
+}
+
+/** 今日／明日／本週／下週班表 and 缺額班次 (group, or an admin in one-to-one chat). */
+async function scheduleReply(env: Env, ctx: FirestoreContext, token: string, cmd: CommandKey, settings: SiteSettings, site: string, quick?: Array<[string, string]>): Promise<string> {
+  const nowMs = Date.now();
+  let message: Flex;
+  let done = "week_sent";
+  if (cmd === "groupHelp") {
+    message = groupHelpMessage(settings);
+    done = "group_help";
+  } else if (cmd === "open") {
+    message = openMessage(openShifts(await volunteerShiftItems(ctx, null), nowMs), settings, site);
+    done = "open_sent";
+  } else if (cmd === "today" || cmd === "tomorrow") {
+    const from = dayStart(nowMs, cmd === "tomorrow" ? 1 : 0);
+    message = dayMessage(await shiftsForLine(ctx, from, from + DAY_MS), from, cmd === "tomorrow" ? "明日班表" : "今日班表", settings, site);
+    done = "day_sent";
+  } else {
+    const from = weekStart(nowMs, cmd === "nextWeek" ? 1 : 0);
+    message = weekMessage(await shiftsForLine(ctx, from, from + 7 * DAY_MS), from, cmd === "nextWeek" ? "下週班表" : "本週班表", settings, site);
+  }
+  if (quick) message.quickReply = flex("x", {}, quick).quickReply;
+  return send(env, token, message, done);
 }
 
 /** Handles one event; returns what was done (for the status record and the tests), never throws. */
@@ -257,8 +587,9 @@ export async function handleEvent(env: Env, ctx: FirestoreContext, event: LineEv
     const isMessage = event.type === "message" && event.message?.type === "text";
     if (source.type === "group") {
       if (!isMessage || !GROUP_ID.test(source.groupId ?? "") || !USER_ID.test(userId) || !token) return "ignored";
-      const cmd = command(event.message?.text ?? "");
-      if (cmd !== "thisWeek" && cmd !== "nextWeek" && cmd !== "bind") return "ignored";
+      const cmd = parseCommand(event.message?.text ?? "")?.cmd;
+      // /待辦, /查志工 and the personal commands are never answered in a group
+      if (!cmd || !GROUP_COMMANDS.includes(cmd)) return "ignored";
       const [member, doc, settings] = await Promise.all([memberOf(ctx, userId), getDocument(ctx, LINE_PATH), publicSettings(env, false)]);
       if (!member.admin) return "ignored";
       const bound = fromFields(doc.fields);
@@ -275,27 +606,36 @@ export async function handleEvent(env: Env, ctx: FirestoreContext, event: LineEv
             updateMask: { fieldPaths: ["groupId", "groupStatus", "boundAt", "boundBySub"] } },
           auditWrite(ctx, userId, "line_group_bind", LINE_PATH, now),
         ]);
-        await reply(env, token, [noticeMessage("已綁定這個群組", "管理員在這個群組傳 /本週班表 或 /下週班表，就能查看排班。", settings)]);
+        await reply(env, token, [noticeMessage("已綁定這個群組", "管理員在這個群組傳 /群組指令，就能看到可以查詢的排班指令。", settings)]);
         return "bound";
       }
       if (boundGroup !== source.groupId || bound.groupStatus === "left") return "ignored";
-      const from = weekStart(Date.now(), cmd === "nextWeek" ? 1 : 0);
-      const shifts = await shiftsForLine(ctx, from, from + 7 * DAY_MS);
-      const ok = await reply(env, token, [weekMessage(shifts, from, cmd === "nextWeek" ? "下週班表" : "本週班表", settings, site)]);
-      return ok ? "week_sent" : "reply_failed";
+      return scheduleReply(env, ctx, token, cmd, settings, site);
     }
     if (source.type === "user") {
       if (!USER_ID.test(userId) || !token) return "ignored";
       if (!(event.type === "follow" || isMessage)) return "ignored";
       const [member, settings] = await Promise.all([memberOf(ctx, userId), publicSettings(env, false)]);
-      if (!member.volunteer && !member.admin) {
-        return (await reply(env, token, [outsiderMessage(settings)])) ? "outsider" : "reply_failed";
+      if (!member.volunteer && !member.admin) return send(env, token, outsiderMessage(settings), "outsider");
+      const parsed = isMessage ? parseCommand(event.message?.text ?? "") : null;
+      const cmd = parsed?.cmd;
+      const quick = quickItems(member.admin);
+      switch (cmd) {
+        case "mine": return send(env, token, myMessage(await myShiftsForLine(ctx, userId), member.name, settings, site, quick), "mine_sent");
+        case "shifts": return send(env, token, shiftsMessage(signupShifts(await volunteerShiftItems(ctx, userId), Date.now()), settings, site, quick), "shifts_sent");
+        case "hours": return send(env, token, hoursMessage(await serviceRecords(ctx, userId), member.name, settings, site, quick), "hours_sent");
+        case "news": return send(env, token, newsMessage(await announcementsForLine(ctx, NEWS_MAX), settings, site, quick), "news_sent");
+        case "photo": return send(env, token, photoMessage(member.code, settings, site, quick), "photo_sent");
+        default: break;
       }
-      if (isMessage && command(event.message?.text ?? "") === "mine") {
-        const items = await myShiftsForLine(ctx, userId);
-        return (await reply(env, token, [myMessage(items, member.name, settings, site)])) ? "mine_sent" : "reply_failed";
+      if (member.admin && cmd === "todo") return send(env, token, todoMessage(await todoFor(ctx, member.superAdmin), settings, site, quick), "todo_sent");
+      if (member.admin && cmd === "lookup") {
+        if (!parsed!.arg) return send(env, token, noticeMessage("查志工", "請在指令後面加上姓名或志工編號，例如：/查志工 王小明", settings, quick), "lookup_sent");
+        const { found, detail } = await lookupFor(ctx, parsed!.arg);
+        return send(env, token, lookupMessage(parsed!.arg, found, detail, settings, site, quick), "lookup_sent");
       }
-      return (await reply(env, token, [helpMessage(settings, site)])) ? "help" : "reply_failed";
+      if (member.admin && cmd && SCHEDULE_COMMANDS.includes(cmd)) return scheduleReply(env, ctx, token, cmd, settings, site, quick);
+      return send(env, token, helpMessage(settings, site, member.admin), "help");
     }
     return "ignored"; // multi-person chats ("room") and other event types
   } catch {
@@ -303,11 +643,12 @@ export async function handleEvent(env: Env, ctx: FirestoreContext, event: LineEv
   }
 }
 
+const NO_REPLY = new Set(["ignored", "standby", "group_left", "reply_failed", "error"]);
 async function handleEvents(env: Env, events: LineEvent[], site: string): Promise<string[]> {
   const ctx = await getFirestoreContext(env);
   const results: string[] = [];
   for (const event of events.slice(0, 20)) results.push(await handleEvent(env, ctx, event, site));
-  const replied = results.filter((r) => ["week_sent", "mine_sent", "help", "outsider", "bound", "bind_refused"].includes(r)).length;
+  const replied = results.filter((r) => !NO_REPLY.has(r)).length;
   const failed = results.filter((r) => r === "reply_failed" || r === "error").length;
   if (replied || failed) {
     const fields: Record<string, Date | boolean> = failed ? { lastEventAt: new Date(), lastReplyOk: false } : { lastEventAt: new Date(), lastReplyOk: true, lastReplyAt: new Date() };
