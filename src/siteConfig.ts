@@ -71,13 +71,19 @@ export const TEXT_KEYS = TEXT_FIELDS.map(field => field.key);
 const FIELD_BY_KEY = new Map(TEXT_FIELDS.map(field => [field.key, field]));
 export const fieldOf = (key: string) => FIELD_BY_KEY.get(key);
 
-/** Everything the page needs to show the site: texts (defaults filled in) and the colour set. */
-export type SiteSettings = Record<string, string> & { theme: ThemeId };
+/**
+ * Everything the page needs to show the site: texts (defaults filled in), the colour set, and (R32) whether new members
+ * need an invitation ("closed") or anyone may log in and apply ("open", the default).
+ */
+export type SiteSettings = Record<string, string> & { theme: ThemeId; memberGate: MemberGate };
+export type MemberGate = "open" | "closed";
+/** R32: shown instead of the 「第一次使用」 text while the gate is closed (D-073). */
+export const GATE_CLOSED_TEXT = "目前僅限本隊成員登入，新成員請向管理員索取邀請連結。";
 
 export function defaultSettings(): SiteSettings {
   const result: Record<string, string> = {};
   for (const field of TEXT_FIELDS) result[field.key] = field.def;
-  return { ...result, theme: DEFAULT_THEME } as SiteSettings;
+  return { ...result, theme: DEFAULT_THEME, memberGate: "open" } as SiteSettings;
 }
 
 const LINE_URL = /^https:\/\/(lin\.ee|line\.me|page\.line\.me)\/[A-Za-z0-9._~\/?=&%@+#-]{1,90}$/;
@@ -117,6 +123,7 @@ export function mergeSettings(raw: unknown): SiteSettings {
     if (text !== "" || field.blankable) result[field.key] = text;
   }
   if (isTheme(source.theme)) result.theme = source.theme;
+  if (source.memberGate === "closed") result.memberGate = "closed";
   return result;
 }
 

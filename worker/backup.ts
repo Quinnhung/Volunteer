@@ -100,6 +100,11 @@ export const ACTION_LABELS: Record<string, string> = {
   line_group_bind: "綁定 LINE 群組",
   line_group_unbind: "解除綁定 LINE 群組",
   photo_delete: "刪除上傳的照片或影片",
+  invite_create: "產生邀請連結",
+  invite_revoke: "撤銷邀請連結",
+  invite_use: "使用邀請連結加入",
+  member_gate_close: "關閉新成員門禁",
+  member_gate_open: "開放新成員加入",
 };
 
 export const ERROR_LABELS: Record<string, string> = {
@@ -541,6 +546,7 @@ function targetText(target: string, targetSub: string, people: People, names: Ma
     case "issueReports": return "問題回報 " + id;
     case "volunteers": case "admins": case "users": case "volunteerApplications": return personText(people, id);
     case "privacyNotices": return "個資告知 " + id;
+    case "invites": return "邀請連結" + (targetName ? "（" + targetName + "）" : "");
     case "system": return id === "siteSettings" ? "網站設定" : id === "backupStatus" ? "系統紀錄與備份" : target;
     case "systemIntegrations": return id === "googleDrive" ? "雲端硬碟連線" : id === "googleSheetsExport" ? "報表試算表" : id === "lineMessaging" ? "LINE 機器人" : target;
     default: return target;

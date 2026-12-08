@@ -12,12 +12,13 @@ import Reports from "./Reports";
 import VolunteerRoster from "./VolunteerRoster";
 import VolunteerShifts from "./VolunteerShifts";
 import SiteSettingsPage from "./SiteSettings";
+import { InvitePanel, MemberGatePanel } from "./MemberAccess";
 import { BrandMark, LandingCard, SiteFooter } from "./SiteViews";
 import { RichBody } from "./AnnouncementViews";
-import { errorOf } from "./scheduleFormat";
-import { mergeSettings } from "./siteConfig";
+import { errorOf, formatDateTime } from "./scheduleFormat";
+import { GATE_CLOSED_TEXT, mergeSettings } from "./siteConfig";
 import type { GroupKey, SiteSettings, TabKey } from "./siteConfig";
-import { applySite, currentSite, groupName, siteUrl, tabName } from "./siteState";
+import { applySite, currentSite, groupName, markSiteSaved, siteUrl, tabName } from "./siteState";
 import { clearData, prefetchData, useData, wakeScreens } from "./dataCache";
 
 type ApiHealth = {
@@ -40,7 +41,14 @@ type ApplicationMe = {
   lastRejectedAt: string | null;
   /** R22: the privacy notice to show and its version */
   consent?: { version: string; html: string };
+  /** R32: the door for new members is closed (only invited people may send the form) */
+  gateClosed?: boolean;
+  /** R32: logged in with a volunteer invitation: sending the form approves at once */
+  invited?: boolean;
 };
+
+/** R32: what /api/invites/check says about an invitation link (it never uses the link up). */
+type InviteInfo = { status: "valid" | "bound" | "used" | "revoked" | "expired" | "invalid"; role?: "admin" | "volunteer"; expiresAt?: string | null };
 
 type MeResponse =
   | { authenticated: false }
@@ -78,6 +86,32 @@ const groupOf = (key: TabKey) => TAB_GROUPS.find(group => group.keys.includes(ke
 const AFTER_LOGIN = "vfs-after-login";
 function rememberTarget() {
   try { if (window.location.hash.length > 1) sessionStorage.setItem(AFTER_LOGIN, window.location.hash.slice(1)); } catch { /* storage unavailable */ }
+}
+
+// R32 (D-073): an invitation link opens "/?invite=<token>". The token is taken out of the address bar at once (so it is
+// not left in the history or shared by accident) and kept for this browser tab until the LINE login uses it.
+const INVITE_KEY = "vfs-invite";
+const INVITE_TOKEN = /^[A-Za-z0-9_-]{43}$/;
+function forgetInvite() {
+  try { sessionStorage.removeItem(INVITE_KEY); } catch { /* storage unavailable */ }
+}
+/** Message after a login with an invitation ("?joined=" from the server). */
+const JOINED_TEXT: Record<string, string> = {
+  admin: "已透過邀請連結成為管理員。",
+  volunteer: "已透過邀請連結登入。請在下方填寫真實姓名並送出，送出後直接成為志工，不用等審核。",
+  already: "您已經是本隊成員（或已送出申請），這次沒有用到邀請連結。",
+  invalid: "邀請連結已失效（已使用、已過期或已撤銷），這次以一般方式登入。",
+};
+function inviteText(info: InviteInfo, button = "使用 LINE 登入"): string {
+  const until = info.expiresAt ? "連結有效到 " + formatDateTime(info.expiresAt) + "，只能使用一次。" : "";
+  switch (info.status) {
+    case "valid": return info.role === "admin"
+      ? `您收到成為管理員的邀請。請按「${button}」，登入後就會成為管理員。` + until
+      : `您收到加入志工的邀請。請按「${button}」，登入後填寫真實姓名送出，就會直接成為志工，不用等審核。` + until;
+    case "bound": return "這個邀請連結已經有人用來登入。如果是您本人，請直接用 LINE 登入，繼續填寫申請。";
+    case "used": return "這個邀請連結已經使用過了。如果您已經加入，直接用 LINE 登入即可。";
+    default: return "這個邀請連結已失效（已過期或已撤銷），請向管理員索取新的連結。";
+  }
 }
 
 function identityLabel(account: SignedIn): string {
@@ -128,6 +162,11 @@ export default function App() {
   const [issueCount, setIssueCount] = useState(0);
   const [issueOpen, setIssueOpen] = useState(false);
   const [newsKey, setNewsKey] = useState(0);
+  // R32: invitation link, what the server said about it, the result of the login, and a refused login
+  const [inviteToken, setInviteToken] = useState<string | null>(null);
+  const [inviteInfo, setInviteInfo] = useState<InviteInfo | null>(null);
+  const [joinedNotice, setJoinedNotice] = useState("");
+  const [loginClosed, setLoginClosed] = useState(false);
   // R23: data kept in this page's memory (dataCache.ts) belongs to one person with one set of roles. When that changes
   // (log in, log out, another account, roles changed) it is cleared, then the main lists are loaded in the background.
   const identity = account?.authenticated ? account.csrfToken + "|" + JSON.stringify(account.roles) + "|" + (account.adminTitle ?? "") : "";
@@ -237,6 +276,48 @@ export default function App() {
     }
   }, []);
 
+  // R32: "?invite=" (an invitation link), "?joined=" (after logging in with one), "?login=closed" (refused at the gate)
+  useEffect(() => {
+    const query = new URLSearchParams(window.location.search);
+    let token: string | null = null;
+    const fromLink = query.get("invite");
+    if (fromLink !== null) {
+      query.delete("invite");
+      if (INVITE_TOKEN.test(fromLink)) {
+        token = fromLink;
+        try { sessionStorage.setItem(INVITE_KEY, fromLink); } catch { /* storage unavailable */ }
+      }
+    } else {
+      try { token = sessionStorage.getItem(INVITE_KEY); } catch { /* storage unavailable */ }
+      if (token && !INVITE_TOKEN.test(token)) token = null;
+    }
+    const joined = query.get("joined");
+    if (joined !== null) {
+      query.delete("joined");
+      if (JOINED_TEXT[joined]) setJoinedNotice(JOINED_TEXT[joined]);
+      if (joined === "volunteer") setTab("apply");
+      forgetInvite();
+      token = null;
+    }
+    if (query.get("login") !== null) {
+      if (query.get("login") === "closed") setLoginClosed(true);
+      query.delete("login");
+    }
+    if (fromLink !== null || joined !== null || window.location.search !== (query.toString() ? "?" + query.toString() : "")) {
+      window.history.replaceState({}, "", window.location.pathname + (query.toString() ? "?" + query.toString() : "") + window.location.hash);
+    }
+    if (!token) return;
+    setInviteToken(token);
+    fetch("/api/invites/check", {
+      method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }),
+    })
+      .then(response => (response.ok ? response.json() : null))
+      .then((result: InviteInfo | null) => { if (result?.status) setInviteInfo(result); })
+      .catch(() => { /* the plain login button still works */ });
+  }, []);
+  const inviteLogin = inviteToken && inviteInfo && (inviteInfo.status === "valid" || inviteInfo.status === "bound")
+    ? "/api/auth/line/start?invite=" + encodeURIComponent(inviteToken) : "/api/auth/line/start";
+
   const refreshApplication = useCallback(async () => {
     setApplicationLoading(true);
     try {
@@ -333,6 +414,8 @@ export default function App() {
       });
       const result = await response.json() as { status?: string; error?: string };
       if (!response.ok) throw new Error(result.error ?? "APPLICATION_SUBMIT_FAILED");
+      // R32: sent with an invitation: approved at once
+      if (result.status === "approved") { setJoinedNotice("已成為志工，可以開始登記班次了。"); setTab("mine"); }
       await refreshMe();
       await refreshApplication();
     } catch (error) {
@@ -387,7 +470,7 @@ export default function App() {
   const loginArea = meState === "checking" ? (
     <p className="login-placeholder" aria-live="polite">確認登入狀態中…</p>
   ) : lineConfigured ? (
-    <a className="line-button" href="/api/auth/line/start" onClick={rememberTarget}>
+    <a className="line-button" href={inviteLogin} onClick={rememberTarget}>
       <span className="line-icon" aria-hidden="true">LINE</span>
       <span>使用 LINE 登入</span>
     </a>
@@ -412,10 +495,16 @@ export default function App() {
             <p className="hint">送出時間：{applicationInfo.appliedAt ? new Date(applicationInfo.appliedAt).toLocaleString("zh-TW", { timeZone: "Asia/Taipei" }) : "—"}</p>
           </article>
         ) : null}
-        {applicationInfo && (applicationInfo.status === "none" || applicationInfo.status === "rejected" || applicationInfo.status === "revoked") ? (
+        {applicationInfo && applicationInfo.gateClosed && !applicationInfo.invited && (applicationInfo.status === "none" || applicationInfo.status === "rejected" || applicationInfo.status === "revoked") ? (
           <article className="card">
             <div className="card-head"><strong>申請成為志工</strong></div>
-            {applicationInfo.status === "rejected" ? <p className="feedback feedback-error">您先前的申請未通過，可以修改後重新送出。</p> : null}
+            <p className="hint">{GATE_CLOSED_TEXT}拿到邀請連結後，點連結重新用 LINE 登入，就可以送出申請。</p>
+          </article>
+        ) : applicationInfo && (applicationInfo.status === "none" || applicationInfo.status === "rejected" || applicationInfo.status === "revoked") ? (
+          <article className="card">
+            <div className="card-head"><strong>申請成為志工</strong></div>
+            {applicationInfo.invited ? <p className="feedback feedback-ok">您是透過邀請連結加入的：送出後直接成為志工，不用等審核。</p>
+              : applicationInfo.status === "rejected" ? <p className="feedback feedback-error">您先前的申請未通過，可以修改後重新送出。</p> : null}
             <label className="field">真實姓名
               <input className="input" type="text" maxLength={30} value={applicationName} onChange={event => setApplicationName(event.target.value)} />
             </label>
@@ -427,7 +516,7 @@ export default function App() {
             </label>
             <div className="actions">
               <button className="btn btn-primary" type="button" disabled={!applicationConsent || !applicationName.trim() || applicationSubmitting || !applicationInfo.consent} onClick={submitApplication}>
-                {applicationSubmitting ? "送出中…" : "送出志工申請"}
+                {applicationSubmitting ? "送出中…" : applicationInfo.invited ? "送出並加入" : "送出志工申請"}
               </button>
             </div>
             <Feedback state={fb.feedback} at="apply" />
@@ -484,6 +573,16 @@ export default function App() {
           ) : null}
           <main className="app-main">
             {driveNotice ? <p className="feedback feedback-ok" role="status">{driveNotice}</p> : null}
+            {joinedNotice ? <p className="feedback feedback-ok" role="status">{joinedNotice}</p> : null}
+            {inviteInfo?.status === "valid" && inviteToken ? (
+              <article className="card invite-signed-in">
+                <p className="hint">{inviteText(inviteInfo, "接受邀請")}</p>
+                <div className="actions">
+                  <a className="btn btn-primary" href={inviteLogin}>接受邀請</a>
+                  <button className="btn" type="button" onClick={() => { forgetInvite(); setInviteToken(null); setInviteInfo(null); }}>略過</button>
+                </div>
+              </article>
+            ) : null}
             {account.roles.volunteer === "active" || account.roles.admin ? <AnnouncementBoard refreshKey={newsKey} /> : null}
             {active === null ? (
               <article className="card">
@@ -501,7 +600,12 @@ export default function App() {
                 {active === "photos" ? <PhotoUpload csrfToken={account.csrfToken} isAdmin={account.roles.admin !== null} /> : null}
                 {active === "news" ? <Announcements csrfToken={account.csrfToken} onChanged={() => setNewsKey(key => key + 1)} /> : null}
                 {active === "apply" ? applicationTab(account) : null}
-                {active === "roster" ? <VolunteerRoster csrfToken={account.csrfToken} onChanged={async () => { await refreshMe(); await refreshPending(); }} /> : null}
+                {active === "roster" ? (
+                  <>
+                    <InvitePanel csrfToken={account.csrfToken} scope="volunteer" />
+                    <VolunteerRoster csrfToken={account.csrfToken} onChanged={async () => { await refreshMe(); await refreshPending(); }} />
+                  </>
+                ) : null}
                 {active === "reports" ? <Reports csrfToken={account.csrfToken} superAdmin={isSuper} onBackupChanged={() => void refreshBackup()} /> : null}
                 {active === "tasks" ? <AdminTasks csrfToken={account.csrfToken} superAdmin={isSuper} /> : null}
                 {active === "system" ? (
@@ -509,6 +613,11 @@ export default function App() {
                     <section className="settings-section">
                       <h2 className="section-title">管理員</h2>
                       <AdminAccounts csrfToken={account.csrfToken} />
+                    </section>
+                    <section className="settings-section" id="member-access">
+                      <h2 className="section-title">新成員門禁與邀請連結</h2>
+                      <MemberGatePanel csrfToken={account.csrfToken} settings={site} onChanged={settings => { markSiteSaved(); showSettings(settings); }} />
+                      <InvitePanel key={site.memberGate} csrfToken={account.csrfToken} scope="all" />
                     </section>
                     <section className="settings-section">
                       <h2 className="section-title">雲端硬碟（照片與報表）</h2>
@@ -539,8 +648,15 @@ export default function App() {
   return (
     <div className="landing">
       {offlineBanner}
-      <LandingCard settings={site} login={loginArea}
-        status={meState === "error" ? <p className="hint">暫時無法確認登入狀態，可以直接登入或稍後重新整理。</p> : null} />
+      {/* R32: while the gate is closed the 「第一次使用」 text says that only members can log in */}
+      <LandingCard settings={site.memberGate === "closed" ? { ...site, firstUse: GATE_CLOSED_TEXT } : site} login={loginArea}
+        status={
+          <>
+            {meState === "error" ? <p className="hint">暫時無法確認登入狀態，可以直接登入或稍後重新整理。</p> : null}
+            {loginClosed ? <p className="feedback feedback-error" role="alert">這個 LINE 帳號還不是本隊成員。{GATE_CLOSED_TEXT}</p> : null}
+            {inviteInfo ? <p className={"feedback " + (inviteInfo.status === "valid" || inviteInfo.status === "bound" ? "feedback-ok invite-landing" : "feedback-error")} role="status">{inviteText(inviteInfo)}</p> : null}
+          </>
+        } />
       <PublicNews />
       <SiteFooter settings={site} className="landing-footer" onIssue={() => setIssueOpen(true)} />
       {issueOpen ? <IssueReportDialog loggedIn={false} onClose={closeIssue} /> : null}
