@@ -128,11 +128,11 @@ async function inTransaction(
   return fail("BUSY_TRY_AGAIN", 503);
 }
 
-function audit(ctx: FirestoreContext, actorSub: string, action: string, target: string, now: Date): Record<string, unknown> {
+function audit(ctx: FirestoreContext, actorSub: string, action: string, target: string, now: Date, targetName?: string): Record<string, unknown> {
   return {
     update: {
       name: docName(ctx, "auditLogs/" + randomId()),
-      fields: toFields({ action, actorSub, target, createdAt: now }),
+      fields: toFields({ action, actorSub, target, createdAt: now, ...(targetName ? { targetName } : {}) }),
     },
     currentDocument: { exists: false },
   };
@@ -193,6 +193,12 @@ const isFlexibleShift = (shift: Values) => shift.flexible === true;
 /** per-slot limit; null = no limit (only the task total applies) */
 function slotLimit(shift: Values): number | null { return typeof shift.capacity === "number" ? shift.capacity : null; }
 function slotFull(shift: Values): boolean { const limit = slotLimit(shift); return limit !== null && num(shift.registeredCount) >= limit; }
+/** R31: people signed up beyond the places (fixed shift: capacity; flexible slot: its own limit, none = 0). Never stored:
+ * computed each time, so raising the places or a cancellation makes it go away. */
+export function overOf(shift: Values): number {
+  const limit = isFlexibleShift(shift) ? slotLimit(shift) : num(shift.capacity);
+  return limit === null ? 0 : Math.max(0, num(shift.registeredCount) - limit);
+}
 /** latest start a volunteer may choose: end of the slot minus the minimum hours */
 function latestStartMs(shift: Values): number { return (timeMs(shift.endAt) ?? 0) - durations(shift).durationHours * HOUR_MS; }
 function chosenStart(shift: Values, value: unknown): Date | Response {
@@ -753,6 +759,9 @@ async function listTasks(ctx: FirestoreContext): Promise<Response> {
       minHours: isFlexibleTask(v) ? num(v.minHours) : null,
       maxHours: isFlexibleTask(v) ? num(v.maxHours) : null,
       activeTotal: archived ? null : f?.active ?? 0,
+      // R31: 合計超 N (flexible) and how many shifts are over their places (computed, never stored)
+      totalOver: !archived && isFlexibleTask(v) ? Math.max(0, (f?.active ?? 0) - num(v.totalCapacity)) : 0,
+      overShifts: archived ? 0 : (shiftsOf.get(task.id) ?? []).filter(({ values }) => values.status !== "cancelled" && overOf(values) > 0).length,
       // R23: the shifts shown first when the task is expanded (not cancelled, ended at most 7 days ago, by start time);
       // complete = these are all of the task's shifts, so the page does not need to load the list
       shiftPreview: archived ? null : previewOf(shiftsOf.get(task.id) ?? [], v, f, nowMs, pendingByShift),
@@ -795,7 +804,7 @@ function attentionOf(shiftDocs: Array<{ id: string; fields: Record<string, FsVal
   facts: Map<string, TaskFacts>, pendingByShift: Map<string, number>, nowMs: number) {
   const today = taipeiDayStart(nowMs);
   const shortUntil = nowMs + SHORT_DAYS * DAY_MS;
-  type Row = ReturnType<typeof shiftView> & { taskStatus: string; minHours: number | null; maxHours: number | null; pendingAttendance: number; daysAgo: number };
+  type Row = ReturnType<typeof shiftView> & { taskStatus: string; minHours: number | null; maxHours: number | null; pendingAttendance: number; daysAgo: number; overCount: number };
   const pending: Row[] = [], todays: Row[] = [], short: Row[] = [];
   let pendingPeople = 0;
   for (const doc of shiftDocs) {
@@ -813,6 +822,7 @@ function attentionOf(shiftDocs: Array<{ id: string; fields: Record<string, FsVal
       minHours: flexible ? num(task.minHours) : null, maxHours: flexible ? num(task.maxHours) : null,
       pendingAttendance: waiting,
       daysAgo: Math.max(0, Math.round((today - taipeiDayStart(startMs)) / DAY_MS)),
+      overCount: overOf(shift),
     });
     if (waiting > 0) { pending.push(row()); pendingPeople += waiting; }
     if (startMs >= today && startMs < today + DAY_MS && (task.status === "published" || num(shift.registeredCount) + num(shift.waitlistCount) > 0)) todays.push(row());
@@ -836,7 +846,7 @@ function previewOf(shifts: Array<{ id: string; values: Values }>, task: Values, 
     .filter(({ values }) => values.status !== "cancelled" && (timeMs(values.endAt) ?? timeMs(values.startAt) ?? 0) >= nowMs - 7 * 86400_000)
     .sort((a, b) => (timeMs(a.values.startAt) ?? 0) - (timeMs(b.values.startAt) ?? 0));
   const totals: TaskTotals | undefined = isFlexibleTask(task) ? { capacity: num(task.totalCapacity), active: facts?.active ?? 0 } : undefined;
-  const items = recent.slice(0, PREVIEW_SHIFTS).map(({ id, values }) => ({ ...shiftView(id, values, task, null, nowMs, { totals }), pendingAttendance: pendingByShift?.get(id) ?? 0 }));
+  const items = recent.slice(0, PREVIEW_SHIFTS).map(({ id, values }) => ({ ...shiftView(id, values, task, null, nowMs, { totals }), pendingAttendance: pendingByShift?.get(id) ?? 0, overCount: overOf(values) }));
   return { items, complete: items.length === shifts.length };
 }
 
@@ -933,7 +943,8 @@ async function updateTask(ctx: FirestoreContext, who: Who, taskId: string, body:
     ]);
     if (flex.totalCapacity !== undefined) {
       const active = shifts.reduce((sum, shift) => { const v = fromFields(shift.fields); return v.status === "cancelled" ? sum : sum + num(v.registeredCount); }, 0);
-      if (flex.totalCapacity < active) return fail("TOTAL_BELOW_REGISTERED", 409, { registered: active });
+      // R31: after an over-capacity sign-up the total may stay as it is or be raised; only lowering it below the people signed up is refused
+      if (flex.totalCapacity < active && flex.totalCapacity < num(currentValues.totalCapacity)) return fail("TOTAL_BELOW_REGISTERED", 409, { registered: active });
     }
     if (flex.minHours !== undefined) {
       const ends = new Map<string, number>();
@@ -1199,7 +1210,9 @@ async function updateSlot(ctx: FirestoreContext, who: Who, shiftId: string, body
     const closes = input.signupClosesAt !== undefined ? input.signupClosesAt : asDate(current.signupClosesAt);
     const slotError = checkSlot(startAt, endAt, minHours, opens, closes);
     if (slotError) return slotError;
-    if (input.capacity !== undefined && input.capacity !== null && input.capacity < num(current.registeredCount)) {
+    // R31: lowering the slot limit below the people signed up is refused; unchanged or raised is fine even while over
+    const currentLimit = slotLimit(current);
+    if (input.capacity !== undefined && input.capacity !== null && input.capacity < num(current.registeredCount) && (currentLimit === null || input.capacity < currentLimit)) {
       return fail("CAPACITY_BELOW_REGISTERED", 409, { registeredCount: num(current.registeredCount) });
     }
     for (const reg of regs) {
@@ -1244,7 +1257,8 @@ async function updateShift(ctx: FirestoreContext, who: Who, shiftId: string, bod
     };
     const timeError = checkTimes(merged);
     if (timeError) return timeError;
-    if (input.capacity !== undefined && input.capacity < num(current.registeredCount)) {
+    // R31: lowering the places below the people signed up is refused; unchanged or raised is fine even while over
+    if (input.capacity !== undefined && input.capacity < num(current.registeredCount) && input.capacity < num(current.capacity)) {
       return fail("CAPACITY_BELOW_REGISTERED", 409, { registeredCount: num(current.registeredCount) });
     }
     const values: Record<string, string | number | Date | null> = { updatedAt: now };
@@ -1428,7 +1442,7 @@ async function listTaskShifts(ctx: FirestoreContext, taskId: string): Promise<Re
     capacity: num(taskValues.totalCapacity),
     active: shifts.reduce((sum, shift) => { const v = fromFields(shift.fields); return v.status === "cancelled" ? sum : sum + num(v.registeredCount); }, 0),
   } : undefined;
-  const items = shifts.map((shift) => ({ ...shiftView(shift.id, fromFields(shift.fields), taskValues, null, nowMs, { totals }), pendingAttendance: pendingByShift.get(shift.id) ?? 0 }));
+  const items = shifts.map((shift) => { const v = fromFields(shift.fields); return { ...shiftView(shift.id, v, taskValues, null, nowMs, { totals }), pendingAttendance: pendingByShift.get(shift.id) ?? 0, overCount: overOf(v) }; });
   items.sort((a, b) => (timeMs(a.startAt) ?? 0) - (timeMs(b.startAt) ?? 0));
   return json({ items });
 }
@@ -1452,6 +1466,7 @@ async function listShiftRegistrations(ctx: FirestoreContext, shiftId: string): P
     const current = str(fromFields(people.get("volunteers/" + str(v.volunteerSub))?.fields).realName);
     return {
       volunteerId: str(v.volunteerSub), realName: current || str(v.realName), status: str(v.status), source: str(v.source),
+      overCapacity: v.overCapacity === true, // R31: added beyond the places by the super admin
       registeredAt: v.registeredAt ?? null, waitlistedAt: v.waitlistedAt ?? null, cancelledAt: v.cancelledAt ?? null,
       attendance: v.status === "active" && (v.attendance === "present" || v.attendance === "absent") ? v.attendance : null,
       serviceHours: v.status === "active" && v.attendance === "present" && typeof v.serviceHours === "number" ? v.serviceHours : null,
@@ -1482,9 +1497,14 @@ async function listActiveVolunteers(ctx: FirestoreContext): Promise<Response> {
   return json({ items });
 }
 
+// R31 (2026-12-08, D-072): a super admin may assign someone to a full shift ("超額代排", after confirming on the page);
+// other admins keep the old rule. Over-capacity is never stored on the shift: it is registeredCount − places, so raising
+// the places or a cancellation ends it. While a shift (or a flexible task's total) is over, nobody can be promoted from
+// the waitlist. The sign-up is marked overCapacity and the audit log says how far over it went.
 async function adminRegistrationAction(
-  ctx: FirestoreContext, who: Who, shiftId: string, volunteerSub: string, action: "promote" | "cancel" | "assign",
+  ctx: FirestoreContext, who: Who, shiftId: string, volunteerSub: string, action: "promote" | "cancel" | "assign", allowOver = false,
 ): Promise<Response> {
+  if (allowOver && who.adminRole !== "super_admin") return fail("OVER_CAPACITY_SUPER_ONLY", 403);
   const rid = regId(shiftId, volunteerSub);
   const paths = ["shifts/" + shiftId, "registrations/" + rid, "volunteers/" + volunteerSub];
   // R20: promoting or assigning on a flexible slot checks the slot limit and the task total (all shifts of the task)
@@ -1523,12 +1543,27 @@ async function adminRegistrationAction(
       };
     }
     if (shift.status === "cancelled") return fail("SHIFT_CANCELLED", 409);
+    // how full it is now: slot / fixed shift, and a flexible task's total
+    let full: "" | "SHIFT_FULL" | "TASK_FULL" = "";
+    let slotOver = 0, taskOver = 0, taskTotal = 0, taskCapacity = 0;
     if (flexible) {
       if (slots.length === 0) return fail("BUSY_TRY_AGAIN", 503); // became flexible after the first read: cannot happen, kind is fixed
-      if (slotFull(shift)) return fail("SHIFT_FULL", 409);
-      const taskDoc = docs.get(paths[3]);
-      if (taskActiveTotal(docs, [paths[0], ...slots]) >= num(fromFields(taskDoc?.fields).totalCapacity)) return fail("TASK_FULL", 409);
-    } else if (registered >= capacity) return fail("SHIFT_FULL", 409);
+      taskTotal = taskActiveTotal(docs, [paths[0], ...slots]);
+      taskCapacity = num(fromFields(docs.get(paths[3])?.fields).totalCapacity);
+      slotOver = overOf(shift);
+      taskOver = Math.max(0, taskTotal - taskCapacity);
+      if (slotFull(shift)) full = "SHIFT_FULL";
+      else if (taskTotal >= taskCapacity) full = "TASK_FULL";
+    } else {
+      slotOver = Math.max(0, registered - capacity);
+      if (registered >= capacity) full = "SHIFT_FULL";
+    }
+    if (action === "promote") {
+      // R31: no promotion while over (wait for a cancellation or more places)
+      if (slotOver > 0 || taskOver > 0) return fail("OVER_CAPACITY", 409, { over: Math.max(slotOver, taskOver), scope: slotOver > 0 ? "shift" : "task" });
+      if (full) return fail(full, 409);
+    } else if (full && !allowOver) return fail(full, 409);
+    const over = action === "assign" && full !== "";
     if (action === "promote") {
       if (!reg || reg.status !== "waitlisted") return fail("NOT_WAITLISTED", 409);
       return {
@@ -1545,18 +1580,27 @@ async function adminRegistrationAction(
     const volunteer = fromFields(volunteerDoc?.fields);
     if (!volunteerDoc?.exists || volunteer.status !== "active") return fail("NOT_ACTIVE_VOLUNTEER", 409);
     if (reg && reg.status === "active") return fail("ALREADY_REGISTERED", 409, { myStatus: "active" });
-    if (reg && reg.status === "waitlisted") return fail("USE_PROMOTE", 409);
+    // someone on the waitlist: promote them (when there is room); a super admin's over-capacity assignment takes them
+    // off the waitlist instead
+    if (reg && reg.status === "waitlisted" && !over) return fail("USE_PROMOTE", 409);
+    const fromWaitlist = reg?.status === "waitlisted";
+    const nowOver = flexible
+      ? { shift: slotLimit(shift) === null ? 0 : Math.max(0, registered + 1 - slotLimit(shift)!), task: Math.max(0, taskTotal + 1 - taskCapacity) }
+      : { shift: Math.max(0, registered + 1 - capacity), task: 0 };
+    const overText = [nowOver.shift ? `${flexible ? "時段" : "班次"}超額 ${nowOver.shift} 人` : "", nowOver.task ? `任務合計超額 ${nowOver.task} 人次` : ""].filter(Boolean).join("、");
     return {
       writes: [
         writeRegistration(ctx, rid, {
+          ...(fromWaitlist ? regValues(reg!, {}) : {}),
           shiftId, taskId: str(shift.taskId), volunteerSub, realName: str(volunteer.realName), status: "active", source: "admin",
           registeredAt: now, waitlistedAt: null, cancelledAt: null, managedBy: who.userSub, updatedAt: now,
-          ...(flexible ? { startAt: new Date(timeMs(shift.startAt) ?? 0) } : {}),
+          ...(flexible ? { startAt: fromWaitlist && typeof reg!.startAt === "string" ? new Date(reg!.startAt) : new Date(timeMs(shift.startAt) ?? 0) } : {}),
+          ...(over ? { overCapacity: true } : {}),
         }),
-        setShiftCounts(ctx, shiftId, registered + 1, waitlisted, now),
-        audit(ctx, who.userSub, "registration_assign", target, now),
+        setShiftCounts(ctx, shiftId, registered + 1, fromWaitlist ? Math.max(0, waitlisted - 1) : waitlisted, now),
+        over ? audit(ctx, who.userSub, "registration_assign_over", target, now, overText) : audit(ctx, who.userSub, "registration_assign", target, now),
       ],
-      response: json({ status: "active" }, 201),
+      response: json({ status: "active", ...(over ? { overCapacity: true, over: Math.max(nowOver.shift, nowOver.task), overShift: nowOver.shift, overTask: nowOver.task } : {}) }, 201),
     };
   });
 }
@@ -1897,7 +1941,8 @@ export async function handleSchedulingRequest(request: Request, env: Env, url: U
       case "assign": {
         const volunteerId = body.volunteerId;
         if (typeof volunteerId !== "string" || !SUB_PATTERN.test(volunteerId)) return fail("INVALID_VOLUNTEER", 400);
-        return await adminRegistrationAction(ctx, who, params[0], volunteerId, "assign");
+        // R31: allowOverCapacity = the super admin confirmed "此班次已額滿，仍要超額代排？"
+        return await adminRegistrationAction(ctx, who, params[0], volunteerId, "assign", body.allowOverCapacity === true);
       }
       case "volunteers": return await listActiveVolunteers(ctx);
       case "volunteer_shifts": return await volunteerShifts(ctx, params[0]);

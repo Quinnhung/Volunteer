@@ -503,7 +503,7 @@ export default function App() {
                 {active === "apply" ? applicationTab(account) : null}
                 {active === "roster" ? <VolunteerRoster csrfToken={account.csrfToken} onChanged={async () => { await refreshMe(); await refreshPending(); }} /> : null}
                 {active === "reports" ? <Reports csrfToken={account.csrfToken} superAdmin={isSuper} onBackupChanged={() => void refreshBackup()} /> : null}
-                {active === "tasks" ? <AdminTasks csrfToken={account.csrfToken} /> : null}
+                {active === "tasks" ? <AdminTasks csrfToken={account.csrfToken} superAdmin={isSuper} /> : null}
                 {active === "system" ? (
                   <>
                     <section className="settings-section">

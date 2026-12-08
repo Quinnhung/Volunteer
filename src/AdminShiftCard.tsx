@@ -12,12 +12,15 @@ export type AdminShift = ShiftLike & {
   id: string; registeredCount: number; waitlistCount: number; status: "open" | "closed" | "cancelled";
   /** R30: active sign-ups without attendance on a started shift */
   pendingAttendance?: number;
+  /** R31: people signed up beyond the places (computed by the server; 0 when not over) */
+  overCount?: number;
   endAt?: string | null; kind?: "fixed" | "flexible";
 };
 type Registration = {
   volunteerId: string; realName: string; status: "active" | "waitlisted" | "cancelled"; source: string;
   attendance: "present" | "absent" | null; serviceHours: number | null;
   startAt?: string | null; defaultHours?: number; // R20: own start time (flexible slots) and default hours per person
+  overCapacity?: boolean; // R31: added beyond the places by the super admin
 };
 type RosterShift = { started: boolean; defaultHours: number; flexible?: boolean; startAt?: string; latestStartAt?: string | null };
 type Volunteer = { id: string; realName: string; displayName: string };
@@ -28,6 +31,8 @@ export type Ctl = {
   busy: boolean;
   fb: ReturnType<typeof useFeedback>;
   run: (at: string, work: () => Promise<string | { at: string; text: string }>) => Promise<void>;
+  /** R31: the super admin may assign beyond the places after confirming */
+  superAdmin?: boolean;
 };
 
 const REG_STATUS: Record<string, string> = { active: "已登記", waitlisted: "候補", cancelled: "已取消" };
@@ -173,8 +178,22 @@ export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterC
   function assign() {
     const volunteer = volunteers.find(item => item.id === assignId);
     if (!volunteer) { fb.error("assign-" + shift.id, "請先選擇志工"); return; }
+    const url = `/api/admin/shifts/${shift.id}/assign`;
     void run("assign-" + shift.id, async () => {
-      await postJson(`/api/admin/shifts/${shift.id}/assign`, csrfToken, { volunteerId: volunteer.id });
+      try {
+        await postJson(url, csrfToken, { volunteerId: volunteer.id });
+      } catch (caught) {
+        const code = caught instanceof Error ? caught.message : "";
+        if (code !== "SHIFT_FULL" && code !== "TASK_FULL") throw caught;
+        // R31: other admins keep the old rule; the super admin is asked before going over the places
+        if (!ctl.superAdmin) throw new Error(code === "TASK_FULL" ? "ASSIGN_TASK_FULL" : "ASSIGN_FULL");
+        const what = code === "TASK_FULL" ? "這個任務的合計名額已滿" : flexible ? "此時段已額滿" : "此班次已額滿";
+        if (!window.confirm(`${what}，仍要超額代排「${volunteer.realName}」？\n\n超額人數會標示在班次上；超額期間不能從候補遞補，要等有人取消或增加名額。這次操作會寫入操作紀錄。`)) return "沒有代排";
+        const result = await postJson(url, csrfToken, { volunteerId: volunteer.id, allowOverCapacity: true });
+        await refresh();
+        setAssignId("");
+        return `已超額代排：${volunteer.realName}（超額 ${Number(result.over) || 1} 人）`;
+      }
       await refresh();
       setAssignId("");
       return `已代為登記：${volunteer.realName}`;
@@ -193,6 +212,7 @@ export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterC
         <strong>{shiftTimeText(shift)}</strong>
         <span className="chips">
           {tags}
+          {(shift.overCount ?? 0) > 0 ? <StatusChip tone="red">超 {shift.overCount}</StatusChip> : null}
           {(shift.pendingAttendance ?? 0) > 0 ? <StatusChip tone="amber">待確認出勤 {shift.pendingAttendance} 人</StatusChip> : null}
           {shift.status === "open" ? <StatusChip tone="green">開放登記</StatusChip> : shift.status === "closed" ? <StatusChip tone="gray">停止登記</StatusChip> : <StatusChip tone="red">已取消</StatusChip>}
         </span>
@@ -257,7 +277,7 @@ export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterC
               <div className="roster-main">
                 <span className="roster-name">{reg.realName || "（未填姓名）"}</span>
                 <StatusChip tone={reg.status === "active" ? "green" : reg.status === "waitlisted" ? "amber" : "gray"}>{REG_STATUS[reg.status]}</StatusChip>
-                {reg.source === "admin" ? <span className="tag">管理員代排</span> : null}
+                {reg.overCapacity ? <span className="tag tag-over">超額代排</span> : reg.source === "admin" ? <span className="tag">管理員代排</span> : null}
                 {flexible && reg.status !== "cancelled" && reg.startAt ? (
                   startOptions.length > 0 ? (
                     <select className="input input-short" aria-label={`${reg.realName} 的開始時間`} disabled={busy} value={reg.startAt}
