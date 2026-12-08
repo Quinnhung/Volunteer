@@ -764,3 +764,4 @@ textarea.input { min-height: 84px; resize: vertical; }
 .shift-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; margin-bottom: 2px; color: #223b2c; font-size: 14px; overflow-wrap: anywhere; }
 .shift-pending { border-color: #f0c56c; box-shadow: inset 3px 0 0 #e7a520; }
 .shift-card { scroll-margin-top: 76px; }
+.tag-over { background: #fdecea; color: #9b2c22; } /* R31 */

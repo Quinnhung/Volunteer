@@ -81,6 +81,7 @@ export const ACTION_LABELS: Record<string, string> = {
   shift_update: "修改班次",
   shift_delete: "刪除班次",
   registration_assign: "代排志工",
+  registration_assign_over: "超額代排",
   registration_promote: "候補遞補",
   registration_admin_cancel: "管理員取消登記",
   registration_start_change: "修改登記開始時間",
@@ -534,7 +535,7 @@ function targetText(target: string, targetSub: string, people: People, names: Ma
     case "shifts": return "班次：" + (names.get("shifts/" + id) ?? id);
     case "registrations": {
       const [shiftId, sub = ""] = id.split("__");
-      return "登記：" + personText(people, sub) + "／" + (names.get("shifts/" + shiftId) ?? shiftId);
+      return "登記：" + personText(people, sub) + "／" + (names.get("shifts/" + shiftId) ?? shiftId) + (targetName ? "（" + targetName + "）" : "");
     }
     case "announcements": return "公告：" + (names.get("announcements/" + id) ?? id);
     case "issueReports": return "問題回報 " + id;

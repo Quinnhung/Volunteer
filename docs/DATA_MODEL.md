@@ -164,6 +164,7 @@ super_admin 只能在 Firebase 主控台建立或調整。admin 由 super_admin 
 | waitlistedAt | timestamp | 加入候補時間（可選） |
 | cancelledAt / cancelledBy | timestamp / string | 取消時間與取消者（可選） |
 | managedBy | string | 遞補、代排、取消或改開始時間的管理員 LINE sub（可選） |
+| overCapacity | boolean | 超級管理員在額滿時超額代排的登記為 true（可選；只供辨識與查詢，不影響計數；超額人數不另存，以 registeredCount 減名額計算，D-072） |
 | attendance | string / null | present / absent；null 或沒有欄位表示未確認 |
 | serviceHours | number / null | 只有 present 才有值，1～8 整數小時（舊資料可能是小數） |
 | attendanceBy / attendanceAt | string / timestamp | 標記出勤的管理員與時間 |
@@ -369,7 +370,7 @@ Channel secret 與 access token 不在這裡（只在 Cloudflare 祕密）。這
 | actorSub | string | 操作者 LINE sub |
 | target | string | 操作對象（文件路徑或 ID；部分操作才有） |
 | targetSub | string | 操作對象的 LINE sub（部分操作才有） |
-| targetName | string | 操作對象的名稱，對象文件已刪除時用（目前只有 photo_delete：檔名與活動日期） |
+| targetName | string | 補充說明（可選）：photo_delete 記檔名與活動日期（紀錄已刪除）；registration_assign_over 記超額幾人（例如「班次超額 1 人」） |
 | createdAt | timestamp | 操作時間 |
 
 不記錄真實姓名、Token、完整個資或照片內容。目前沒有查閱介面，需要時在 Firebase 主控台查看。

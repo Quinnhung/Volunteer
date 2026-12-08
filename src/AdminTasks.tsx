@@ -37,6 +37,8 @@ type Task = {
   kind?: "fixed" | "flexible"; totalCapacity?: number | null; minHours?: number | null; maxHours?: number | null; activeTotal?: number | null;
   // R23: the first shifts of the task (complete = all of them), shown at once when the task is expanded
   shiftPreview?: { items: AdminShift[]; complete: boolean } | null;
+  // R31: 合計超 N (flexible tasks) and the number of shifts over their places
+  totalOver?: number; overShifts?: number;
 };
 type KindFilter = "all" | "fixed" | "flexible";
 type TaskForm = { title: string; description: string; location: string; kind: "fixed" | "flexible"; totalCapacity: string; minHours: number; maxHours: number };
@@ -109,7 +111,7 @@ function periodText(task: Task): string {
 }
 
 /** Task list: every management action is on the task card or in its expanded shift list (R13: no separate detail page). */
-export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
+export default function AdminTasks({ csrfToken, superAdmin = false }: { csrfToken: string; superAdmin?: boolean }) {
   // R23: the task list is kept while the page is open (dataCache.ts), so coming back to this tab shows it at once
   const tasksData = useData<TasksResponse>(TASKS_URL);
   const tasks = tasksData.data?.items ?? [];
@@ -174,7 +176,7 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
       setBusy(false);
     }
   }
-  const ctl: Ctl = { csrfToken, busy, fb, run };
+  const ctl: Ctl = { csrfToken, busy, fb, run, superAdmin };
 
   const afterShiftChange = (taskId: string) => async () => {
     await Promise.all([loadShifts(taskId), loadTasks()]);
@@ -559,6 +561,8 @@ export default function AdminTasks({ csrfToken }: { csrfToken: string }) {
               <span className="chips">
                 {task.ended && task.status !== "closed" ? <StatusChip tone="gray">已結束</StatusChip> : null}
                 {(task.pendingAttendance ?? 0) > 0 ? <StatusChip tone="amber">待確認出勤 {task.pendingAttendance} 人</StatusChip> : null}
+                {(task.totalOver ?? 0) > 0 ? <StatusChip tone="red">合計超 {task.totalOver}</StatusChip> : null}
+                {!isFlexible(task) && (task.overShifts ?? 0) > 0 ? <StatusChip tone="red">{task.overShifts} 班超額</StatusChip> : null}
                 {isFlexible(task) ? <StatusChip tone="blue">彈性時段</StatusChip> : null}
                 <StatusChip tone={TASK_TONE[task.status]}>{TASK_STATUS[task.status]}</StatusChip>
               </span>

@@ -229,10 +229,12 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
   /** "已登記 2／5，剩 3 位"; flexible: the slot and the task total */
   function placesText(item: Shift): string {
     if (isFlexible(item)) {
-      const slot = item.capacity === null ? `本時段已登記 ${item.registeredCount} 人` : `本時段已登記 ${item.registeredCount}／${item.capacity}`;
+      // R31: a slot assigned beyond its limit by the super admin shows as full, never "6／5"
+      const slot = item.capacity === null ? `本時段已登記 ${item.registeredCount} 人` : item.registeredCount > item.capacity ? `本時段已額滿（上限 ${item.capacity} 人）` : `本時段已登記 ${item.registeredCount}／${item.capacity}`;
       const total = item.taskCapacity != null ? `；任務合計 ${item.taskCapacity} 人次，剩 ${item.taskRemaining ?? 0}` : "";
       return slot + total + (item.waitlistCount > 0 ? `；候補 ${item.waitlistCount} 人` : "");
     }
+    if (item.capacity !== null && item.registeredCount > item.capacity) return `已額滿（名額 ${item.capacity} 位）` + (item.waitlistCount > 0 ? `；候補 ${item.waitlistCount} 人` : "");
     return `已登記 ${item.registeredCount}／${item.capacity ?? 0}${(item.remaining ?? 0) > 0 ? `，剩 ${item.remaining} 位` : "，已額滿"}` +
       (item.waitlistCount > 0 ? `；候補 ${item.waitlistCount} 人` : "");
   }

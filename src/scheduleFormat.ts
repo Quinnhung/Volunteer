@@ -81,6 +81,11 @@ export function snapTime(time: string, step: 30 | 60): string {
 
 export const ERROR_TEXT: Record<string, string> = {
   SHIFT_FULL: "名額已滿",
+  // R31
+  ASSIGN_FULL: "名額已滿。額滿時請讓志工候補；需要超額時請超級管理員代排",
+  ASSIGN_TASK_FULL: "任務的合計名額已滿。額滿時請讓志工候補；需要超額時請超級管理員代排",
+  OVER_CAPACITY: "目前已超額，不能從候補遞補；要等有人取消登記或增加名額後才能遞補",
+  OVER_CAPACITY_SUPER_ONLY: "只有超級管理員可以超額代排",
   ALREADY_REGISTERED: "您已經登記過這個班次",
   NOT_REGISTERED: "目前沒有這筆登記",
   CANCEL_DEADLINE_PASSED: "班次開始前 24 小時內無法自行取消，請聯絡管理員",

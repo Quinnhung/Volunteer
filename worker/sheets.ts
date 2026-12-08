@@ -4,6 +4,7 @@ import { batchGet, commit, fromFields, getDocument, runQuery, toFields } from ".
 import { getFirestoreContext } from "./gcp";
 import { DRIVE_FILES_URL, DriveFolderError, INTEGRATION_PATH, ensureSubfolder, getDriveAccessToken } from "./drive";
 import { auditWrite, checkWrite, docName, fail, getCaller, json } from "./access";
+import { overOf } from "./scheduling";
 
 // R13 (2026-12-04): export data to one Google Sheets spreadsheet in the connected Drive folder.
 // Each sync overwrites six tabs (說明, 志工名冊, 登記紀錄, 服務時數, 任務班次, R14: 照片上傳); any other tab the owner adds
@@ -154,6 +155,8 @@ async function buildTabs(ctx: FirestoreContext, now: Date): Promise<{ tabs: Tab[
         shift.flexible === true && typeof shift.capacity !== "number" ? "不限" : num(shift.capacity), num(shift.registeredCount), num(shift.waitlistCount), SHIFT_STATUS[str(shift.status)] ?? "",
         // R20
         KIND[str(task.kind)] ?? "固定班次", taipei(shift.endAt).time, task.kind === "flexible" ? num(task.totalCapacity) : "",
+        // R31: people beyond the places (computed; the task total of a flexible task is not counted here)
+        overOf(shift),
       ];
     });
 
@@ -184,7 +187,7 @@ async function buildTabs(ctx: FirestoreContext, now: Date): Promise<{ tabs: Tab[
     { title: "服務時數", sheetId: 104, frozen: true, rows: [["月份", "志工姓名", "LINE 名稱", "出席次數", "服務時數"], ...hourRows] },
     { title: "任務班次", sheetId: 105, frozen: true, rows: [[
       "班次日期", "開始時間", "任務", "任務狀態", "時間長度（小時）", "時間長度上限（小時）", "地點", "名額", "已登記", "候補", "班次狀態",
-      "任務類型", "結束時間", "任務合計名額",
+      "任務類型", "結束時間", "任務合計名額", "超額人數",
     ], ...shiftRows] },
     { title: "照片上傳", sheetId: 106, frozen: true, rows: [["上傳日期", "雲端檔名", "原始檔名", "種類", "大小（MB）", "上傳者", "識別碼", "上傳時間"], ...photoRows] },
   ];
