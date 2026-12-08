@@ -330,7 +330,8 @@ const mineQ = async (qs: string, ck = ckV) => (await (await call("GET", "/api/ph
 const allQ = async (qs: string) => (await (await call("GET", "/api/admin/photos" + qs, { Cookie: ckC })).json()) as any;
 queries.length = 0;
 let m = await mineQ("");
-check("R15 my list: first 30 newest, total/all 71, only own", m.items.length === 30 && m.total === 71 && m.all === 71 && m.items[0].fileName === "IMG_69_V012.JPG" &&
+// R29: newest activity date first (12/3), then newest upload
+check("R15 my list: first 30 (newest date, then newest), total/all 71, only own", m.items.length === 30 && m.total === 71 && m.all === 71 && m.items[0].fileName === "IMG_38_V012.JPG" &&
   m.items.every((i: any) => !i.fileName.includes("9E8D")), { n: m.items.length, total: m.total, all: m.all, first: m.items[0]?.fileName });
 check("R15 my list query: uploadedBy filter + field projection (no Drive ids / owner)", queries.length === 1 && queries[0].where?.fieldFilter?.field?.fieldPath === "uploadedBy" &&
   JSON.stringify(queries[0].select.fields.map((x: any) => x.fieldPath).sort()) === JSON.stringify(["date", "fileName", "kind", "originalFileName", "sizeBytes", "uploadedAt"]), queries[0]);
@@ -356,7 +357,7 @@ check("R15 bad filters ignored: date=2026-1, kind=x, very long q trimmed", (awai
 check("R15 other volunteer's list unaffected", (await mineQ("", ckW)).total === 5);
 queries.length = 0;
 let a = await allQ("");
-check("R15 admin list: first 30 of 76, newest first, uploader choices (stroke order)", a.items.length === 30 && a.total === 76 && a.all === 76 && a.items[0].fileName === "beach_4_9E8D.jpg" &&
+check("R15 admin list: first 30 of 76 (newest date first), uploader choices (stroke order)", a.items.length === 30 && a.total === 76 && a.all === 76 && a.items[0].fileName === "IMG_38_V012.JPG" &&
   JSON.stringify(a.uploaders) === JSON.stringify([{ code: "V012", name: "王小明", count: 70 }, { code: "X1", name: "王小明舊名", count: 1 }, { code: "9E8D", name: "林阿美", count: 5 }]), { n: a.items.length, total: a.total, up: a.uploaders, first: a.items[0]?.fileName });
 check("R15 admin query: no where (single-field only), projection includes uploader + Drive id", queries.length === 1 && !queries[0].where &&
   ["uploaderName", "uploaderCode", "driveFileId"].every(f => queries[0].select.fields.some((x: any) => x.fieldPath === f)), queries[0]);

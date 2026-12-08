@@ -76,6 +76,7 @@
 - Refresh Token 以 AES-256-GCM 加密存在 Firestore，金鑰為 `DRIVE_TOKEN_ENCRYPTION_KEY`；Access Token 只在 Worker 記憶體使用。Refresh Token 失效時改為 reauth_required，停止上傳並提示重新連線。
 - Drive 上傳工作階段網址以 AES-256-GCM 加密保存（與 Refresh Token 使用不同的 AAD），不傳給瀏覽器。
 - 上傳前檢查檔案大小、類型與檔頭，不只相信瀏覽器提供的 MIME type；上傳工作階段只有建立者本人可續傳與取消。
+- 刪除上傳的檔案（DELETE /api/photos/files/{id}，CSRF＋同源）：志工只能刪自己的、且在上傳後 24 小時內（時間以伺服器記錄的上傳完成時間計算）；別人的檔案對志工一律回 404，不透露是否存在。管理員可刪任何檔案。雲端檔案只移到垃圾桶不永久刪除，寫入 auditLogs（photo_delete）。建立日期資料夾（POST /api/photos/folders）的權限與上傳相同。
 - Drive 檔名與檔案說明只寫姓名、識別碼與原始檔名，不寫 LINE sub。
 - 試算表寫入使用 USER_ENTERED，以 `=`、`+`、`-`、`@` 開頭的文字前面加單引號，避免被當成公式。試算表在超級管理員的雲端硬碟，其他人需手動共用。
 
@@ -96,6 +97,7 @@
 | 外部服務 | drive_connect、sheets_sync |
 | 系統紀錄與備份 | system_log_sync、backup_manual（自動備份不寫 auditLogs，結果記在 system/backupStatus） |
 | LINE 機器人 | line_group_bind（操作人為在群組傳指令的超級管理員）、line_group_unbind |
+| 照片與影片 | photo_delete（記錄檔名與活動日期，因為上傳紀錄已刪除） |
 | 網站設定 | site_settings_update、privacy_notice_update |
 
 只記操作者、操作類型、對象與時間；不記真實姓名、Token 或個人資料內容。系統紀錄試算表把這些代碼對應成中文（D-064）。

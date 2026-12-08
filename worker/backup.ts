@@ -98,6 +98,7 @@ export const ACTION_LABELS: Record<string, string> = {
   backup_manual: "手動備份資料庫",
   line_group_bind: "綁定 LINE 群組",
   line_group_unbind: "解除綁定 LINE 群組",
+  photo_delete: "刪除上傳的照片或影片",
 };
 
 export const ERROR_LABELS: Record<string, string> = {
@@ -524,10 +525,11 @@ function settingLabel(key: string): string {
     updatedAt: "更新時間", updatedBy: "修改者", completedAt: "第一位超級管理員建立時間", completedBySub: "建立者" };
   return labels[key] ?? fieldOf(key)?.label ?? key;
 }
-function targetText(target: string, targetSub: string, people: People, names: Map<string, string>): string {
+function targetText(target: string, targetSub: string, people: People, names: Map<string, string>, targetName = ""): string {
   if (targetSub) return personText(people, targetSub);
   const [collection, id = ""] = target.split("/");
   switch (collection) {
+    case "photoUploads": return "上傳的檔案：" + (targetName || id);
     case "tasks": return "任務：" + (names.get("tasks/" + id) ?? id);
     case "shifts": return "班次：" + (names.get("shifts/" + id) ?? id);
     case "registrations": {
@@ -575,7 +577,7 @@ async function buildLogTabs(ctx: FirestoreContext, now: Date, status: ReturnType
     .map(({ at, doc }) => {
       const action = text(doc, "action");
       return [Number.isNaN(at) ? "" : taipeiText(at), personText(people, text(doc, "actorSub")), ACTION_LABELS[action] ?? action,
-        targetText(text(doc, "target"), text(doc, "targetSub"), people, names)] as Cell[];
+        targetText(text(doc, "target"), text(doc, "targetSub"), people, names, text(doc, "targetName"))] as Cell[];
     });
 
   const settings = (data.get("system") ?? []).find((d) => d.id === "siteSettings");

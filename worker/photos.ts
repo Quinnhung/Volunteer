@@ -11,11 +11,18 @@ import { getCaller, uploaderCode } from "./access";
 // super admin's Drive connection (one Drive, date folders), so each file name gets the uploader's short code at the end
 // (volunteer number if an admin set one, otherwise the last 4 characters of the LINE ID), e.g. IMG_1234_V012.jpg,
 // and the Drive description records the uploader's name. Uploaders see their own list; admins see everyone's.
+// R29 (2026-12-08, D-070): the page makes the date folder first (POST /api/photos/folders) and then uploads up to three
+// files at once; the lists come grouped by activity date (count and size per date, the date folder for admins); a
+// wrong upload can be deleted (DELETE /api/photos/files/{id}): by the uploader within 24 hours of uploading, by an
+// admin at any time. The Drive file goes to the Drive trash (the super admin can restore it there for 30 days), the
+// upload record is deleted and the deletion is written to the audit log with the file name.
 
 export const CHUNK_SIZE = 8388608;
 export const PHOTO_MAX_BYTES = 31457280;
 export const SESSION_URI_AAD = "vfs:drive-session-uri:v1";
 export const UPLOAD_SESSION_DAYS = 6;
+/** R29: how long uploaders may delete their own files */
+export const OWN_DELETE_HOURS = 24;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
@@ -188,6 +195,67 @@ async function createUpload(request: Request, env: Env, url: URL): Promise<Respo
   })]);
   return json({ uploadId, chunkSize: CHUNK_SIZE, uploadedBytes: 0, totalBytes: size, kind: type.kind, fileName: driveName }, 201);
 }
+/** R29: makes sure the date folder exists before the page starts several uploads at the same time. */
+async function prepareFolder(request: Request, env: Env, url: URL): Promise<Response> {
+  const a = await auth(request, env); if (isAuth(a)) return a;
+  const origin = await checkMutation(request, url, a.sessionHash, env); if (origin) return origin;
+  let body: { date?: unknown };
+  try { body = await request.json() as typeof body; } catch { return json({ error: "INVALID_DATE" }, 400); }
+  const date = typeof body.date === "string" ? body.date : "";
+  if (!validDate(date)) return json({ error: "INVALID_DATE" }, 400);
+  const tok = await token(env, a.ctx); if (tok instanceof Response) return tok;
+  const folderId = await ensureDateFolder(a.ctx, env, tok, date); if (folderId instanceof Response) return folderId;
+  return json({ ok: true, date });
+}
+
+/** R29: who may delete an upload, and until when (null = any time). */
+export function deleteRule(item: { uploadedBy?: unknown; uploadedAt?: unknown }, caller: Pick<Caller, "userSub" | "adminRole">, nowMs: number): { allowed: boolean; until: string | null } {
+  if (caller.adminRole) return { allowed: true, until: null };
+  if (item.uploadedBy !== caller.userSub) return { allowed: false, until: null };
+  const at = typeof item.uploadedAt === "string" ? Date.parse(item.uploadedAt) : NaN;
+  if (!Number.isFinite(at)) return { allowed: false, until: null };
+  const until = at + OWN_DELETE_HOURS * 3600_000;
+  return { allowed: nowMs < until, until: new Date(until).toISOString() };
+}
+
+/** R29: deletes a wrong upload — Drive file to the trash, record removed, audit log. A file already gone from Drive
+ * (deleted by hand) only has its record removed. */
+async function deleteFile(request: Request, env: Env, url: URL, id: string): Promise<Response> {
+  const a = await auth(request, env); if (isAuth(a)) return a;
+  const origin = await checkMutation(request, url, a.sessionHash, env); if (origin) return origin;
+  if (!/^[A-Za-z0-9]{20}$/.test(id)) return json({ error: "NOT_FOUND" }, 404);
+  const path = "photoUploads/" + id;
+  const snap = await getDocument(a.ctx, path);
+  const item = fromFields(snap.fields);
+  // someone else's upload is "not found" for a volunteer, so nobody can probe for IDs
+  if (!snap.exists || (!a.caller.adminRole && item.uploadedBy !== a.userSub)) return json({ error: "NOT_FOUND" }, 404);
+  const rule = deleteRule(item, a.caller, Date.now());
+  if (!rule.allowed) return json({ error: "DELETE_WINDOW_PASSED", hours: OWN_DELETE_HOURS }, 403);
+  const fileId = typeof item.driveFileId === "string" ? item.driveFileId : "";
+  let driveTrashed = false;
+  if (fileId) {
+    const tok = await token(env, a.ctx); if (tok instanceof Response) return tok;
+    const response = await fetch(DRIVE_FILES_URL + "/" + encodeURIComponent(fileId) + "?fields=id,trashed", {
+      method: "PATCH", headers: { Authorization: "Bearer " + tok, "Content-Type": "application/json; charset=UTF-8" }, body: JSON.stringify({ trashed: true }) });
+    if (response.ok) driveTrashed = true;
+    else if (response.status !== 404) return json({ error: "DRIVE_DELETE_FAILED" }, 502);
+  }
+  const now = new Date();
+  const fileName = typeof item.fileName === "string" ? item.fileName : "";
+  try {
+    await commit(a.ctx, [
+      { delete: docName(a.ctx, path), currentDocument: { exists: true } },
+      { update: { name: docName(a.ctx, "auditLogs/" + randomId()), fields: toFields({ action: "photo_delete", actorSub: a.userSub, target: path,
+          targetName: fileName + (typeof item.date === "string" && item.date ? "（活動日期 " + item.date + "）" : ""), createdAt: now }) },
+        currentDocument: { exists: false } },
+    ]);
+  } catch (error) {
+    if (error instanceof FirestoreError && (error.status === 404 || error.grpcStatus === "NOT_FOUND")) return json({ ok: true, deleted: false });
+    throw error;
+  }
+  return json({ ok: true, deleted: true, driveTrashed });
+}
+
 async function loadUpload(ctx: FirestoreContext, uploadId: string, userSub: string): Promise<{ doc: UploadDoc; exists: boolean } | Response> {
   const snap = await getDocument(ctx, "driveUploadSessions/" + uploadId);
   const data = fromFields(snap.fields) as UploadDoc;
@@ -312,11 +380,18 @@ async function cancelUpload(request: Request, env: Env, url: URL, uploadId: stri
   await mark(a.ctx, uploadId, { status: "cancelled", updatedAt: new Date() }, ["status", "updatedAt"]);
   return json({ status: "cancelled" });
 }
-function uploadItem(id: string, v: Meta, admin: boolean) {
+function uploadItem(id: string, v: Meta, admin: boolean, caller?: Pick<Caller, "userSub" | "adminRole">, nowMs = Date.now()) {
   const item: Record<string, unknown> = {
     id, fileName: v.fileName ?? "", originalFileName: v.originalFileName ?? v.fileName ?? "", kind: v.kind ?? "photo",
     sizeBytes: typeof v.sizeBytes === "number" ? v.sizeBytes : 0, date: v.date ?? "", uploadedAt: v.uploadedAt ?? null,
   };
+  // R29: whether the person looking may delete it (own uploads within 24 hours; admins always)
+  if (caller) {
+    const rule = deleteRule({ uploadedBy: v.uploadedBy ?? (admin ? undefined : caller.userSub), uploadedAt: v.uploadedAt }, caller, nowMs);
+    item.canDelete = rule.allowed;
+    item.deleteUntil = rule.allowed ? rule.until : null;
+  }
+  if (admin) item.folderId = typeof v.folderId === "string" ? v.folderId : "";
   if (admin) {
     item.uploaderName = v.uploaderName ?? "";
     item.uploaderCode = v.uploaderCode ?? "";
@@ -326,6 +401,11 @@ function uploadItem(id: string, v: Meta, admin: boolean) {
 }
 function byNewest(a: Record<string, unknown>, b: Record<string, unknown>): number {
   return (Date.parse(String(b.uploadedAt ?? "")) || 0) - (Date.parse(String(a.uploadedAt ?? "")) || 0);
+}
+/** R29: newest activity date first, then newest upload, so pages follow the date groups */
+function byDateThenNewest(a: Record<string, unknown>, b: Record<string, unknown>): number {
+  const da = String(a.date ?? ""), db = String(b.date ?? "");
+  return da === db ? byNewest(a, b) : da < db ? 1 : -1;
 }
 
 // R15 (2026-12-04): filters and search for upload lists. The list is filtered here (not in the browser) so a search
@@ -363,14 +443,25 @@ export function filterUploads(rows: Array<Record<string, unknown>>, query: ListQ
     if (query.kind && row.kind !== query.kind) return false;
     if (admin && query.uploader && String(row.uploaderCode ?? "").toUpperCase() !== query.uploader) return false;
     return !query.q || text(row).includes(query.q);
-  }).sort(byNewest);
+  }).sort(byDateThenNewest);
+  // R29: count and size of the matching files per activity date (all pages), and the date folder for admins
+  const groups = new Map<string, { date: string; count: number; bytes: number; folderUrl?: string | null }>();
+  for (const row of matched) {
+    const date = String(row.date ?? "");
+    const group = groups.get(date) ?? { date, count: 0, bytes: 0, ...(admin ? { folderUrl: null } : {}) };
+    group.count += 1;
+    group.bytes += typeof row.sizeBytes === "number" ? row.sizeBytes : 0;
+    if (admin && !group.folderUrl && typeof row.folderId === "string" && row.folderId) group.folderUrl = "https://drive.google.com/drive/folders/" + encodeURIComponent(row.folderId);
+    groups.set(date, group);
+  }
   const dateCounts = new Map<string, number>();
   for (const row of rows) {
     const date = String(row.date ?? "");
     if (date) dateCounts.set(date, (dateCounts.get(date) ?? 0) + 1);
   }
   const result: Record<string, unknown> = {
-    items: matched.slice(0, query.limit),
+    items: matched.slice(0, query.limit).map((row) => { const { folderId: _f, ...rest } = row; void _f; return rest; }),
+    groups: [...groups.values()],
     total: matched.length,
     all: rows.length,
     dates: [...dateCounts].sort((a, b) => (a[0] < b[0] ? 1 : -1)).map(([date, count]) => ({ date, count })),
@@ -401,7 +492,8 @@ async function listMine(request: Request, env: Env): Promise<Response> {
     getDocument(a.ctx, INTEGRATION_PATH),
   ]);
   const drive = fromFields(integration.fields);
-  const rows = docs.map((doc) => uploadItem(doc.id, fromFields(doc.fields), false));
+  const nowMs = Date.now();
+  const rows = docs.map((doc) => uploadItem(doc.id, fromFields(doc.fields), false, a.caller, nowMs));
   return json({
     ...filterUploads(rows, parseListQuery(request.url), false),
     uploaderCode: uploaderCode(a.caller), photoMaxBytes: PHOTO_MAX_BYTES,
@@ -414,8 +506,9 @@ async function listAll(request: Request, env: Env): Promise<Response> {
   const caller = await getCaller(request, env, ctx);
   if (!caller) return json({ error: "LOGIN_REQUIRED" }, 401);
   if (!caller.adminRole) return json({ error: "FORBIDDEN" }, 403);
-  const docs = await runQuery(ctx, "photoUploads", { limit: ALL_SCAN, select: [...LIST_FIELDS, "uploaderName", "uploaderCode", "driveFileId"] });
-  const rows = docs.map((doc) => uploadItem(doc.id, fromFields(doc.fields), true));
+  const docs = await runQuery(ctx, "photoUploads", { limit: ALL_SCAN, select: [...LIST_FIELDS, "uploaderName", "uploaderCode", "driveFileId", "folderId", "uploadedBy"] });
+  const nowMs = Date.now();
+  const rows = docs.map((doc) => uploadItem(doc.id, fromFields(doc.fields), true, caller, nowMs));
   return json(filterUploads(rows, parseListQuery(request.url), true));
 }
 export async function handlePhotoRequest(request: Request, env: Env, url: URL): Promise<Response | null> {
@@ -423,6 +516,16 @@ export async function handlePhotoRequest(request: Request, env: Env, url: URL): 
     if (request.method !== "GET") return json({ error: "METHOD_NOT_ALLOWED" }, 405);
     try { return url.pathname === "/api/photos/mine" ? await listMine(request, env) : await listAll(request, env); }
     catch { return json({ error: "PHOTO_INTERNAL_ERROR" }, 500); }
+  }
+  // R29: date folder first, and deleting a wrong upload
+  if (url.pathname === "/api/photos/folders") {
+    if (request.method !== "POST") return json({ error: "METHOD_NOT_ALLOWED" }, 405);
+    try { return await prepareFolder(request, env, url); } catch { return json({ error: "PHOTO_INTERNAL_ERROR" }, 500); }
+  }
+  const fileMatch = url.pathname.match(/^\/api\/photos\/files\/([^/]+)$/);
+  if (fileMatch) {
+    if (request.method !== "DELETE") return json({ error: "METHOD_NOT_ALLOWED" }, 405);
+    try { return await deleteFile(request, env, url, fileMatch[1]); } catch { return json({ error: "PHOTO_INTERNAL_ERROR" }, 500); }
   }
   if (url.pathname !== "/api/photos/uploads" && !url.pathname.startsWith("/api/photos/uploads/")) return null;
   try {
