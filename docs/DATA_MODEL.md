@@ -207,7 +207,7 @@ super_admin 只能在 Firebase 主控台建立或調整。admin 由 super_admin 
 | uploadedAt | timestamp | 上傳完成時間 |
 | status | string | completed（上傳完成才建立） |
 
-文件 ID 與 driveUploadSessions 的 uploadId 相同。不保存 OAuth Token 或公開下載連結。
+文件 ID 與 driveUploadSessions 的 uploadId 相同。不保存 OAuth Token 或公開下載連結。誤傳刪除時整份文件刪除（雲端檔案移到垃圾桶），刪除寫入 auditLogs（photo_delete）；清單回應不含 folderId 與 uploadedBy，管理員清單改為每個日期組一個資料夾連結（D-070）。
 
 ### 3.10 driveFolders/{date}
 
@@ -369,6 +369,7 @@ Channel secret 與 access token 不在這裡（只在 Cloudflare 祕密）。這
 | actorSub | string | 操作者 LINE sub |
 | target | string | 操作對象（文件路徑或 ID；部分操作才有） |
 | targetSub | string | 操作對象的 LINE sub（部分操作才有） |
+| targetName | string | 操作對象的名稱，對象文件已刪除時用（目前只有 photo_delete：檔名與活動日期） |
 | createdAt | timestamp | 操作時間 |
 
 不記錄真實姓名、Token、完整個資或照片內容。目前沒有查閱介面，需要時在 Firebase 主控台查看。

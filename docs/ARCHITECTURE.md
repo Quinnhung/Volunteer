@@ -51,7 +51,7 @@ Cloudflare Worker  volunteer-flow-sync
 | `scheduling.ts` | 任務、班次、彈性時段、登記、候補、遞補、代排、出勤、封存 |
 | `announcements.ts`、`html.ts` | 公告與 HTML 白名單清理 |
 | `issues.ts` | 問題回報與次數限制 |
-| `drive.ts`、`photos.ts` | 雲端硬碟連線、照片上傳與清單 |
+| `drive.ts`、`photos.ts` | 雲端硬碟連線、照片上傳（先建日期資料夾）、清單（依日期分組）、誤傳刪除 |
 | `sheets.ts` | 試算表同步 |
 | `line-bot.ts` | LINE 機器人 webhook、指令解析（中文與英文別名）、群組綁定、Flex Message 卡片、管理員 /待辦 與 /查志工、超級管理員狀態面板（R26、R28）；查詢沿用 `scheduling.ts`、`announcements.ts`、`backup.ts` 的同一套計算 |
 | `backup.ts` | 系統紀錄試算表、JSON 備份（手動分批、每週排程）（R24） |
