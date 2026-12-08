@@ -166,7 +166,7 @@ a.line-button:focus-visible { outline: 3px solid var(--brand-ring); outline-offs
 /* ---------------------------------------------------------------- R11: shared building blocks */
 
 .stack { display: grid; gap: 14px; }
-.cards { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); align-items: start; }
+.cards { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); align-items: start; }
 .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .section-intro, .hint { margin: 0; color: #66756b; font-size: 13px; line-height: 1.7; }
 .section-title { margin: 6px 0 0; color: #223b2c; font-size: 17px; }
@@ -240,8 +240,8 @@ textarea.input { min-height: 84px; resize: vertical; }
 .assign { display: grid; gap: 8px; padding-top: 4px; }
 
 @media (max-width: 640px) {
-  .cards { grid-template-columns: 1fr; }
-  .form-grid { grid-template-columns: 1fr; }
+  .cards { grid-template-columns: minmax(0, 1fr); }
+  .form-grid { grid-template-columns: minmax(0, 1fr); }
   .card { padding: 14px 15px; }
 }
 
@@ -320,7 +320,7 @@ textarea.input { min-height: 84px; resize: vertical; }
   .roster-table, .roster-table tbody, .roster-table td { display: block; width: 100%; }
   .roster-table thead { display: none; }
   .roster-table tr {
-    display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; margin-bottom: 10px; padding: 12px 14px;
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; margin-bottom: 10px; padding: 12px 14px;
     border: 1px solid #e2eae2; border-radius: 14px; background: #fff;
   }
   .roster-table tr.row-pending { background: #fffaf0; border-color: #f0dcb8; }
@@ -680,3 +680,45 @@ textarea.input { min-height: 84px; resize: vertical; }
   .account-actions { grid-column: 1 / -1; justify-content: flex-start; }
 }
 .account-extra:empty { display: none; }
+
+/* ---------------------------------------------------------------- R28-1: nothing wider than the phone screen
+   A grid item's automatic minimum width is its content, so one long word (a URL, a long LINE name, an
+   announcement title kept on one line) used to widen the whole page. Every one-column grid gets a column that
+   may shrink, long words break, and tables scroll inside their own box. */
+.app-main, .tab-panel, .stack, .stack-tight, .card, .form-card, .task-group, .task-shifts, .settings-section,
+.board, .board-pin, .news-list, .public-news, .landing-card, .roster, .roster-row, .assign, .day-group, .day-rows,
+.filter-panel, .record-list, .batch-preview, .site-preview, .volunteer-schedule, .schedule-list, .backup-progress,
+.dialog, .rte, .field, .field-group, .site-field, .shift-row-main, .record-main {
+  grid-template-columns: minmax(0, 1fr); min-width: 0;
+}
+.app-main > *, .tab-panel > *, .stack > *, .stack-tight > *, .card > *, .form-card > *, .board > *, .settings-section > * { min-width: 0; }
+.table-wrap { max-width: 100%; min-width: 0; }
+/* text that may be one long word */
+.app-main, .landing, .dialog { overflow-wrap: anywhere; }
+.card-head, .board-pin-head, .roster-main, .record-row, .toolbar, .tab-panel-head, .site-field-head { min-width: 0; }
+.card-head > :not(.chip):not(.chips), .board-pin-head strong, .roster-name, .record-main, .section-title, .task-group h3,
+.shift-row-title, .task-summary, .task-description, .section-intro, .hint, .account-name, .app-user-text, .news-open .news-text,
+.landing-card h1, .landing-lead, .landing-first, .backup-files li, .schedule-main, .data-table .feedback { overflow-wrap: anywhere; min-width: 0; }
+.card-head > :not(.chip):not(.chips) { flex: 1 1 auto; }
+.chips { min-width: 0; }
+/* inputs never wider than their box (date inputs have a large built-in minimum on some phones) */
+.input, .field-inline .input, .inline-fields .input[type="date"], .filter-bar .input { max-width: 100%; min-width: 0; }
+.field-inline { min-width: 0; max-width: 100%; flex-wrap: wrap; }
+.input-short { min-width: 0; }
+.input-name, .input-code { max-width: 100%; }
+/* the page itself never scrolls sideways; clip (not hidden) keeps position: sticky working */
+.app, .landing { overflow-x: clip; }
+
+/* the compact admin list needs about 600 px for its four columns: below that (phones, tablets, and a desktop
+   window just over 900 px with the side menu) it uses the two-line layout */
+@media (max-width: 959px) {
+  .account-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .account-login { grid-column: 1 / -1; white-space: normal; }
+  .account-actions { grid-column: 1 / -1; justify-content: flex-start; }
+}
+@media (max-width: 640px) {
+  .roster-table td { min-width: 0; overflow-wrap: anywhere; }
+  .roster-table td .roster-main, .roster-table td .actions { flex-wrap: wrap; }
+  .roster-table td .input-name { flex: 1 1 140px; width: auto; }
+}
+
