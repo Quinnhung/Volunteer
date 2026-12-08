@@ -322,6 +322,18 @@ Drive 上傳工作階段網址視為敏感資料，只在 Worker 使用，不回
 
 試算表在「報表」子資料夾（R24 起；原本在主資料夾的會在下次同步時搬進去）；被移到垃圾桶時，下次同步會重新建立並更新這份文件。
 
+### 3.15a systemIntegrations/lineMessaging（R26）
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| groupId | string | 綁定的 LINE 群組 ID；解除綁定時刪除 |
+| groupStatus | string | bound（已綁定）／left（機器人已離開群組）／unbound（已解除） |
+| boundAt / boundBySub | timestamp / string | 綁定時間與傳 `/綁定群組` 的超級管理員 LINE sub |
+| groupLeftAt / unboundAt | timestamp | 機器人離開群組、解除綁定的時間 |
+| lastEventAt / lastReplyAt / lastReplyOk | timestamp / timestamp / boolean | 最近一次需要回覆的事件、成功回覆的時間、是否成功 |
+
+Channel secret 與 access token 不在這裡（只在 Cloudflare 祕密）。這份文件和其他 systemIntegrations 一樣不放進備份。
+
 ### 3.16 issueReports/{reportId}
 
 | 欄位 | 型別 | 說明 |

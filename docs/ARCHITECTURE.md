@@ -34,6 +34,7 @@ Cloudflare Worker  volunteer-flow-sync
 | 照片 | Google Drive API v3，Resumable Upload | `worker/drive.ts`、`worker/photos.ts` |
 | 報表 | Google Sheets API | `worker/sheets.ts` |
 | 系統紀錄與備份 | Google Drive API、Google Sheets API、Cloudflare Cron Triggers（每週） | `worker/backup.ts` |
+| LINE 機器人 | LINE Messaging API（webhook＋Reply API）、Flex Message | `worker/line-bot.ts` |
 | 靜態安全標頭 | Cloudflare `_headers` | `public/_headers` |
 | 測試 | Node + esbuild 模擬測試 | `tests/` |
 
@@ -52,6 +53,7 @@ Cloudflare Worker  volunteer-flow-sync
 | `issues.ts` | 問題回報與次數限制 |
 | `drive.ts`、`photos.ts` | 雲端硬碟連線、照片上傳與清單 |
 | `sheets.ts` | 試算表同步 |
+| `line-bot.ts` | LINE 機器人 webhook、群組綁定、Flex Message 卡片、超級管理員狀態面板（R26） |
 | `backup.ts` | 系統紀錄試算表、JSON 備份（手動分批、每週排程）（R24） |
 | `siteSettings.ts` | 網站設定（公開讀取、超級管理員修改）、個資告知版本 |
 | `kv.ts` | Workers KV 讀寫（失敗時當作沒有快取） |

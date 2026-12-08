@@ -18,7 +18,7 @@
 - Repository：`https://github.com/Quinnhung/Volunteer`，正式分支 `main`（Cloudflare Workers Builds 自動部署）。
 - 網站：`https://volunteer-flow-sync.q-7e3.workers.dev`
 - 技術：React + Vite + TypeScript；單一 Cloudflare Worker 提供網頁與 `/api/*`；LINE Login；Firestore（REST）；Google Drive／Sheets（超級管理員的 OAuth）。
-- V1 功能完成並經實測至 R20。R21 為封測準備：個資告知、Worker 記錄、測試移到 `tests/`、文件重整。R22 加入超級管理員的「網站設定」（準 SaaS：一個單位一套部署，名稱、配色、首頁、選單名稱與個資告知在後台修改）。R23 改善速度（網頁暫存、單筆更新、並行讀取、Workers KV 快取）。R24 加入超級管理員的系統紀錄試算表與 JSON 備份（每週日自動、手動分批），雲端硬碟分成照片、報表、系統紀錄與備份三個子資料夾。R25 為外部審查後的封測前小修（D-065）。之後封測約一週，依 `docs/OPERATIONS.md` 的檢核表決定上線。
+- V1 功能完成並經實測至 R20。R21 為封測準備：個資告知、Worker 記錄、測試移到 `tests/`、文件重整。R22 加入超級管理員的「網站設定」（準 SaaS：一個單位一套部署，名稱、配色、首頁、選單名稱與個資告知在後台修改）。R23 改善速度（網頁暫存、單筆更新、並行讀取、Workers KV 快取）。R24 加入超級管理員的系統紀錄試算表與 JSON 備份（每週日自動、手動分批），雲端硬碟分成照片、報表、系統紀錄與備份三個子資料夾。R25 為外部審查後的封測前小修（D-065）。R26 為只回覆的 LINE 機器人（D-066），R27～R29 排程見 D-067。之後封測約一週，依 `docs/OPERATIONS.md` 的檢核表決定上線。
 
 ## 三、先讀這些文件
 

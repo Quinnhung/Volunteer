@@ -56,6 +56,8 @@ npx wrangler deploy --dry-run
 | `DRIVE_OWNER_EMAIL` | 文字 | 允許連線雲端硬碟的帳號（超級管理員的 Google 帳號） |
 | `DEV_ENDPOINTS_ENABLED` | 文字 | 測試端點開關，平時一定是 `false` |
 | `DEV_API_TOKEN` | 祕密 | 測試端點的 Token；只在開啟測試端點時使用 |
+| `LINE_MESSAGING_CHANNEL_SECRET` | 祕密 | LINE 機器人（官方帳號 Messaging API）的 Channel secret；沒設定時機器人不啟用（第 17 節） |
+| `LINE_MESSAGING_ACCESS_TOKEN` | 祕密 | LINE 機器人的 Channel access token（long-lived）（第 17 節） |
 
 產生隨機值：`openssl rand -base64 32`。各 Secret 不可共用。診斷：開啟 `/api/auth/line/diagnostics`，六項都應為 true（只回傳布林值）。
 
@@ -249,7 +251,8 @@ npx wrangler deploy --dry-run
 6. **網站設定**：用超級管理員登入 →「網站設定」填網站名稱、單位名稱、標誌字、配色、首頁文字、聯絡方式；確認個資告知內容符合該單位（例如資料保存方式），儲存。
 7. **雲端硬碟**：先完成第 6 步（主資料夾用網站名稱命名），再到「系統設定」→ 連線雲端硬碟（第 5 節）。主資料夾底下的「照片」「報表」「系統紀錄與備份」在第一次上傳、同步或備份時自動建立。到「報表」→「系統紀錄與備份」按一次「立即備份」，確認備份檔出現在雲端硬碟。
    - 每週自動備份的排程寫在 `wrangler.jsonc`（`triggers.crons`），部署後自動生效；在「Workers 和 Pages」→ Worker →「設定」→「觸發器」（Triggers）看得到 `0 19 * * 6`。
-8. 照 [TEST_RECORD](TEST_RECORD.md) 最新一節與第 11 節做一次上線檢查。
+8. （選用）LINE 機器人：照第 17 節在該單位的 LINE Login 同一個 provider 底下建立官方帳號，設定兩個祕密，邀進該單位的群組並綁定。
+9. 照 [TEST_RECORD](TEST_RECORD.md) 最新一節與第 11 節做一次上線檢查。
 
 ## 15. Workers KV（快取）
 
@@ -294,3 +297,40 @@ R23 起 Worker 用 KV 快取存取權杖與公開資料（D-062）。KV 只是�
 4. 備份不含 sessions（所有人需要重新登入）、systemIntegrations（雲端硬碟要重新連線）、issueReportLimits、driveUploadSessions。
 5. 還原前先再手動備份一次目前的資料，以免還原錯了無法回頭。
 6. 還原後檢查：志工名冊、任務與班次的名額、我的班表、報表同步。
+
+## 17. LINE 機器人（R26）
+
+機器人只回覆、不主動發訊息（D-066）。設定一次即可；你的 Channel secret 與 access token 只貼到 Cloudflare，不要貼給任何人或截圖。
+
+**A. 建立官方帳號（LINE Official Account Manager）**
+1. 到 LINE Official Account Manager（manager.line.biz）→「建立帳號」，名稱例如「新店廠志工小幫手」。
+2. 帳號建好後：「設定」→「Messaging API」→「啟用 Messaging API」→ 選擇 provider 時**一定要選 LINE 登入用的那個 provider（本站為 1654472396）**。這一步選了就不能改；選錯的話機器人認不出志工。
+3. 「設定」→「帳號設定」→「功能切換」→「加入群組或多人聊天室」改為「接受邀請」。
+4. 「設定」→「回應設定」：「聊天」關閉、「Webhook」開啟、「自動回應訊息」關閉、「加入好友的歡迎訊息」關閉（避免官方帳號自己亂回覆）。
+
+**B. 取得兩個值並設定到 Cloudflare（LINE Developers）**
+1. 到 LINE Developers（developers.line.biz）→ provider 1654472396 → 剛建立的 Messaging API channel。
+2. 「Basic settings」→ 複製「Channel secret」。
+3. 「Messaging API」分頁 → 最下方「Channel access token (long-lived)」→「Issue」→ 複製。
+4. Cloudflare →「Workers 和 Pages」→ `volunteer-flow-sync` →「設定」→「變數和祕密」→「新增」：類型選「祕密」，名稱 `LINE_MESSAGING_CHANNEL_SECRET` 貼 Channel secret；再新增 `LINE_MESSAGING_ACCESS_TOKEN` 貼 access token → 部署。
+
+**C. 設定 Webhook**
+1. 網站「系統設定 → LINE 機器人」→「複製網址」（`https://<網站網址>/api/line/webhook`）。
+2. LINE Developers → 該 channel →「Messaging API」分頁 →「Webhook settings」→「Webhook URL」貼上 →「Update」→「Verify」應顯示 Success；開啟「Use webhook」。
+3. 回到網站按「重新檢查」，狀態應為「運作中」。
+
+**D. 綁定群組**
+1. 用手機 LINE 把官方帳號邀請進志工群組（一個群組同時只能有一個官方帳號；群組裡已經有其他官方帳號時要先移出）。
+2. 超級管理員在群組傳 `/綁定群組`，機器人回覆「已綁定這個群組」。網站「系統設定 → LINE 機器人」會顯示群組名稱。
+3. 管理員在群組傳 `/本週班表` 或 `/下週班表` 確認有回覆。
+
+**E. 一對一與個資**
+- 志工加官方帳號好友後，傳「我的班表」或點下方按鈕就能看自己的班次。非本隊成員只會收到「成員專用」的說明。
+- 群組回覆會顯示已登記志工的姓名：建議到「網站設定 → 個資告知」補一句「排班資訊（含姓名）會在志工聯繫群組中由管理員查詢顯示」，儲存後會產生新版本。
+
+**F. 異常**
+- 狀態「需要設定 Webhook」：照 C 重新貼網址並開啟 Use webhook。
+- 狀態「無法連線」：access token 錯誤或已重新發行，照 B 重新設定祕密。
+- 機器人被移出群組：狀態顯示「已離開群組」，重新邀請後再傳一次 `/綁定群組`。
+- 要換群組：先在網站按「解除綁定」，再到新群組傳 `/綁定群組`。
+- Worker 記錄裡 `/api/line/webhook` 回 401 表示簽章不符（Channel secret 設錯，或有人偽造請求）。
