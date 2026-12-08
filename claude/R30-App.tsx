@@ -1,0 +1,549 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import AdminAccounts from "./AdminAccounts";
+import AdminTasks from "./AdminTasks";
+import Announcements from "./Announcements";
+import { AnnouncementBoard, PublicNews } from "./AnnouncementViews";
+import { IssueReportDialog, IssueReportList } from "./IssueReport";
+import DrivePanel from "./DrivePanel";
+import LineBotPanel from "./LineBotPanel";
+import PhotoUpload from "./PhotoUpload";
+import { Feedback, useFeedback } from "./Feedback";
+import Reports from "./Reports";
+import VolunteerRoster from "./VolunteerRoster";
+import VolunteerShifts from "./VolunteerShifts";
+import SiteSettingsPage from "./SiteSettings";
+import { BrandMark, LandingCard, SiteFooter } from "./SiteViews";
+import { RichBody } from "./AnnouncementViews";
+import { errorOf } from "./scheduleFormat";
+import { mergeSettings } from "./siteConfig";
+import type { GroupKey, SiteSettings, TabKey } from "./siteConfig";
+import { applySite, currentSite, groupName, siteUrl, tabName } from "./siteState";
+import { clearData, prefetchData, useData, wakeScreens } from "./dataCache";
+
+type ApiHealth = {
+  status: string;
+  service: string;
+};
+
+type LineLoginConfig = {
+  configured: boolean;
+};
+
+type ConnectionState = "checking" | "online" | "offline";
+type MeState = "checking" | "ready" | "error";
+
+type ApplicationMe = {
+  status: "none" | "pending" | "approved" | "rejected" | "revoked";
+  realName: string | null;
+  appliedAt: string | null;
+  rejectedCount: number;
+  lastRejectedAt: string | null;
+  /** R22: the privacy notice to show and its version */
+  consent?: { version: string; html: string };
+};
+
+type MeResponse =
+  | { authenticated: false }
+  | {
+      authenticated: true;
+      displayName: string;
+      adminTitle: string | null;
+      roles: {
+        admin: "super_admin" | "admin" | null;
+        volunteer: "active" | "suspended" | null;
+        application: "pending" | "approved" | "rejected" | null;
+      };
+      csrfToken: string;
+    };
+type SignedIn = Extract<MeResponse, { authenticated: true }>;
+
+// R22: menu names come from 網站設定 (tabName / groupName, defaults in src/siteConfig.ts)
+// R16: application review moved into the roster; admin accounts and Drive merged into one super-admin tab.
+// Old links (#review, #accounts, #drive) still open the right tab.
+const TAB_ALIAS: Record<string, TabKey> = { review: "roster", accounts: "system", drive: "system" };
+
+// R15: menu groups (side menu on desktop; one scrolling strip on mobile). R16: grouped by who can use them.
+// R18: each group has its own colour (nav, panel background and heading), so it is clear which part of the
+// page you are in, especially on phones where everything is one long page.
+const TAB_GROUPS: { tone: GroupKey; keys: TabKey[] }[] = [
+  { tone: "volunteer", keys: ["mine", "open", "photos", "apply"] },
+  { tone: "admin", keys: ["tasks", "roster", "news", "reports"] },
+  // R22: 網站設定 next to 系統設定
+  { tone: "super", keys: ["system", "site"] },
+];
+const groupOf = (key: TabKey) => TAB_GROUPS.find(group => group.keys.includes(key)) ?? TAB_GROUPS[0];
+
+// R18: the LINE promotion link points at "/#open". Logging in goes through LINE and comes back to "/", which loses
+// the "#open", so remember it for this browser tab and go there after login.
+const AFTER_LOGIN = "vfs-after-login";
+function rememberTarget() {
+  try { if (window.location.hash.length > 1) sessionStorage.setItem(AFTER_LOGIN, window.location.hash.slice(1)); } catch { /* storage unavailable */ }
+}
+
+function identityLabel(account: SignedIn): string {
+  const parts: string[] = [];
+  if (account.roles.admin === "super_admin") parts.push("超級管理員");
+  if (account.roles.admin === "admin") parts.push(account.adminTitle || "管理員");
+  if (account.roles.volunteer === "active") parts.push("志工");
+  if (account.roles.volunteer === "suspended") parts.push("志工（已停權）");
+  if (parts.length) return parts.join("・");
+  if (account.roles.application === "pending") return "志工申請審核中";
+  if (account.roles.application === "rejected") return "志工申請未通過";
+  return "尚未申請成為志工";
+}
+
+/** Tabs shown to this account, in display order. */
+function tabsFor(account: SignedIn): TabKey[] {
+  const tabs: TabKey[] = [];
+  if (account.roles.volunteer === "active") tabs.push("mine", "open");
+  if (account.roles.volunteer === "active" || account.roles.admin) tabs.push("photos");
+  if (account.roles.volunteer === null) tabs.push("apply");
+  // R17: announcements are managed by admins; everyone reads them on the board at the top of each tab
+  if (account.roles.admin) tabs.push("tasks", "roster", "news", "reports");
+  if (account.roles.admin === "super_admin") tabs.push("system", "site");
+  return tabs;
+}
+
+function tabFromHash(): string {
+  const key = window.location.hash.replace(/^#/, "");
+  return TAB_ALIAS[key] ?? key;
+}
+
+export default function App() {
+  const [connection, setConnection] = useState<ConnectionState>("checking");
+  const [lineConfigured, setLineConfigured] = useState(false);
+  const [meState, setMeState] = useState<MeState>("checking");
+  const [account, setAccount] = useState<MeResponse | null>(null);
+  const [logoutError, setLogoutError] = useState("");
+  const [driveNotice, setDriveNotice] = useState("");
+  const [tab, setTab] = useState<string>(() => tabFromHash());
+  const [applicationInfo, setApplicationInfo] = useState<ApplicationMe | null>(null);
+  const [applicationLoading, setApplicationLoading] = useState(false);
+  const [applicationName, setApplicationName] = useState("");
+  const [applicationConsent, setApplicationConsent] = useState(false);
+  const [applicationSubmitting, setApplicationSubmitting] = useState(false);
+  const fb = useFeedback();
+  const navRef = useRef<HTMLElement | null>(null);
+  const [pendingCount, setPendingCount] = useState(0);
+  const [issueCount, setIssueCount] = useState(0);
+  const [issueOpen, setIssueOpen] = useState(false);
+  const [newsKey, setNewsKey] = useState(0);
+  // R23: data kept in this page's memory (dataCache.ts) belongs to one person with one set of roles. When that changes
+  // (log in, log out, another account, roles changed) it is cleared, then the main lists are loaded in the background.
+  const identity = account?.authenticated ? account.csrfToken + "|" + JSON.stringify(account.roles) + "|" + (account.adminTitle ?? "") : "";
+  const lastIdentity = useRef("");
+  useEffect(() => {
+    // nothing is kept before the first sign-in; clearing then would only throw away the lists the tab just started loading
+    if (lastIdentity.current !== "" && lastIdentity.current !== identity) clearData();
+    lastIdentity.current = identity;
+    if (!account?.authenticated) return;
+    const urls: string[] = [];
+    if (account.roles.volunteer === "active" || account.roles.admin) urls.push("/api/announcements");
+    if (account.roles.volunteer === "active") urls.push("/api/shifts");
+    if (account.roles.admin) urls.push("/api/admin/tasks");
+    prefetchData(urls);
+    // identity covers everything used here
+  }, [identity]);
+  // R23: coming back to the page (e.g. from LINE) refreshes what is on screen
+  useEffect(() => {
+    const onVisible = () => { if (document.visibilityState === "visible") wakeScreens(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, []);
+
+  // R22: site settings (last ones from this browser first, then the server's)
+  const [site, setSite] = useState<SiteSettings>(() => { applySite(currentSite()); return currentSite(); });
+  const showSettings = useCallback((settings: SiteSettings) => { applySite(settings); setSite(settings); }, []);
+  useEffect(() => {
+    let live = true;
+    fetch(siteUrl(), { credentials: "same-origin" })
+      .then(response => (response.ok ? response.json() : null))
+      .then((result: { settings?: unknown } | null) => { if (live && result?.settings) showSettings(mergeSettings(result.settings)); })
+      .catch(() => { /* keep the settings already shown */ });
+    return () => { live = false; };
+  }, [showSettings]);
+
+  const refreshMe = useCallback(async () => {
+    try {
+      const response = await fetch("/api/me", { credentials: "same-origin" });
+      if (!response.ok) throw new Error("Unable to read session");
+      const result = (await response.json()) as MeResponse;
+      setAccount(result);
+      setMeState("ready");
+    } catch {
+      setAccount(null);
+      setMeState("error");
+    }
+  }, []);
+
+  // R16: number of applications waiting for review, shown on the 志工名冊 menu item (admins only)
+  const isAdmin = account?.authenticated === true && account.roles.admin !== null;
+  const refreshPending = useCallback(async () => {
+    try {
+      const response = await fetch("/api/admin/applications?status=pending", { credentials: "same-origin" });
+      if (!response.ok) return;
+      const result = await response.json() as { items?: unknown[] };
+      setPendingCount(Array.isArray(result.items) ? result.items.length : 0);
+    } catch {
+      // the badge is only a hint; ignore network errors
+    }
+  }, []);
+  useEffect(() => { if (isAdmin) void refreshPending(); else setPendingCount(0); }, [isAdmin, refreshPending]);
+  // R30: shifts whose attendance still needs marking, shown on the 任務管理 menu item; the same kept copy of the task
+  // list as the 任務管理 screen (loaded after sign-in), so marking attendance there changes this number too
+  const tasksSummary = useData<{ attention?: { pendingShifts?: number } }>(isAdmin ? "/api/admin/tasks" : null, 60_000);
+  const attendanceCount = isAdmin ? tasksSummary.data?.attention?.pendingShifts ?? 0 : 0;
+
+  // R17: unhandled problem reports, shown on the 系統設定 menu item (super admin only)
+  const isSuper = account?.authenticated === true && account.roles.admin === "super_admin";
+  const refreshIssues = useCallback(async () => {
+    try {
+      const response = await fetch("/api/admin/issue-reports?status=new", { credentials: "same-origin" });
+      if (!response.ok) return;
+      const result = await response.json() as { newCount?: number };
+      setIssueCount(typeof result.newCount === "number" ? result.newCount : 0);
+    } catch {
+      // the badge is only a hint
+    }
+  }, []);
+  useEffect(() => { if (isSuper) void refreshIssues(); else setIssueCount(0); }, [isSuper, refreshIssues]);
+  const closeIssue = useCallback(() => { setIssueOpen(false); if (isSuper) void refreshIssues(); }, [isSuper, refreshIssues]);
+
+  // R24: reminder on the 報表 menu item when the weekly automatic backup failed (super admin only)
+  const [backupAlert, setBackupAlert] = useState(false);
+  const refreshBackup = useCallback(async () => {
+    try {
+      const response = await fetch("/api/admin/backup/status", { credentials: "same-origin" });
+      if (!response.ok) return;
+      const result = await response.json() as { attention?: boolean };
+      setBackupAlert(result.attention === true);
+    } catch {
+      // the reminder is only a hint
+    }
+  }, []);
+  useEffect(() => { if (isSuper) void refreshBackup(); else setBackupAlert(false); }, [isSuper, refreshBackup]);
+
+  useEffect(() => {
+    const query = new URLSearchParams(window.location.search);
+    const drive = query.get("drive");
+    if (drive === "connected") setDriveNotice("Google Drive 已連線");
+    else if (drive === "error") setDriveNotice("Google Drive 連線失敗：" + (query.get("reason") ?? "unknown"));
+    if (drive) {
+      query.delete("drive");
+      query.delete("reason");
+      setTab("system");
+      const nextUrl = window.location.pathname + (query.toString() ? "?" + query.toString() : "") + "#system";
+      window.history.replaceState({}, "", nextUrl);
+    }
+  }, []);
+
+  const refreshApplication = useCallback(async () => {
+    setApplicationLoading(true);
+    try {
+      const response = await fetch("/api/applications/me", { credentials: "same-origin" });
+      const result = await response.json() as ApplicationMe & { error?: string };
+      if (!response.ok) throw new Error(result.error ?? "APPLICATION_STATUS_FAILED");
+      setApplicationInfo(result);
+      if (result.status === "rejected") setApplicationName(result.realName ?? "");
+      else if (result.status === "none" || result.status === "revoked") setApplicationName("");
+      setApplicationConsent(false);
+    } catch (error) {
+      fb.error("apply-load", errorOf(error, "APPLICATION_STATUS_FAILED"));
+    } finally {
+      setApplicationLoading(false);
+    }
+    // load on demand; fb only sets a message
+  }, []);
+
+  useEffect(() => {
+    if (!account?.authenticated || account.roles.volunteer !== null) {
+      setApplicationInfo(null);
+      return;
+    }
+    void refreshApplication();
+  }, [account?.authenticated, account?.authenticated ? account.roles.volunteer : null, refreshApplication]);
+
+  useEffect(() => {
+    let active = true;
+
+    async function checkServices() {
+      const [healthResult, configResult] = await Promise.allSettled([
+        fetch("/api/health", { credentials: "same-origin" }),
+        fetch("/api/auth/line/config", { credentials: "same-origin" }),
+      ]);
+
+      if (!active) return;
+
+      if (healthResult.status === "fulfilled" && healthResult.value.ok) {
+        try {
+          const health = (await healthResult.value.json()) as ApiHealth;
+          setConnection(health.status === "ok" ? "online" : "offline");
+        } catch {
+          setConnection("offline");
+        }
+      } else {
+        setConnection("offline");
+      }
+
+      if (configResult.status === "fulfilled" && configResult.value.ok) {
+        try {
+          const config = (await configResult.value.json()) as LineLoginConfig;
+          setLineConfigured(config.configured);
+        } catch {
+          setLineConfigured(false);
+        }
+      } else {
+        setLineConfigured(false);
+      }
+    }
+
+    void checkServices();
+    void refreshMe();
+    return () => {
+      active = false;
+    };
+  }, [refreshMe]);
+
+  useEffect(() => {
+    if (account?.authenticated !== true) return;
+    let saved = "";
+    try { saved = sessionStorage.getItem(AFTER_LOGIN) ?? ""; sessionStorage.removeItem(AFTER_LOGIN); } catch { /* storage unavailable */ }
+    if (saved && !window.location.hash && /^[a-z]+$/.test(saved)) {
+      setTab(TAB_ALIAS[saved] ?? saved);
+      window.history.replaceState({}, "", window.location.pathname + window.location.search + "#" + saved);
+    }
+  }, [account?.authenticated]);
+
+  useEffect(() => {
+    const onHash = () => setTab(tabFromHash());
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+
+  async function submitApplication() {
+    if (!account?.authenticated || !applicationConsent || !applicationName.trim()) return;
+    setApplicationSubmitting(true);
+    fb.clear();
+    try {
+      const response = await fetch("/api/applications", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": account.csrfToken },
+        credentials: "same-origin",
+        body: JSON.stringify({ realName: applicationName, consent: applicationConsent, consentVersion: applicationInfo?.consent?.version }),
+      });
+      const result = await response.json() as { status?: string; error?: string };
+      if (!response.ok) throw new Error(result.error ?? "APPLICATION_SUBMIT_FAILED");
+      await refreshMe();
+      await refreshApplication();
+    } catch (error) {
+      // R22: the notice changed while the form was open: show the new one (the name stays, the box is unticked)
+      if (error instanceof Error && error.message === "CONSENT_VERSION_CHANGED") {
+        const name = applicationName;
+        await refreshApplication();
+        setApplicationName(name);
+      }
+      fb.error("apply", errorOf(error, "APPLICATION_SUBMIT_FAILED"));
+    } finally {
+      setApplicationSubmitting(false);
+    }
+  }
+
+  async function logout() {
+    if (!account?.authenticated) return;
+    setLogoutError("");
+    try {
+      const response = await fetch("/api/auth/logout", {
+        method: "POST",
+        headers: { "X-CSRF-Token": account.csrfToken },
+        credentials: "same-origin",
+      });
+      if (!response.ok) throw new Error("Logout failed");
+      clearData(); // R23: nothing of this person stays in the page
+      await refreshMe();
+    } catch {
+      setLogoutError("登出失敗，請重新整理後再試");
+    }
+  }
+
+  // keep the active item visible in the mobile scrolling strip (horizontal only, never scrolls the page)
+  useEffect(() => {
+    const nav = navRef.current;
+    if (!nav || nav.scrollWidth <= nav.clientWidth) return;
+    const item = nav.querySelector<HTMLElement>(".nav-item-active");
+    if (!item) return;
+    const left = item.offsetLeft - nav.offsetLeft;
+    if (left < nav.scrollLeft || left + item.offsetWidth > nav.scrollLeft + nav.clientWidth) nav.scrollLeft = Math.max(0, left - 16);
+  }, [tab, meState]);
+
+  function chooseTab(key: TabKey) {
+    setTab(key);
+    window.history.replaceState({}, "", window.location.pathname + window.location.search + "#" + key);
+  }
+
+  const offlineBanner = connection === "offline" ? (
+    <p className="notice-bar" role="alert">目前無法連線到系統，部分功能可能無法使用，請稍後重新整理。</p>
+  ) : null;
+
+  const loginArea = meState === "checking" ? (
+    <p className="login-placeholder" aria-live="polite">確認登入狀態中…</p>
+  ) : lineConfigured ? (
+    <a className="line-button" href="/api/auth/line/start" onClick={rememberTarget}>
+      <span className="line-icon" aria-hidden="true">LINE</span>
+      <span>使用 LINE 登入</span>
+    </a>
+  ) : (
+    <>
+      <button className="line-button line-button-disabled" type="button" disabled>
+        <span className="line-icon" aria-hidden="true">LINE</span>
+        <span>LINE 登入尚待設定</span>
+      </button>
+      <p className="hint">目前需先設定 LINE Login 才能登入。</p>
+    </>
+  );
+  function applicationTab(signedIn: SignedIn) {
+    return (
+      <div className="stack">
+        {applicationLoading ? <p className="hint">正在載入申請狀態…</p> : null}
+        <Feedback state={fb.feedback} at="apply-load" />
+        {applicationInfo?.status === "pending" ? (
+          <article className="card">
+            <div className="card-head"><strong>申請已送出</strong></div>
+            <p className="hint">等待管理員審核，核准後這裡會出現「{tabName("mine")}」與「{tabName("open")}」。</p>
+            <p className="hint">送出時間：{applicationInfo.appliedAt ? new Date(applicationInfo.appliedAt).toLocaleString("zh-TW", { timeZone: "Asia/Taipei" }) : "—"}</p>
+          </article>
+        ) : null}
+        {applicationInfo && (applicationInfo.status === "none" || applicationInfo.status === "rejected" || applicationInfo.status === "revoked") ? (
+          <article className="card">
+            <div className="card-head"><strong>申請成為志工</strong></div>
+            {applicationInfo.status === "rejected" ? <p className="feedback feedback-error">您先前的申請未通過，可以修改後重新送出。</p> : null}
+            <label className="field">真實姓名
+              <input className="input" type="text" maxLength={30} value={applicationName} onChange={event => setApplicationName(event.target.value)} />
+            </label>
+            {/* R22: the notice is edited in 網站設定 (HTML cleaned by the server) */}
+            {applicationInfo.consent ? <div className="application-privacy"><RichBody html={applicationInfo.consent.html} /></div> : null}
+            <label className="check">
+              <input type="checkbox" checked={applicationConsent} onChange={event => setApplicationConsent(event.target.checked)} />
+              <span>我已閱讀並同意上述個人資料蒐集說明</span>
+            </label>
+            <div className="actions">
+              <button className="btn btn-primary" type="button" disabled={!applicationConsent || !applicationName.trim() || applicationSubmitting || !applicationInfo.consent} onClick={submitApplication}>
+                {applicationSubmitting ? "送出中…" : "送出志工申請"}
+              </button>
+            </div>
+            <Feedback state={fb.feedback} at="apply" />
+          </article>
+        ) : null}
+        {signedIn.roles.admin ? <p className="hint">您是管理員：送出後可以到「{tabName("roster")}」的「待審核」核准自己。</p> : null}
+      </div>
+    );
+  }
+
+  // ------------------------------------------------------------ signed in: compact header, side menu (desktop) or scrolling tabs (mobile)
+  if (meState === "ready" && account?.authenticated) {
+    const tabs = tabsFor(account);
+    const active: TabKey | null = tabs.includes(tab as TabKey) ? tab as TabKey : tabs[0] ?? null;
+    const groups = TAB_GROUPS.map(group => ({ ...group, keys: group.keys.filter(key => tabs.includes(key)) })).filter(group => group.keys.length > 0);
+    return (
+      <div className="app">
+        <header className="app-header">
+          <div className="app-header-inner">
+            <a className="app-brand" href="/" aria-label={site.siteName + "首頁"}>
+              <BrandMark mark={site.mark} />
+              <span className="app-brand-name">{site.siteName}</span>
+            </a>
+            <div className="app-user">
+              <span className="app-user-text">
+                <strong>{account.displayName || "已登入"}</strong>
+                <small>{identityLabel(account)}</small>
+              </span>
+              <button className="btn btn-small" type="button" onClick={logout}>登出</button>
+            </div>
+          </div>
+        </header>
+        {offlineBanner}
+        {logoutError ? <p className="notice-bar" role="alert">{logoutError}</p> : null}
+        <div className={"app-body" + (tabs.length > 1 ? "" : " app-body-single")}>
+          {tabs.length > 1 ? (
+            <nav className="app-nav" aria-label="功能選單" ref={navRef}>
+              {groups.map(group => (
+                <div className={"nav-group nav-group-" + group.tone} key={group.tone}>
+                  {groups.length > 1 ? <p className="nav-label">{groupName(group.tone)}</p> : null}
+                  {group.keys.map(key => (
+                    <button key={key} type="button" data-tab={key} aria-current={active === key ? "page" : undefined}
+                      className={"nav-item" + (active === key ? " nav-item-active" : "")} onClick={() => chooseTab(key)}>
+                      <span>{tabName(key)}</span>
+                      {key === "tasks" && attendanceCount > 0 ? <span className="nav-badge" aria-label={attendanceCount + " 班待確認出勤"} title={attendanceCount + " 班待確認出勤"}>{attendanceCount}</span> : null}
+                      {key === "roster" && pendingCount > 0 ? <span className="nav-badge" aria-label={pendingCount + " 筆待審核"}>{pendingCount}</span> : null}
+                      {key === "reports" && backupAlert ? <span className="nav-badge" aria-label="自動備份失敗" title="自動備份失敗">!</span> : null}
+                      {key === "system" && issueCount > 0 ? <span className="nav-badge" aria-label={issueCount + " 筆未處理的問題回報"}>{issueCount}</span> : null}
+                    </button>
+                  ))}
+                </div>
+              ))}
+            </nav>
+          ) : null}
+          <main className="app-main">
+            {driveNotice ? <p className="feedback feedback-ok" role="status">{driveNotice}</p> : null}
+            {account.roles.volunteer === "active" || account.roles.admin ? <AnnouncementBoard refreshKey={newsKey} /> : null}
+            {active === null ? (
+              <article className="card">
+                <div className="card-head"><strong>志工資格已停權</strong></div>
+                <p className="hint">目前無法登記班次，如有疑問請聯絡管理員。</p>
+              </article>
+            ) : (
+              <section className={"tab-panel tab-panel-" + groupOf(active).tone} aria-labelledby="page-title">
+                <div className="tab-panel-head">
+                  {groups.length > 1 ? <span className="tab-panel-group">{groupName(groupOf(active).tone)}</span> : null}
+                  <h1 className="page-title" id="page-title">{tabName(active)}</h1>
+                </div>
+                {active === "mine" ? <VolunteerShifts key="mine" csrfToken={account.csrfToken} view="mine" /> : null}
+                {active === "open" ? <VolunteerShifts key="open" csrfToken={account.csrfToken} view="open" /> : null}
+                {active === "photos" ? <PhotoUpload csrfToken={account.csrfToken} isAdmin={account.roles.admin !== null} /> : null}
+                {active === "news" ? <Announcements csrfToken={account.csrfToken} onChanged={() => setNewsKey(key => key + 1)} /> : null}
+                {active === "apply" ? applicationTab(account) : null}
+                {active === "roster" ? <VolunteerRoster csrfToken={account.csrfToken} onChanged={async () => { await refreshMe(); await refreshPending(); }} /> : null}
+                {active === "reports" ? <Reports csrfToken={account.csrfToken} superAdmin={isSuper} onBackupChanged={() => void refreshBackup()} /> : null}
+                {active === "tasks" ? <AdminTasks csrfToken={account.csrfToken} /> : null}
+                {active === "system" ? (
+                  <>
+                    <section className="settings-section">
+                      <h2 className="section-title">管理員</h2>
+                      <AdminAccounts csrfToken={account.csrfToken} />
+                    </section>
+                    <section className="settings-section">
+                      <h2 className="section-title">雲端硬碟（照片與報表）</h2>
+                      <DrivePanel csrfToken={account.csrfToken} />
+                    </section>
+                    <section className="settings-section">
+                      <h2 className="section-title">LINE 機器人</h2>
+                      <LineBotPanel csrfToken={account.csrfToken} />
+                    </section>
+                    <section className="settings-section" id="issue-reports">
+                      <h2 className="section-title">問題回報{issueCount > 0 ? `（${issueCount} 筆未處理）` : ""}</h2>
+                      <IssueReportList csrfToken={account.csrfToken} onChanged={() => void refreshIssues()} />
+                    </section>
+                  </>
+                ) : null}
+                {active === "site" ? <SiteSettingsPage csrfToken={account.csrfToken} onSaved={showSettings} /> : null}
+              </section>
+            )}
+          </main>
+        </div>
+        <SiteFooter settings={site} className="app-footer" onIssue={() => setIssueOpen(true)} contact />
+        {issueOpen ? <IssueReportDialog loggedIn onClose={closeIssue} /> : null}
+      </div>
+    );
+  }
+
+  // ------------------------------------------------------------ signed out / checking: one compact card with the login button
+  return (
+    <div className="landing">
+      {offlineBanner}
+      <LandingCard settings={site} login={loginArea}
+        status={meState === "error" ? <p className="hint">暫時無法確認登入狀態，可以直接登入或稍後重新整理。</p> : null} />
+      <PublicNews />
+      <SiteFooter settings={site} className="landing-footer" onIssue={() => setIssueOpen(true)} />
+      {issueOpen ? <IssueReportDialog loggedIn={false} onClose={closeIssue} /> : null}
+    </div>
+  );
+}
