@@ -708,6 +708,8 @@ async function listTasks(ctx: FirestoreContext): Promise<Response> {
   const facts = taskFacts(shiftDocs, nowMs);
   const openFacts = new Map([...facts].filter(([id]) => taskValues.get(id)?.status !== "closed"));
   const pending = countPending(openFacts, regDocs);
+  // R30: unconfirmed attendance per shift, from the same registrations
+  const pendingByShift = pendingPerShift(openFacts, regDocs);
   const shiftsOf = new Map<string, Array<{ id: string; values: Values }>>();
   for (const shift of shiftDocs) {
     const values = fromFields(shift.fields);
@@ -753,19 +755,88 @@ async function listTasks(ctx: FirestoreContext): Promise<Response> {
       activeTotal: archived ? null : f?.active ?? 0,
       // R23: the shifts shown first when the task is expanded (not cancelled, ended at most 7 days ago, by start time);
       // complete = these are all of the task's shifts, so the page does not need to load the list
-      shiftPreview: archived ? null : previewOf(shiftsOf.get(task.id) ?? [], v, f, nowMs),
+      shiftPreview: archived ? null : previewOf(shiftsOf.get(task.id) ?? [], v, f, nowMs, pendingByShift),
     };
   });
   items.sort((a, b) => (timeMs(b.createdAt) ?? 0) - (timeMs(a.createdAt) ?? 0));
-  return json({ items });
+  // R30: the 待處理 block at the top of 任務管理 and the number on the menu, from the same data (no extra reads)
+  const attention = attentionOf(shiftDocs, taskValues, facts, pendingByShift, nowMs);
+  return json({ items, attention });
 }
 
-function previewOf(shifts: Array<{ id: string; values: Values }>, task: Values, facts: TaskFacts | undefined, nowMs: number) {
+// R30 (2026-12-08, D-071): 待處理 — shifts (not tasks) that need an admin, in three groups:
+//   pending  已開始、仍有人未標出席或缺席（no time limit; oldest first; at most ATTENTION_PENDING_MAX listed, all counted）
+//   today    today's shifts (Taiwan date) of published tasks, or of any open task when someone is signed up
+//   short    published, sign-up open now, starting within the next 7 days and not full (flexible slots: the smaller of
+//            the slot's and the task total's places left); shifts whose sign-up has closed, is stopped or has not opened
+//            yet are left out, because volunteers cannot sign up for them now
+// Archived tasks (關閉封存) are left out, as in 待確認出勤 on the task cards.
+export const ATTENTION_PENDING_MAX = 50;
+export const ATTENTION_LIST_MAX = 30;
+export const SHORT_DAYS = 7;
+/** 00:00 Taiwan time of the day containing ms */
+export function taipeiDayStart(ms: number): number {
+  return Math.floor((ms + TAIPEI_OFFSET_MS) / DAY_MS) * DAY_MS - TAIPEI_OFFSET_MS;
+}
+
+function pendingPerShift(facts: Map<string, TaskFacts>, regs: Array<{ fields: Record<string, FsValue> | undefined }>): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const reg of regs) {
+    const values = fromFields(reg.fields);
+    if (values.status !== "active" || values.attendance === "present" || values.attendance === "absent") continue;
+    const shiftId = str(values.shiftId);
+    if (!facts.get(str(values.taskId))?.started.has(shiftId)) continue;
+    out.set(shiftId, (out.get(shiftId) ?? 0) + 1);
+  }
+  return out;
+}
+
+function attentionOf(shiftDocs: Array<{ id: string; fields: Record<string, FsValue> | undefined }>, taskValues: Map<string, Values>,
+  facts: Map<string, TaskFacts>, pendingByShift: Map<string, number>, nowMs: number) {
+  const today = taipeiDayStart(nowMs);
+  const shortUntil = nowMs + SHORT_DAYS * DAY_MS;
+  type Row = ReturnType<typeof shiftView> & { taskStatus: string; minHours: number | null; maxHours: number | null; pendingAttendance: number; daysAgo: number };
+  const pending: Row[] = [], todays: Row[] = [], short: Row[] = [];
+  let pendingPeople = 0;
+  for (const doc of shiftDocs) {
+    const shift = fromFields(doc.fields);
+    const task = taskValues.get(str(shift.taskId));
+    if (!task || task.status === "closed" || shift.status === "cancelled") continue;
+    const startMs = timeMs(shift.startAt);
+    if (startMs === null) continue;
+    const flexible = isFlexibleTask(task);
+    const totals: TaskTotals | undefined = flexible ? { capacity: num(task.totalCapacity), active: facts.get(str(shift.taskId))?.active ?? 0 } : undefined;
+    const waiting = pendingByShift.get(doc.id) ?? 0;
+    const row = (): Row => ({
+      ...shiftView(doc.id, shift, task, null, nowMs, { totals }),
+      taskStatus: str(task.status),
+      minHours: flexible ? num(task.minHours) : null, maxHours: flexible ? num(task.maxHours) : null,
+      pendingAttendance: waiting,
+      daysAgo: Math.max(0, Math.round((today - taipeiDayStart(startMs)) / DAY_MS)),
+    });
+    if (waiting > 0) { pending.push(row()); pendingPeople += waiting; }
+    if (startMs >= today && startMs < today + DAY_MS && (task.status === "published" || num(shift.registeredCount) + num(shift.waitlistCount) > 0)) todays.push(row());
+    if (task.status === "published" && startMs > nowMs && startMs <= shortUntil) {
+      const view = row();
+      if (view.signupState === "open" && view.remaining !== null && view.remaining > 0) short.push(view);
+    }
+  }
+  const byStart = (a: Row, b: Row) => (timeMs(a.startAt) ?? 0) - (timeMs(b.startAt) ?? 0);
+  pending.sort(byStart); todays.sort(byStart); short.sort(byStart);
+  return {
+    pending: pending.slice(0, ATTENTION_PENDING_MAX), pendingShifts: pending.length, pendingPeople,
+    today: todays.slice(0, ATTENTION_LIST_MAX), todayCount: todays.length,
+    short: short.slice(0, ATTENTION_LIST_MAX), shortCount: short.length,
+    shortMissing: short.reduce((sum, row) => sum + (row.remaining ?? 0), 0),
+  };
+}
+
+function previewOf(shifts: Array<{ id: string; values: Values }>, task: Values, facts: TaskFacts | undefined, nowMs: number, pendingByShift?: Map<string, number>) {
   const recent = shifts
     .filter(({ values }) => values.status !== "cancelled" && (timeMs(values.endAt) ?? timeMs(values.startAt) ?? 0) >= nowMs - 7 * 86400_000)
     .sort((a, b) => (timeMs(a.values.startAt) ?? 0) - (timeMs(b.values.startAt) ?? 0));
   const totals: TaskTotals | undefined = isFlexibleTask(task) ? { capacity: num(task.totalCapacity), active: facts?.active ?? 0 } : undefined;
-  const items = recent.slice(0, PREVIEW_SHIFTS).map(({ id, values }) => shiftView(id, values, task, null, nowMs, { totals }));
+  const items = recent.slice(0, PREVIEW_SHIFTS).map(({ id, values }) => ({ ...shiftView(id, values, task, null, nowMs, { totals }), pendingAttendance: pendingByShift?.get(id) ?? 0 }));
   return { items, complete: items.length === shifts.length };
 }
 
@@ -1342,19 +1413,22 @@ async function copyTask(ctx: FirestoreContext, who: Who, taskId: string, body: R
 
 async function listTaskShifts(ctx: FirestoreContext, taskId: string): Promise<Response> {
   // R23: the task and its shifts are read at the same time
-  const [task, shifts] = await Promise.all([
+  // R30: and the registrations, for 待確認出勤 per shift
+  const [task, shifts, regs] = await Promise.all([
     getDocument(ctx, "tasks/" + taskId),
     runQuery(ctx, "shifts", { filters: [{ field: "taskId", op: "EQUAL", value: taskId }], limit: 500 }),
+    runQuery(ctx, "registrations", { filters: [{ field: "taskId", op: "EQUAL", value: taskId }], select: ["taskId", "shiftId", "status", "attendance"], limit: 5000 }),
   ]);
   if (!task.exists) return fail("NOT_FOUND", 404);
   const taskValues = fromFields(task.fields);
   const nowMs = Date.now();
+  const pendingByShift = pendingPerShift(taskFacts(shifts, nowMs), regs);
   // R20: task total of a flexible task, from the same shifts
   const totals: TaskTotals | undefined = isFlexibleTask(taskValues) ? {
     capacity: num(taskValues.totalCapacity),
     active: shifts.reduce((sum, shift) => { const v = fromFields(shift.fields); return v.status === "cancelled" ? sum : sum + num(v.registeredCount); }, 0),
   } : undefined;
-  const items = shifts.map((shift) => shiftView(shift.id, fromFields(shift.fields), taskValues, null, nowMs, { totals }));
+  const items = shifts.map((shift) => ({ ...shiftView(shift.id, fromFields(shift.fields), taskValues, null, nowMs, { totals }), pendingAttendance: pendingByShift.get(shift.id) ?? 0 }));
   items.sort((a, b) => (timeMs(a.startAt) ?? 0) - (timeMs(b.startAt) ?? 0));
   return json({ items });
 }

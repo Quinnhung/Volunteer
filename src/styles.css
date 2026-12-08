@@ -745,3 +745,22 @@ textarea.input { min-height: 84px; resize: vertical; }
 .upload-group-link { color: var(--brand-ink); font-size: 13px; font-weight: 700; }
 .upload-group-row th { background: var(--brand-faint); white-space: normal; }
 .record-row .btn { flex: 0 0 auto; }
+
+/* R30: 待處理 at the top of 任務管理 */
+.attention-panel {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; padding: 12px 14px 14px;
+  border: 1px solid #f0d9a8; border-radius: 14px; background: #fffaf0;
+}
+.attention-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.attention-title .section-title { margin: 0; }
+.attention-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
+.attention-group + .attention-group { padding-top: 8px; border-top: 1px dashed #ecd9b4; }
+.attention-head {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; justify-self: start; min-width: 0; padding: 4px 2px;
+  border: 0; background: none; color: #3d3220; font: inherit; font-size: 15px; text-align: left; cursor: pointer;
+}
+.attention-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; }
+.attention-done { margin: 0; padding: 8px 12px; border-radius: 10px; background: #e8f6ee; color: #1f6b43; font-size: 14px; font-weight: 700; }
+.shift-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; margin-bottom: 2px; color: #223b2c; font-size: 14px; overflow-wrap: anywhere; }
+.shift-pending { border-color: #f0c56c; box-shadow: inset 3px 0 0 #e7a520; }
+.shift-card { scroll-margin-top: 76px; }
