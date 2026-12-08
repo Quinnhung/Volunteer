@@ -303,11 +303,12 @@ function totalsFrom(taskIds: string[], tasks: Map<string, Doc>, shifts: Array<{ 
   return out;
 }
 
-async function listVolunteerShifts(ctx: FirestoreContext, who: Who): Promise<Response> {
+/** R28: the list behind 我的班表 and 可登記班次 (also used by the LINE bot). Without `sub`, nobody's own sign-ups are read. */
+export async function volunteerShiftItems(ctx: FirestoreContext, sub: string | null) {
   const now = new Date();
   const [shifts, mine] = await Promise.all([
     runQuery(ctx, "shifts", { filters: [{ field: "endAt", op: "GREATER_THAN_OR_EQUAL", value: now }], orderBy: "endAt", limit: 300 }),
-    runQuery(ctx, "registrations", { filters: [{ field: "volunteerSub", op: "EQUAL", value: who.userSub }], limit: 500 }),
+    sub ? runQuery(ctx, "registrations", { filters: [{ field: "volunteerSub", op: "EQUAL", value: sub }], limit: 500 }) : Promise.resolve([]),
   ]);
   const myStatus = new Map<string, string>();
   const myStart = new Map<string, string | null>();
@@ -341,7 +342,12 @@ async function listVolunteerShifts(ctx: FirestoreContext, who: Who): Promise<Res
       { totals: totals.get(str(values.taskId)), myStartAt: mineNow ? myStart.get(shift.id) ?? null : null }));
   }
   items.sort((a, b) => (timeMs(a.startAt) ?? 0) - (timeMs(b.startAt) ?? 0));
-  return json({ items, cancelHours: CANCEL_HOURS });
+  return items;
+}
+export type VolunteerShiftItem = Awaited<ReturnType<typeof volunteerShiftItems>>[number];
+
+async function listVolunteerShifts(ctx: FirestoreContext, who: Who): Promise<Response> {
+  return json({ items: await volunteerShiftItems(ctx, who.userSub), cancelHours: CANCEL_HOURS });
 }
 
 // ---------------------------------------------------------------- R26: data for the LINE bot
@@ -417,6 +423,35 @@ export async function myShiftsForLine(ctx: FirestoreContext, sub: string): Promi
       myStartAt: typeof reg.startAt === "string" ? reg.startAt : null, status: reg.status as "active" | "waitlisted", flexible: isFlexibleShift(shift),
     };
   }).sort((a, b) => (timeMs(a.startAt) ?? 0) - (timeMs(b.startAt) ?? 0));
+}
+
+/** R28 (LINE /待辦): the same counts the 任務管理 page shows — active sign-ups without attendance on started shifts of
+ * tasks that are not archived (待確認出勤), and shifts that have not ended with people waiting (候補), how many of those
+ * have a free place to promote someone into. */
+export async function adminTodoForLine(ctx: FirestoreContext): Promise<{ pendingAttendance: number; waitlistShifts: number; waitlistWithRoom: number }> {
+  const tasks = await runQuery(ctx, "tasks", { select: ["status", "kind", "totalCapacity"], limit: 500 });
+  const openIds = tasks.filter((task) => ID_PATTERN.test(task.id) && fromFields(task.fields).status !== "closed").map((task) => task.id);
+  if (openIds.length === 0) return { pendingAttendance: 0, waitlistShifts: 0, waitlistWithRoom: 0 };
+  const [shiftDocs, regDocs] = await Promise.all([
+    queryByTaskIds(ctx, "shifts", openIds, []),
+    queryByTaskIds(ctx, "registrations", openIds, ["taskId", "shiftId", "status", "attendance"]),
+  ]);
+  const nowMs = Date.now();
+  const facts = taskFacts(shiftDocs, nowMs);
+  let pendingAttendance = 0;
+  for (const count of countPending(facts, regDocs).values()) pendingAttendance += count;
+  const taskDocs = new Map<string, Doc>(tasks.map((task) => ["tasks/" + task.id, { exists: true, fields: task.fields }]));
+  const flexibleIds = openIds.filter((id) => isFlexibleTask(fromFields(taskDocs.get("tasks/" + id)?.fields)));
+  const totals = totalsFrom(flexibleIds, taskDocs, shiftDocs);
+  let waitlistShifts = 0, waitlistWithRoom = 0;
+  for (const shift of shiftDocs) {
+    const values = fromFields(shift.fields);
+    if (values.status === "cancelled" || num(values.waitlistCount) <= 0 || (timeMs(values.endAt) ?? 0) < nowMs) continue;
+    waitlistShifts += 1;
+    const view = shiftView(shift.id, values, fromFields(taskDocs.get("tasks/" + str(values.taskId))?.fields), null, nowMs, { totals: totals.get(str(values.taskId)) });
+    if (view.remaining === null || view.remaining > 0) waitlistWithRoom += 1;
+  }
+  return { pendingAttendance, waitlistShifts, waitlistWithRoom };
 }
 
 // ---------------------------------------------------------------- volunteer actions
@@ -1534,8 +1569,9 @@ async function markAttendance(ctx: FirestoreContext, who: Who, shiftId: string, 
 }
 
 /** The signed-in user's past shifts (started, still registered) with attendance and hours. */
-async function myRecords(ctx: FirestoreContext, who: Who): Promise<Response> {
-  const regs = await runQuery(ctx, "registrations", { filters: [{ field: "volunteerSub", op: "EQUAL", value: who.userSub }], limit: 2000 });
+/** R28: 我的服務紀錄 (also the LINE bot's 我的時數): shifts that have started, attendance, hours and totals. */
+export async function serviceRecords(ctx: FirestoreContext, sub: string) {
+  const regs = await runQuery(ctx, "registrations", { filters: [{ field: "volunteerSub", op: "EQUAL", value: sub }], limit: 2000 });
   const active = regs.map((reg) => fromFields(reg.fields)).filter((reg) => reg.status === "active" && ID_PATTERN.test(str(reg.shiftId)));
   // R23: shifts and tasks are read at the same time (registrations carry the task id; a missing one is read after)
   const regTaskIds = [...new Set(active.map((reg) => str(reg.taskId)).filter((id) => ID_PATTERN.test(id)))];
@@ -1567,7 +1603,10 @@ async function myRecords(ctx: FirestoreContext, who: Who): Promise<Response> {
     };
   });
   items.sort((a, b) => (timeMs(b.startAt) ?? 0) - (timeMs(a.startAt) ?? 0));
-  return json({ items: items.slice(0, 200), presentCount, totalHours });
+  return { items: items.slice(0, 200), presentCount, totalHours };
+}
+async function myRecords(ctx: FirestoreContext, who: Who): Promise<Response> {
+  return json(await serviceRecords(ctx, who.userSub));
 }
 
 // ---------------------------------------------------------------- R27: one volunteer's shifts (志工名冊)
@@ -1577,10 +1616,17 @@ const HISTORY_MAX = 100;
 
 /** For the roster: a volunteer's shifts that have not ended (signed up or waitlisted), and the last 12 months of
  * shifts that have ended (attendance and hours), closed and archived tasks included. */
-async function volunteerShifts(ctx: FirestoreContext, sub: string): Promise<Response> {
+export async function volunteerShiftData(ctx: FirestoreContext, sub: string) {
   const regs = (await runQuery(ctx, "registrations", { filters: [{ field: "volunteerSub", op: "EQUAL", value: sub }], limit: 2000 }))
     .map((reg) => fromFields(reg.fields))
     .filter((reg) => (reg.status === "active" || reg.status === "waitlisted") && ID_PATTERN.test(str(reg.shiftId)));
+  // R28: all-time totals, same rule as the roster's 出席／時數 columns (serviceTotals in roster.ts)
+  let allPresentCount = 0, allServiceHours = 0;
+  for (const reg of regs) {
+    if (reg.status !== "active" || reg.attendance !== "present") continue;
+    allPresentCount += 1;
+    allServiceHours += typeof reg.serviceHours === "number" ? reg.serviceHours : 0;
+  }
   const shiftDocs = regs.length ? await batchGet(ctx, [...new Set(regs.map((reg) => "shifts/" + str(reg.shiftId)))]) : new Map<string, Doc>();
   const nowMs = Date.now();
   const since = nowMs - HISTORY_DAYS * 24 * 3600_000;
@@ -1607,7 +1653,10 @@ async function volunteerShifts(ctx: FirestoreContext, sub: string): Promise<Resp
     if (attendance === "present") { presentCount += 1; totalHours += hours ?? 0; }
     return { ...base(row), attendance, serviceHours: hours };
   }).sort((a, b) => (timeMs(b.startAt) ?? 0) - (timeMs(a.startAt) ?? 0));
-  return json({ upcoming, history: history.slice(0, HISTORY_MAX), historyCount: history.length, presentCount, totalHours, historyDays: HISTORY_DAYS });
+  return { upcoming, history: history.slice(0, HISTORY_MAX), historyCount: history.length, presentCount, totalHours, historyDays: HISTORY_DAYS, allPresentCount, allServiceHours };
+}
+async function volunteerShifts(ctx: FirestoreContext, sub: string): Promise<Response> {
+  return json(await volunteerShiftData(ctx, sub));
 }
 
 // ---------------------------------------------------------------- R13: delete (test-data clean-up)

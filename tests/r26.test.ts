@@ -244,7 +244,7 @@ check("header uses the theme colour; button links to the site", mineText.include
 await hook([msg(user(LSUPER), "我的班表")]);
 check("admin (waitlisted) 我的班表 shows 候補中", allText(last()).includes("候補中") && allText(last()).includes("淨灘"));
 await hook([msg(user(LVOL), "你好")]);
-check("other text from a member -> help card with the 我的班表 button", allText(last()).includes("點下面的「我的班表」") && last().messages[0].quickReply);
+check("other text from a member -> help card (功能選單) with the 我的班表 button", allText(last()).includes("功能選單") && last().messages[0].quickReply.items[0].action.text === "我的班表"); // R28: menu card
 await hook([{ type: "follow", mode: "active", replyToken: "rtf2", source: user(LVOL2) }]);
 check("member adds the bot as friend -> help card", allText(last()).includes("我的班表") && last().replyToken === "rtf2");
 
