@@ -1,6 +1,6 @@
 # 操作手冊（OPERATIONS）
 
-- 更新日期：2026-12-05
+- 更新日期：2026-12-08（R32）
 - 給專案擁有者（超級管理員）與接手的開發者。各輪測試結果見 [TEST_RECORD](TEST_RECORD.md)；舊的 Phase 0 手冊原文在 [archive/PHASE0_RUNBOOK.md](archive/PHASE0_RUNBOOK.md)。
 - 截圖或貼到對話前，請先遮住所有 Secret、Token 與金鑰。
 
@@ -98,7 +98,7 @@ npx wrangler deploy --dry-run
 
 - 位置：Cloudflare 主控台 →「Workers 和 Pages」→ `volunteer-flow-sync` → 上方「Observability」分頁（中文介面可能顯示為「可觀察性」）→ 事件／記錄。保留 7 天。
 - 每個 API 請求一行，例如：`{"method":"POST","path":"/api/shifts/:id/register","status":409,"error":"SHIFT_FULL","ms":85}`。
-- 常見代碼：`SHIFT_FULL`／`TASK_FULL`（額滿，正常）、`SIGNUP_NOT_OPEN`、`SIGNUP_CLOSED`、`CANCEL_DEADLINE_PASSED`（時間限制，正常）、`BUSY_TRY_AGAIN`（同時太多人，重試即可；常出現再回報）、`LOGIN_REQUIRED`（未登入或登入過期）、`FORBIDDEN`（沒有權限）、`CONSENT_VERSION_CHANGED`（申請者填寫時個資告知剛改過，重新勾選即可）。
+- 常見代碼：`SHIFT_FULL`／`TASK_FULL`（額滿，正常）、`SIGNUP_NOT_OPEN`、`SIGNUP_CLOSED`、`CANCEL_DEADLINE_PASSED`（時間限制，正常）、`BUSY_TRY_AGAIN`（同時太多人，重試即可；常出現再回報）、`LOGIN_REQUIRED`（未登入或登入過期）、`FORBIDDEN`（沒有權限）、`CONSENT_VERSION_CHANGED`（申請者填寫時個資告知剛改過，重新勾選即可）、`MEMBER_GATE_CLOSED`（R32：門禁關閉時沒有邀請的人想送出申請，正常）。被門禁擋下的登入不是 API 錯誤，記錄裡是 `/api/auth/line/callback` 回 302。
 - 每週自動備份另寫一行：`{"method":"CRON","path":"/cron/backup","status":200,"ms":…}`；失敗時 status 為 500 並附代碼（R24）。
 - 要處理的：status 500 以上，或代碼是 `UNCAUGHT`、結尾是 `_INTERNAL_ERROR`、`_FAILED`、`FIRESTORE_ERROR`、`DRIVE_STORAGE_FULL`、`DRIVE_REAUTH_REQUIRED`。把那一行（時間、path、status、error）貼給 Claude 即可，不需要截整個畫面。
 - 抽查內容（每週一次）：隨機看幾行，`path` 只應有英文單字與 `:id`；不應出現 U 開頭的長串英數字（LINE sub）、`code=`、`state=`、姓名或 Email。發現就停止截圖並告訴 Claude。
@@ -194,7 +194,7 @@ npx wrangler deploy --dry-run
    - `tasks`、`shifts`、`registrations`
    - `photoUploads`、`driveFolders`（與第 2 步同一次做）
    - `auditLogs`
-   - 建議一併刪除：`driveUploadSessions`（封測的上傳工作階段）、`issueReportLimits`（問題回報次數計數）、`_poc_` 開頭的測試集合
+   - 建議一併刪除：`driveUploadSessions`（封測的上傳工作階段）、`issueReportLimits`（問題回報次數計數）、`_poc_` 開頭的測試集合、`invites`（封測期間的邀請連結，R32）
    - `system` 集合裡的 `backupStatus` 文件（封測期間的備份紀錄；點文件 →「⋮」→「刪除文件」）。`system` 的其他文件保留
    - **不要刪**：`users`、`volunteers`、`volunteerApplications`、`admins`、`sessions`、`system`（含網站設定）、`systemIntegrations`、`privacyNotices`（個資告知各版本全文，申請紀錄的同意版本要對得上）（封測志工的志工資格沿用到正式上線）
 4. **網站**：「報表」→「立即同步」一次，讓試算表也變成正式上線的起點；再到「系統紀錄與備份」按「立即備份」與「同步系統紀錄」，留下正式上線的第一份備份。
@@ -209,6 +209,7 @@ npx wrangler deploy --dry-run
 - [ ] 「網站設定」：網站名稱、單位名稱、頁尾文字（例如拿掉「試營運」）、聯絡方式都是正式內容；個資告知為正式版本。
 - [ ] Worker 記錄抽查沒有 LINE sub、登入參數或姓名（第 7 節）。
 - [ ] [SECURITY](SECURITY.md) 第 12 節全部勾選。
+- [ ] 全隊都已加入（志工名冊「啟用中」人數正確、沒有待審核的申請）後，照第 18 節關閉新成員門禁，並用一個不是成員的 LINE 帳號試登入，確認被擋下。
 - [ ] 若改用正式網域：LINE Callback URL、Google OAuth 重新導向 URI、Cloudflare 的 `LINE_LOGIN_CALLBACK_URL` 與 `GOOGLE_OAUTH_CALLBACK_URL` 都要一起改，改完重測登入與雲端硬碟連線。
 - [ ] （選擇）發一則正式上線公告。
 
@@ -253,7 +254,8 @@ npx wrangler deploy --dry-run
 7. **雲端硬碟**：先完成第 6 步（主資料夾用網站名稱命名），再到「系統設定」→ 連線雲端硬碟（第 5 節）。主資料夾底下的「照片」「報表」「系統紀錄與備份」在第一次上傳、同步或備份時自動建立。到「報表」→「系統紀錄與備份」按一次「立即備份」，確認備份檔出現在雲端硬碟。
    - 每週自動備份的排程寫在 `wrangler.jsonc`（`triggers.crons`），部署後自動生效；在「Workers 和 Pages」→ Worker →「設定」→「觸發器」（Triggers）看得到 `0 19 * * 6`。
 8. （選用）LINE 機器人：照第 17 節在該單位的 LINE Login 同一個 provider 底下建立官方帳號，設定兩個祕密，邀進該單位的群組並綁定。
-9. 照 [TEST_RECORD](TEST_RECORD.md) 最新一節與第 11 節做一次上線檢查。
+9. 新成員門禁預設開放（任何人可以登入申請）；成員都加入後照第 18 節關閉，之後用邀請連結加人。
+10. 照 [TEST_RECORD](TEST_RECORD.md) 最新一節與第 11 節做一次上線檢查。
 
 ## 15. Workers KV（快取）
 
@@ -351,3 +353,35 @@ R23 起 Worker 用 KV 快取存取權杖與公開資料（D-062）。KV 只是�
 3. 每一格的「動作」選「文字」，依序填：我的班表、可登記班次、我的時數、最新公告、上傳照片、功能選單（文字要一字不差）。
 4. 上傳底圖（可在 Canva 用「LINE 圖文選單」範本做，2500 × 1686）→「儲存」。
 5. 用手機打開官方帳號聊天室，點每一格確認都有回覆。
+
+## 18. 新成員門禁與邀請連結（R32）
+
+D-073。門禁預設**開放**：任何人用 LINE 登入都可以送出志工申請，由管理員審核（和以前一樣）。全隊加入後關閉門禁，之後新成員一律用一次性邀請連結加入。
+
+**A. 關閉或重新開放門禁（超級管理員）**
+1. 確認全隊都已加入：「志工名冊」→「啟用中」人數正確、「待審核」是 0；管理員都在「系統設定 → 管理員」裡。
+2. 「系統設定」→「新成員門禁與邀請連結」→ 按「關閉新成員門禁」→ 確認。
+3. 關閉後：首頁「第一次使用」改成「目前僅限本隊成員登入，新成員請向管理員索取邀請連結。」（網站設定裡原本的文字保留，重新開放後恢復）；只有管理員、志工、審核中的申請人和拿到邀請連結的人能登入。其他人登入會回到首頁看到「這個 LINE 帳號還不是本隊成員」，網站不會留下他的資料。
+4. 用一個不是成員的 LINE 帳號（例如家人的）試登入，確認被擋下。
+5. 要重新開放：同一處按「重新開放新成員申請」。
+
+**B. 邀請新志工（管理員或超級管理員）**
+1. 「志工名冊」最上方按「邀請新志工（一次性邀請連結）」展開（超級管理員也可以在「系統設定」做）。
+2. 有效時間選 24、48 或 72 小時；「對象」填對方姓名（方便之後辨認，選填）→「產生志工邀請連結」。
+3. 畫面出現連結和一段訊息，按「複製訊息」後貼到和對方的 LINE 一對一聊天傳給他。**連結只顯示這一次**，關閉後就看不到；沒複製到的話，在下方清單撤銷後重新產生即可。
+4. 對方點連結 → 首頁顯示「您收到加入志工的邀請」→ 按「使用 LINE 登入」→ 在「申請成為志工」填真實姓名、勾選同意 → 按「送出並加入」，直接成為志工，不用審核（核准人會記成產生連結的管理員）。
+5. 記得幫他填志工編號（志工名冊點一下就能改）。
+6. 清單狀態：「未使用」（顯示到期時間）、「已登入，待送出申請」（對方已用連結登入，還沒送出申請；這時連結已綁定他，別人不能用）、「已使用」、「已撤銷」、「已過期」。未使用和待送出申請的可以按「撤銷」。
+
+**C. 邀請管理員（超級管理員）**
+1. 「系統設定」→「新成員門禁與邀請連結」→「邀請成為」選「管理員」，可填職稱 →「產生管理員邀請連結」。
+2. 對方點連結用 LINE 登入後就是管理員（職稱照填的顯示）。他若也要當志工，另外給他一個志工連結，或請他自己申請（門禁開放時）。
+3. 不用連結也可以：對方先用 LINE 登入一次（門禁關閉時要先給他連結），再在「系統設定 → 管理員」把他設為管理員（和以前一樣）。
+
+**D. 注意**
+- 連結只能給一個人用；請對方不要轉傳。給錯人或傳錯群組時，馬上撤銷。
+- 打開連結、LINE 的連結預覽都不會用掉連結；完成 LINE 登入才算。已經是志工或管理員的人點連結，不會用掉它。
+- 網站只存連結的雜湊，**看不到也找不回原本的連結**；這是設計如此，遺失就撤銷重發。
+- 測試時請用另一個 LINE 帳號：管理員自己點志工連結，會把連結綁到自己（管理員可以用志工連結成為志工）。
+- 邀請連結不放進 JSON 備份；上線前清空時 `invites` 集合可以一併刪除（第 10 節）。
+- 每次產生、撤銷、使用與門禁開關都寫入操作紀錄（`invite_create`、`invite_revoke`、`invite_use`、`member_gate_close`、`member_gate_open`），系統紀錄試算表會顯示中文。
