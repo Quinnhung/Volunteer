@@ -454,7 +454,8 @@ async function route(request: Request, env: Env, url: URL, exec?: ScheduledConte
   }
 
   if (url.pathname.startsWith("/api/shifts") || url.pathname.startsWith("/api/admin/tasks") ||
-    url.pathname.startsWith("/api/admin/shifts/") || url.pathname === "/api/admin/volunteers") {
+    url.pathname.startsWith("/api/admin/shifts/") || url.pathname === "/api/admin/volunteers" ||
+    url.pathname.startsWith("/api/admin/volunteers/")) {
     const schedulingResponse = await handleSchedulingRequest(request, env, url);
     if (schedulingResponse) return schedulingResponse;
   }
