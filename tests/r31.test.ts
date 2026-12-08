@@ -274,7 +274,17 @@ abortRate = 0.3;
 const both = await Promise.all([assign(SUPER, "C1", V2, true), assign(SUPER, "C1", V3, true), assign(SUPER, "C1", V4, true)]);
 abortRate = 0;
 const actives = [...store.entries()].filter(([p, d]) => p.startsWith("registrations/" + sid("C1")) && d.fields.status.stringValue === "active").length;
-check("three over-capacity assignments at once: all saved, count matches the sign-ups", both.every(x => x.status === 201) && field("shifts/" + sid("C1"), "registeredCount") === 4 && actives === 4, both.map(x => x.status));
+// R31-1: with 30% simulated conflicts a request may run out of retries and answer 503 BUSY_TRY_AGAIN (nothing saved,
+// the page says to try again); what must hold is that every saved sign-up is counted once and nothing else is
+const saved = both.filter(x => x.status === 201).length;
+check("three over-capacity assignments at once: each one saved or a clean BUSY_TRY_AGAIN; count matches the sign-ups",
+  both.every(x => x.status === 201 || (x.status === 503 && x.body.error === "BUSY_TRY_AGAIN")) &&
+  field("shifts/" + sid("C1"), "registeredCount") === 1 + saved && actives === 1 + saved, both.map(x => x.status));
+abortRate = 0;
+const again = await Promise.all([assign(SUPER, "C1", V2, true), assign(SUPER, "C1", V3, true), assign(SUPER, "C1", V4, true)]);
+const allActive = [...store.entries()].filter(([p, d]) => p.startsWith("registrations/" + sid("C1")) && d.fields.status.stringValue === "active").length;
+check("…sending the ones that did not go through again: everyone in, no one twice", again.every(x => x.status === 201 || x.body.error === "ALREADY_REGISTERED") &&
+  field("shifts/" + sid("C1"), "registeredCount") === 4 && allActive === 4, again.map(x => x.status));
 
 // ---------- who may do it
 check("volunteers cannot assign at all", (await assign(V1, "F4", V4, true)).status === 403);
