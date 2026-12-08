@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { Feedback, StatusChip, useFeedback } from "./Feedback";
 import { errorOf, getJson, postJson } from "./scheduleFormat";
 import { tabName } from "./siteState";
+import VolunteerSchedule from "./VolunteerSchedule";
 
 // R16 (2026-12-04): volunteer roster and application review in one table.
 // Editable cells (name, volunteer number) are edited in place with one click; read-only data is shown in dark-blue bold.
@@ -34,6 +35,8 @@ export default function VolunteerRoster({ csrfToken, onChanged }: { csrfToken: s
   const [editing, setEditing] = useState<Editing | null>(null);
   const [rejecting, setRejecting] = useState<{ key: string; note: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  // R27: the volunteer whose shifts are open below their row
+  const [openKey, setOpenKey] = useState<string | null>(null);
   const fb = useFeedback();
 
   const load = useCallback(async () => {
@@ -170,7 +173,8 @@ export default function VolunteerRoster({ csrfToken, onChanged }: { csrfToken: s
               {shown.map(row => {
                 const m = row.member, a = row.application;
                 return (
-                  <tr key={row.key} className={row.status === "pending" ? "row-pending" : undefined}>
+                  <Fragment key={row.key}>
+                  <tr className={(row.status === "pending" ? "row-pending" : "") + (openKey === row.key ? " row-open" : "") || undefined}>
                     <td className="cell-name" data-label="姓名">
                       {m ? editable(row, "name", row.name || "（未填）") : <span className="cell-fixed">{row.name || "（未填）"}</span>}
                       {m?.isSelf ? <span className="hint">（您本人）</span> : null}
@@ -214,6 +218,8 @@ export default function VolunteerRoster({ csrfToken, onChanged }: { csrfToken: s
                         )
                       ) : m ? (
                         <span className="roster-actions">
+                          <button className={"btn btn-small" + (openKey === row.key ? " btn-selected" : "")} type="button" aria-expanded={openKey === row.key}
+                            onClick={() => setOpenKey(openKey === row.key ? null : row.key)}>{openKey === row.key ? "收合排班" : "排班"}</button>
                           {row.status === "suspended" ? <button className="btn btn-small" type="button" disabled={busy} onClick={() => restore(row)}>恢復</button> : null}
                           {m.isSelf || !m.isSuperAdmin ? (
                             <button className="btn btn-small btn-danger" type="button" disabled={busy} onClick={() => revoke(row)}>{m.isSelf ? "取消我的志工資格" : "註銷志工資格"}</button>
@@ -223,6 +229,12 @@ export default function VolunteerRoster({ csrfToken, onChanged }: { csrfToken: s
                       <Feedback state={fb.feedback} at={row.key} />
                     </td>
                   </tr>
+                  {openKey === row.key && m ? (
+                    <tr className="row-detail">
+                      <td colSpan={9}><VolunteerSchedule sub={m.id} name={row.name || m.displayName} csrfToken={csrfToken} onChanged={() => void load()} /></td>
+                    </tr>
+                  ) : null}
+                  </Fragment>
                 );
               })}
             </tbody>

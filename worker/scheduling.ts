@@ -1570,6 +1570,46 @@ async function myRecords(ctx: FirestoreContext, who: Who): Promise<Response> {
   return json({ items: items.slice(0, 200), presentCount, totalHours });
 }
 
+// ---------------------------------------------------------------- R27: one volunteer's shifts (志工名冊)
+
+const HISTORY_DAYS = 365;
+const HISTORY_MAX = 100;
+
+/** For the roster: a volunteer's shifts that have not ended (signed up or waitlisted), and the last 12 months of
+ * shifts that have ended (attendance and hours), closed and archived tasks included. */
+async function volunteerShifts(ctx: FirestoreContext, sub: string): Promise<Response> {
+  const regs = (await runQuery(ctx, "registrations", { filters: [{ field: "volunteerSub", op: "EQUAL", value: sub }], limit: 2000 }))
+    .map((reg) => fromFields(reg.fields))
+    .filter((reg) => (reg.status === "active" || reg.status === "waitlisted") && ID_PATTERN.test(str(reg.shiftId)));
+  const shiftDocs = regs.length ? await batchGet(ctx, [...new Set(regs.map((reg) => "shifts/" + str(reg.shiftId)))]) : new Map<string, Doc>();
+  const nowMs = Date.now();
+  const since = nowMs - HISTORY_DAYS * 24 * 3600_000;
+  const rows = regs.map((reg) => ({ reg, shift: fromFields(shiftDocs.get("shifts/" + str(reg.shiftId))?.fields) }))
+    .filter(({ shift }) => shift.status !== "cancelled" && ID_PATTERN.test(str(shift.taskId)));
+  const upcomingRows = rows.filter(({ shift }) => (timeMs(shift.endAt) ?? 0) > nowMs);
+  const historyRows = rows.filter(({ reg, shift }) => reg.status === "active" && (timeMs(shift.endAt) ?? 0) <= nowMs && (timeMs(shift.startAt) ?? 0) >= since);
+  const taskPaths = [...new Set([...upcomingRows, ...historyRows].map(({ shift }) => "tasks/" + str(shift.taskId)))];
+  const tasks = taskPaths.length ? await batchGet(ctx, taskPaths) : new Map<string, Doc>();
+  const base = ({ reg, shift }: { reg: Values; shift: Values }) => {
+    const task = fromFields(tasks.get("tasks/" + str(shift.taskId))?.fields);
+    return {
+      shiftId: str(reg.shiftId), taskTitle: str(task.title), taskStatus: str(task.status),
+      location: str(shift.location) || str(task.location), startAt: shift.startAt ?? null, endAt: shift.endAt ?? null,
+      myStartAt: typeof reg.startAt === "string" ? reg.startAt : null, flexible: isFlexibleShift(shift),
+    };
+  };
+  const upcoming = upcomingRows.map((row) => ({ ...base(row), status: row.reg.status, started: (timeMs(row.shift.startAt) ?? 0) <= nowMs }))
+    .sort((a, b) => (timeMs(a.startAt) ?? 0) - (timeMs(b.startAt) ?? 0));
+  let presentCount = 0, totalHours = 0;
+  const history = historyRows.map((row) => {
+    const attendance = row.reg.attendance === "present" || row.reg.attendance === "absent" ? row.reg.attendance : null;
+    const hours = attendance === "present" && typeof row.reg.serviceHours === "number" ? row.reg.serviceHours : null;
+    if (attendance === "present") { presentCount += 1; totalHours += hours ?? 0; }
+    return { ...base(row), attendance, serviceHours: hours };
+  }).sort((a, b) => (timeMs(b.startAt) ?? 0) - (timeMs(a.startAt) ?? 0));
+  return json({ upcoming, history: history.slice(0, HISTORY_MAX), historyCount: history.length, presentCount, totalHours, historyDays: HISTORY_DAYS });
+}
+
 // ---------------------------------------------------------------- R13: delete (test-data clean-up)
 
 const MAX_DELETE_WRITES = 450;
@@ -1649,7 +1689,7 @@ export async function handleSchedulingRequest(request: Request, env: Env, url: U
   const path = url.pathname;
   const isVolunteerPath = path === "/api/shifts" || path.startsWith("/api/shifts/");
   const isAdminPath = path === "/api/admin/tasks" || path.startsWith("/api/admin/tasks/") ||
-    path.startsWith("/api/admin/shifts/") || path === "/api/admin/volunteers";
+    path.startsWith("/api/admin/shifts/") || path === "/api/admin/volunteers" || /^\/api\/admin\/volunteers\/[^/]+\/shifts$/.test(path);
   if (!isVolunteerPath && !isAdminPath) return null;
 
   const method = request.method;
@@ -1684,10 +1724,13 @@ export async function handleSchedulingRequest(request: Request, env: Env, url: U
   on(/^\/api\/admin\/shifts\/([^/]+)\/registrations\/([^/]+)\/start$/, "POST", "reg_start");
   on(/^\/api\/admin\/shifts\/([^/]+)\/assign$/, "POST", "assign");
   on(/^\/api\/admin\/volunteers$/, "GET", "volunteers");
+  on(/^\/api\/admin\/volunteers\/([^/]+)\/shifts$/, "GET", "volunteer_shifts");
   if (!route) return allowed.length ? fail("METHOD_NOT_ALLOWED", 405) : fail("NOT_FOUND", 404);
   const { kind, params } = route as Route;
   const withSub = kind === "reg_action" || kind === "attendance" || kind === "reg_start";
-  const idParams = withSub ? [params[0]] : params;
+  // R27: the volunteer's shifts take a LINE sub, not a document ID
+  if (kind === "volunteer_shifts" && !SUB_PATTERN.test(params[0])) return fail("NOT_FOUND", 404);
+  const idParams = kind === "volunteer_shifts" ? [] : withSub ? [params[0]] : params;
   if (idParams.some((id) => !ID_PATTERN.test(id))) return fail("NOT_FOUND", 404);
   if (withSub && !SUB_PATTERN.test(params[1])) return fail("NOT_FOUND", 404);
 
@@ -1734,6 +1777,7 @@ export async function handleSchedulingRequest(request: Request, env: Env, url: U
         return await adminRegistrationAction(ctx, who, params[0], volunteerId, "assign");
       }
       case "volunteers": return await listActiveVolunteers(ctx);
+      case "volunteer_shifts": return await volunteerShifts(ctx, params[0]);
     }
     return fail("NOT_FOUND", 404);
   } catch {

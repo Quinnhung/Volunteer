@@ -643,3 +643,40 @@ textarea.input { min-height: 84px; resize: vertical; }
 
 /* R26: LINE 機器人 */
 .mono-line { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; overflow-wrap: anywhere; background: var(--brand-faint, #f6faf6); border: 1px solid var(--line, #e3e8e4); border-radius: 6px; padding: 6px 8px; margin: 4px 0 8px; }
+
+/* R27: one volunteer's shifts under their row in the roster */
+.roster-table tr.row-open td { background: var(--brand-faint, #f6faf6); }
+.roster-table tr.row-detail td { padding: 0 12px 14px; background: var(--brand-faint, #f6faf6); white-space: normal; }
+.volunteer-schedule { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--brand-line, #d8e6dc); border-radius: 12px; background: #fff; }
+.schedule-title { margin: 6px 0 0; font-size: 14px; color: var(--brand-ink, #2f704b); }
+.schedule-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
+.schedule-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; padding: 6px 0; border-bottom: 1px solid #edf1ee; font-size: 14px; }
+.schedule-list li:last-child { border-bottom: 0; }
+.schedule-main { min-width: 0; overflow-wrap: anywhere; }
+.schedule-side { display: inline-flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+@media (max-width: 640px) {
+  .roster-table tr.row-detail { display: block; margin-top: -6px; padding: 0; border: 0; background: transparent; }
+  .roster-table tr.row-detail td { padding: 0; background: transparent; }
+  .roster-table tr.row-detail td::before { content: none; }
+  .roster-table tr.row-open { border-color: var(--brand-line, #d8e6dc); }
+  .roster-table tr.row-open td { background: transparent; }
+}
+
+/* R27: compact account list (系統設定 → 管理員) */
+.account-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.account-tools .input { flex: 1 1 220px; min-width: 0; }
+.account-rows { list-style: none; margin: 0; padding: 0; border: 1px solid #e2eae2; border-radius: 12px; background: #fff; }
+.account-row { display: grid; grid-template-columns: minmax(0, 1fr) 128px 190px 210px; align-items: center; gap: 4px 14px; padding: 8px 12px; border-bottom: 1px solid #edf1ee; }
+.account-rows > li:last-child .account-row, .account-rows > li:last-child { border-bottom: 0; }
+.account-name { min-width: 0; overflow-wrap: anywhere; }
+.account-name .hint { display: block; font-size: 12px; }
+.account-login { color: #6b7a71; font-size: 13px; white-space: nowrap; }
+.account-row .chip { justify-self: start; }
+.account-actions { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.account-extra { padding: 0 12px 10px; }
+@media (max-width: 640px) {
+  .account-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .account-login { grid-column: 1 / -1; white-space: normal; }
+  .account-actions { grid-column: 1 / -1; justify-content: flex-start; }
+}
+.account-extra:empty { display: none; }

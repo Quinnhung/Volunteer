@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Feedback, StatusChip, useFeedback } from "./Feedback";
+import { formatDateTime } from "./scheduleFormat";
 
 type Account = {
   id: string;
@@ -35,13 +36,14 @@ function roleLabel(account: Account): string {
 }
 
 function formatTime(value: string | null): string {
-  return value ? new Date(value).toLocaleString("zh-TW", { timeZone: "Asia/Taipei" }) : "—";
+  return value ? formatDateTime(value) : "—";
 }
 
 export default function AdminAccounts({ csrfToken }: { csrfToken: string }) {
   const [items, setItems] = useState<Account[]>([]);
   const [loading, setLoading] = useState(false);
   const [query, setQuery] = useState("");
+  const [view, setView] = useState<"admins" | "all">("admins");
   const [busyId, setBusyId] = useState("");
   const [form, setForm] = useState<{ id: string; kind: "grant" | "title"; title: string } | null>(null);
   const fb = useFeedback();
@@ -93,64 +95,76 @@ export default function AdminAccounts({ csrfToken }: { csrfToken: string }) {
     }
   }
 
+  // R27 (D-067): by default only the current admins are listed (the list of everyone who ever logged in grows long);
+  // typing a name searches every account, so anyone can still be found and made an admin.
+  const isAdmin = (item: Account) => item.adminRole === "super_admin" || (item.adminRole === "admin" && item.adminStatus === "active");
+  const adminCount = items.filter(isAdmin).length;
   const keyword = query.trim().toLowerCase();
+  const pool = keyword || view === "all" ? items : items.filter(isAdmin);
   const shown = keyword
-    ? items.filter(item => (item.displayName + " " + (item.realName ?? "")).toLowerCase().includes(keyword))
-    : items;
+    ? pool.filter(item => (item.displayName + " " + (item.realName ?? "")).toLowerCase().includes(keyword))
+    : pool;
 
   return (
     <div className="stack">
-      <p className="section-intro">列出所有登入過網站的帳號。對方必須先用 LINE 登入一次，才會出現在這裡。</p>
-      <label className="field">搜尋姓名或 LINE 名稱
-        <input className="input" type="search" maxLength={30} value={query} onChange={event => setQuery(event.target.value)} />
-      </label>
+      <p className="section-intro">平常只列出目前的管理員。要把某人設為管理員，在搜尋框輸入他的姓名或 LINE 名稱（會搜尋所有登入過網站的帳號），或切到「全部帳號」。對方必須先用 LINE 登入一次，才會出現在這裡。</p>
+      <div className="account-tools">
+        <div className="filter-row" role="group" aria-label="顯示">
+          <button className={"btn btn-small" + (view === "admins" && !keyword ? " btn-selected" : "")} type="button" onClick={() => { setView("admins"); setQuery(""); }}>管理員（{adminCount}）</button>
+          <button className={"btn btn-small" + (view === "all" && !keyword ? " btn-selected" : "")} type="button" onClick={() => { setView("all"); setQuery(""); }}>全部帳號（{items.length}）</button>
+        </div>
+        <input className="input" type="search" aria-label="搜尋姓名或 LINE 名稱" placeholder="搜尋姓名或 LINE 名稱（搜尋全部帳號）" maxLength={30} value={query} onChange={event => setQuery(event.target.value)} />
+      </div>
       <Feedback state={fb.feedback} at="list" />
       {loading ? <p className="hint">載入帳號清單中…</p> : shown.length === 0 ? (
-        <p className="empty">目前沒有資料</p>
-      ) : shown.map(item => (
-        <article className="card" key={item.id}>
-          <div className="card-head">
-            <strong>{item.realName ?? (item.displayName || "未提供 LINE 顯示名稱")}{item.isSelf ? "（您本人）" : ""}</strong>
-            <StatusChip tone={item.adminRole === "super_admin" ? "blue" : item.adminRole === "admin" && item.adminStatus === "active" ? "green" : "gray"}>{roleLabel(item)}</StatusChip>
-          </div>
-          <dl className="facts">
-            {item.adminRole === "admin" && item.adminStatus === "active" && item.adminTitle ? <><dt>權限</dt><dd>管理員（職稱只影響顯示，權限相同）</dd></> : null}
-            {item.realName ? <><dt>LINE 名稱</dt><dd>{item.displayName}</dd></> : null}
-            <dt>最近登入</dt><dd>{formatTime(item.lastLoginAt)}</dd>
-          </dl>
-          {item.isSelf || item.adminRole === "super_admin" ? null : (
-            <div className="actions">
-              {item.adminRole === "admin" && item.adminStatus === "active" ? (
-                <>
-                  <button className="btn" type="button" disabled={busyId !== ""} onClick={() => { fb.clear(); setForm(form?.id === item.id ? null : { id: item.id, kind: "title", title: item.adminTitle ?? "" }); }}>修改職稱</button>
-                  <button className="btn btn-danger" type="button" disabled={busyId !== ""} onClick={() => void change(item, "revoke-admin")}>停用管理員</button>
-                </>
-              ) : (
-                <button className="btn" type="button" disabled={busyId !== ""} onClick={() => { fb.clear(); setForm(form?.id === item.id ? null : { id: item.id, kind: "grant", title: "" }); }}>設為管理員</button>
-              )}
-            </div>
-          )}
-          <Feedback state={fb.feedback} at={item.id} />
-          {form?.id === item.id ? (
-            <div className="form-card">
-              <p className="hint">{form.kind === "grant"
-                ? "設為管理員後，對方可以審核志工申請、管理任務與班次。職稱可不填，不填就顯示「管理員」；職稱只影響顯示，權限都一樣。"
-                : "職稱只影響顯示，權限不變。清空就顯示「管理員」。管理員本人不能修改。"}</p>
-              <label className="field">職稱（選填，20 字以內，例如「活動組長」）
-                <input className="input" maxLength={MAX_TITLE} value={form.title} onChange={event => setForm({ ...form, title: event.target.value })} />
-              </label>
-              <div className="actions">
-                <button className="btn btn-primary" type="button" disabled={busyId !== ""}
-                  onClick={() => void change(item, form.kind === "grant" ? "grant-admin" : "admin-title", form.title.trim())}>
-                  {form.kind === "grant" ? "確定設為管理員" : "儲存職稱"}
-                </button>
-                <button className="btn" type="button" disabled={busyId !== ""} onClick={() => setForm(null)}>取消</button>
+        <p className="empty">{keyword ? "沒有符合的帳號" : "目前沒有資料"}</p>
+      ) : (
+        <ul className="account-rows">
+          {shown.map(item => (
+            <li key={item.id}>
+              <div className="account-row">
+                <span className="account-name">
+                  <strong>{item.realName ?? (item.displayName || "未提供 LINE 顯示名稱")}{item.isSelf ? "（您本人）" : ""}</strong>
+                  {item.realName && item.displayName ? <span className="hint">LINE：{item.displayName}</span> : null}
+                </span>
+                <StatusChip tone={item.adminRole === "super_admin" ? "blue" : isAdmin(item) ? "green" : "gray"}>{roleLabel(item)}</StatusChip>
+                <span className="account-login">最近登入 {formatTime(item.lastLoginAt)}</span>
+                <span className="account-actions">
+                  {item.isSelf || item.adminRole === "super_admin" ? null : isAdmin(item) ? (
+                    <>
+                      <button className="btn btn-small" type="button" disabled={busyId !== ""} onClick={() => { fb.clear(); setForm(form?.id === item.id ? null : { id: item.id, kind: "title", title: item.adminTitle ?? "" }); }}>修改職稱</button>
+                      <button className="btn btn-small btn-danger" type="button" disabled={busyId !== ""} onClick={() => void change(item, "revoke-admin")}>停用管理員</button>
+                    </>
+                  ) : (
+                    <button className="btn btn-small" type="button" disabled={busyId !== ""} onClick={() => { fb.clear(); setForm(form?.id === item.id ? null : { id: item.id, kind: "grant", title: "" }); }}>設為管理員</button>
+                  )}
+                </span>
               </div>
-              <Feedback state={fb.feedback} at={"form-" + item.id} />
-            </div>
-          ) : null}
-        </article>
-      ))}
+              <div className="account-extra">
+                <Feedback state={fb.feedback} at={item.id} />
+                {form?.id === item.id ? (
+                  <div className="form-card">
+                    <p className="hint">{form.kind === "grant"
+                      ? "設為管理員後，對方可以審核志工申請、管理任務與班次。職稱可不填，不填就顯示「管理員」；職稱只影響顯示，權限都一樣。"
+                      : "職稱只影響顯示，權限不變。清空就顯示「管理員」。管理員本人不能修改。"}</p>
+                    <label className="field">職稱（選填，20 字以內，例如「活動組長」）
+                      <input className="input" maxLength={MAX_TITLE} value={form.title} onChange={event => setForm({ ...form, title: event.target.value })} />
+                    </label>
+                    <div className="actions">
+                      <button className="btn btn-primary" type="button" disabled={busyId !== ""}
+                        onClick={() => void change(item, form.kind === "grant" ? "grant-admin" : "admin-title", form.title.trim())}>
+                        {form.kind === "grant" ? "確定設為管理員" : "儲存職稱"}
+                      </button>
+                      <button className="btn" type="button" disabled={busyId !== ""} onClick={() => setForm(null)}>取消</button>
+                    </div>
+                    <Feedback state={fb.feedback} at={"form-" + item.id} />
+                  </div>
+                ) : null}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
