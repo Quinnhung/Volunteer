@@ -96,6 +96,8 @@ export const ACTION_LABELS: Record<string, string> = {
   privacy_notice_update: "修改個資告知",
   system_log_sync: "同步系統紀錄試算表",
   backup_manual: "手動備份資料庫",
+  line_group_bind: "綁定 LINE 群組",
+  line_group_unbind: "解除綁定 LINE 群組",
 };
 
 export const ERROR_LABELS: Record<string, string> = {
@@ -537,7 +539,7 @@ function targetText(target: string, targetSub: string, people: People, names: Ma
     case "volunteers": case "admins": case "users": case "volunteerApplications": return personText(people, id);
     case "privacyNotices": return "個資告知 " + id;
     case "system": return id === "siteSettings" ? "網站設定" : id === "backupStatus" ? "系統紀錄與備份" : target;
-    case "systemIntegrations": return id === "googleDrive" ? "雲端硬碟連線" : id === "googleSheetsExport" ? "報表試算表" : target;
+    case "systemIntegrations": return id === "googleDrive" ? "雲端硬碟連線" : id === "googleSheetsExport" ? "報表試算表" : id === "lineMessaging" ? "LINE 機器人" : target;
     default: return target;
   }
 }

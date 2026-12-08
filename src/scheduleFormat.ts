@@ -193,6 +193,8 @@ export const ERROR_TEXT: Record<string, string> = {
   INVALID_PRIVACY_NOTICE: "請填寫個資告知（3000 字以內）",
   SITE_SETTINGS_CHANGED: "設定剛被修改過，請重新整理後再試",
   SITE_INTERNAL_ERROR: "系統暫時無法處理，請稍後再試",
+  // R26
+  LINE_BOT_INTERNAL_ERROR: "系統暫時無法處理，請稍後再試",
   // R25
   TASK_TOTAL_EXCEEDED: "這個時段裡還有人登記，重新開放後任務合計人次會超過上限。請先取消這個時段的部分登記，或提高任務的合計名額。",
   SHIFT_CHANGED: "班次剛被修改，請重新整理後再試一次",

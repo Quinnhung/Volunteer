@@ -11,6 +11,7 @@ import { handleIssueRequest } from "./issues";
 import { handleSheetsRequest } from "./sheets";
 import { handleBackupRequest, runAutoBackup } from "./backup";
 import { handleSiteSettingsRequest } from "./siteSettings";
+import { handleLineBotRequest } from "./line-bot";
 import { handleLogout, handleMe } from "./auth-api";
 import { getFirestoreContext } from "./gcp";
 import { batchGet, commit, toFields } from "./firestore";
@@ -392,11 +393,12 @@ export default {
   async scheduled(_event: unknown, env: Env, ctx: ScheduledContext): Promise<void> {
     ctx.waitUntil(runAutoBackup(env));
   },
-  async fetch(request: Request, env: Env): Promise<Response> {
+  // R26: ctx is optional so the tests can call fetch(request, env); the LINE webhook uses ctx.waitUntil when present
+  async fetch(request: Request, env: Env, ctx?: ScheduledContext): Promise<Response> {
     const url = new URL(request.url);
     const started = Date.now();
     try {
-      const response = await route(request, env, url);
+      const response = await route(request, env, url, ctx);
       if (url.pathname.startsWith("/api/")) {
         const error = await errorCodeOf(response);
         console.log(JSON.stringify(logEntry(request.method, url.pathname, response.status, Date.now() - started, error)));
@@ -410,7 +412,12 @@ export default {
   },
 };
 
-async function route(request: Request, env: Env, url: URL): Promise<Response> {
+async function route(request: Request, env: Env, url: URL, exec?: ScheduledContext): Promise<Response> {
+  // R26: LINE bot webhook and its super admin panel
+  if (url.pathname === "/api/line/webhook" || url.pathname.startsWith("/api/admin/line-bot/")) {
+    const lineResponse = await handleLineBotRequest(request, env, url, exec ? (promise) => exec.waitUntil(promise) : undefined);
+    if (lineResponse) return lineResponse;
+  }
   if (url.pathname === "/api/health" && request.method === "GET") {
     return json({ status: "ok", service: "volunteer-flow-sync-api" });
   }
