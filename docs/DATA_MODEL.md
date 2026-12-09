@@ -1,6 +1,6 @@
 # Firestore 資料模型（DATA_MODEL）
 
-- 更新日期：2026-12-09（R35）
+- 更新日期：2026-12-09（R36）
 - 本文件寫的是目前實際使用的集合與欄位。變更經過見 [DECISIONS](DECISIONS.md)。
 
 ## 1. 設計原則
@@ -272,7 +272,7 @@ Drive 上傳工作階段網址視為敏感資料，只在 Worker 使用，不回
 | lastSeenAt | timestamp | 最近使用時間（每小時最多更新一次；閒置 14 天失效） |
 | revokedAt | timestamp | 登出時間（可選） |
 
-瀏覽器 Cookie 存 32 bytes 隨機 Session ID；文件 ID 為 `HMAC-SHA256(SESSION_HASH_SECRET, "session:"+sessionId)`，不保存原始 Session ID（D-016）。
+瀏覽器 Cookie 存 32 bytes 隨機 Session ID（R36 起後面加「.」與 22 字簽章，D-077）；文件 ID 為 `HMAC-SHA256(SESSION_HASH_SECRET, "session:"+sessionId)`（只用 Session ID，不含簽章），不保存原始 Session ID（D-016）。
 
 ### 3.13 system/bootstrap
 
@@ -365,7 +365,7 @@ Channel secret 與 access token 不在這裡（只在 Cloudflare 祕密）。這
 
 ### 3.15b invites/{hash}（R32）
 
-一次性邀請連結（D-073）。文件 ID 是連結隨機碼（32 位元組亂數）的 SHA-256（64 個十六進位字元）；隨機碼本身不存。
+一次性邀請連結（D-073）。文件 ID 是連結隨機碼的 SHA-256（64 個十六進位字元）；隨機碼本身不存。R36 起隨機碼為「32 字亂數（24 位元組）＋.＋22 字簽章」，雜湊的是整串（D-077）；R36 以前的隨機碼沒有簽章，未使用的已失效。
 
 | 欄位 | 型別 | 說明 |
 |---|---|---|
@@ -426,7 +426,8 @@ Channel secret 與 access token 不在這裡（只在 Cloudflare 祕密）。這
 所有查詢只用單一欄位條件或不加條件，排序與篩選在 Worker 內完成；Firestore 自動建立的單欄位索引即可，不需要複合索引。
 
 - shifts：endAt（大於等於現在）、taskId（含 `taskId IN`，每次最多 30 個任務）
-- registrations：volunteerSub、shiftId、taskId（含 IN）、attendance（= present）
+- registrations：volunteerSub、shiftId、taskId（含 IN）、attendance（= present）；R36：volunteerSub＋shiftId IN（每次 30 個班次，我的班表與 LINE 我的班表；等號與 IN 可合併單欄位索引，萬一要求複合索引就改回只用 volunteerSub 再篩選）
+- tasks：status IN（draft、published）；status＝closed 只在任務管理選「已關閉封存」或「全部」時讀（R36）
 - volunteers：status、volunteerCode（檢查重複）
 - announcements：status（= published）
 - photoUploads（R35）：date（管理員看某一天）；date＋uploadedBy 兩個等號條件（我上傳的檔案的某一天；Firestore 可合併單欄位索引，萬一要求複合索引就改為只用 date 再在 Worker 篩選）；只讀列表需要的欄位
@@ -466,3 +467,4 @@ R23 起 Worker 用 Cloudflare Workers KV（命名空間 `volunteer-flow-sync-cac
 | `drive-token:v1` | Google Drive 的存取權杖與到期時間 | 同上 |
 | `public:site:v1` | `/api/public/site` 的顯示設定（已補上預設值） | 網站設定儲存時寫入、不到期；沒有時補一小時 |
 | `public:news:v1` | `/api/public/announcements` 的對外公告清單 | 公告有變動時寫入、不到期；沒有時補一小時 |
+| `roster-totals:v1` | 志工名冊每位志工的出席次數與時數：`{ "LINE sub 的 SHA-256 前 16 碼": [次數, 時數] }`，不含 LINE sub 與姓名（R36，D-077） | 10 分鐘；管理員標出勤或取消登記時刪除 |

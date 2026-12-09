@@ -1,6 +1,6 @@
 # 操作手冊（OPERATIONS）
 
-- 更新日期：2026-12-09（R35）
+- 更新日期：2026-12-09（R36）
 - 給專案擁有者（超級管理員）與接手的開發者。各輪測試結果見 [TEST_RECORD](TEST_RECORD.md)；舊的 Phase 0 手冊原文在 [archive/PHASE0_RUNBOOK.md](archive/PHASE0_RUNBOOK.md)。
 - 截圖或貼到對話前，請先遮住所有 Secret、Token 與金鑰。
 
@@ -98,7 +98,7 @@ R33 起測試端點已移除（D-074）：`DEV_ENDPOINTS_ENABLED`、`DEV_API_TOK
 
 - 位置：Cloudflare 主控台 →「Workers 和 Pages」→ `volunteer-flow-sync` → 上方「Observability」分頁（中文介面可能顯示為「可觀察性」）→ 事件／記錄。保留 7 天。
 - 每個 API 請求一行，例如：`{"method":"POST","path":"/api/shifts/:id/register","status":409,"error":"SHIFT_FULL","ms":85}`。
-- 常見代碼：`SHIFT_FULL`／`TASK_FULL`（額滿，正常）、`SIGNUP_NOT_OPEN`、`SIGNUP_CLOSED`、`CANCEL_DEADLINE_PASSED`（時間限制，正常）、`BUSY_TRY_AGAIN`（同時太多人，重試即可；常出現再回報）、`LOGIN_REQUIRED`（未登入或登入過期）、`FORBIDDEN`（沒有權限）、`CONSENT_VERSION_CHANGED`（申請者填寫時個資告知剛改過，重新勾選即可）、`MEMBER_GATE_CLOSED`（R32：門禁關閉時沒有邀請的人想送出申請，正常）。被門禁擋下的登入不是 API 錯誤，記錄裡是 `/api/auth/line/callback` 回 302。
+- 常見代碼：`DB_QUOTA_EXCEEDED`（R36：Firestore 今天的免費額度用完，status 503，台灣下午 3～4 點自動恢復；見第 20 節）、`TOO_MANY_REQUESTS`／`TOO_MANY_REPORTS`（不用登入的入口次數太多，正常）、`SHIFT_FULL`／`TASK_FULL`（額滿，正常）、`SIGNUP_NOT_OPEN`、`SIGNUP_CLOSED`、`CANCEL_DEADLINE_PASSED`（時間限制，正常）、`BUSY_TRY_AGAIN`（同時太多人，重試即可；常出現再回報）、`LOGIN_REQUIRED`（未登入或登入過期）、`FORBIDDEN`（沒有權限）、`CONSENT_VERSION_CHANGED`（申請者填寫時個資告知剛改過，重新勾選即可）、`MEMBER_GATE_CLOSED`（R32：門禁關閉時沒有邀請的人想送出申請，正常）。被門禁擋下的登入不是 API 錯誤，記錄裡是 `/api/auth/line/callback` 回 302。
 - 每週自動備份另寫一行：`{"method":"CRON","path":"/cron/backup","status":200,"ms":…}`；失敗時 status 為 500 並附代碼（R24）。
 - 要處理的：status 500 以上，或代碼是 `UNCAUGHT`、結尾是 `_INTERNAL_ERROR`、`_FAILED`、`FIRESTORE_ERROR`、`DRIVE_STORAGE_FULL`、`DRIVE_REAUTH_REQUIRED`。把那一行（時間、path、status、error）貼給 Claude 即可，不需要截整個畫面。
 - 抽查內容（每週一次）：隨機看幾行，`path` 只應有英文單字與 `:id`；不應出現 U 開頭的長串英數字（LINE sub）、`code=`、`state=`、姓名或 Email。發現就停止截圖並告訴 Claude。
@@ -272,7 +272,7 @@ R23 起 Worker 用 KV 快取存取權杖與公開資料（D-062）。KV 只是�
 
 本站目前的命名空間：`volunteer-flow-sync-cache`，ID `61f022f7c837467a8ebf0a1bfea73d03`（2026-12-05 建立）。
 
-**免費額度**：每天讀取 10 萬次、寫入 1,000 次（另有清單與刪除次數），UTC 00:00（台灣早上 8 點）重置。本站寫入只發生在：權杖約每 50 分鐘一次、管理員修改網站設定或公告時、快取沒有資料時補一次，遠低於額度。超過時 KV 操作會失敗，網站自動改回直接查 Firestore。用量在「Workers KV」→ 命名空間 →「指標」（Metrics）查看。
+**免費額度**：每天讀取 10 萬次、寫入 1,000 次（另有清單與刪除次數），UTC 00:00（台灣早上 8 點）重置。本站寫入只發生在：權杖約每 50 分鐘一次、管理員修改網站設定或公告時、快取沒有資料時補一次；R36 起另有志工名冊的時數暫存（打開名冊每 10 分鐘最多 1 次，標出勤或取消登記每次 1 次刪除），仍遠低於額度。超過時 KV 操作會失敗，網站自動改回直接查 Firestore。用量在「Workers KV」→ 命名空間 →「指標」（Metrics）查看。
 
 **需要時清除**：在命名空間的「KV 配對」（KV Pairs）刪除鍵即可，下次請求會重新取得。例如 Cloudflare 帳號成員異動後，可刪除 `gtoken:`、`drive-token:` 開頭的鍵。
 
@@ -397,7 +397,7 @@ D-073。門禁預設**開放**：任何人用 LINE 登入都可以送出志工�
 | 祕密 | 更換後的影響 | 步驟 |
 |---|---|---|
 | `GCP_SERVICE_ACCOUNT_JSON`（服務帳號金鑰） | 無感 | Google Cloud 主控台 →「IAM 與管理」→「服務帳戶」→ Worker 服務帳號 →「金鑰」→「新增金鑰」→ JSON，下載後把整個檔案內容貼到 Cloudflare 祕密並部署；確認網站正常後，回到同一頁把**舊金鑰刪除**，再刪除電腦裡下載的檔案 |
-| `SESSION_HASH_SECRET` | 所有人被登出要重新登入；進行中的手動備份要重來 | 產生新隨機值貼上 |
+| `SESSION_HASH_SECRET` | 所有人被登出要重新登入；進行中的手動備份要重來；R36 起還沒用掉的邀請連結全部失效（要重新產生） | 產生新隨機值貼上 |
 | `LINE_OAUTH_STATE_SECRET` | 當下正在登入（5 分鐘內）的人要重按一次登入 | 產生新隨機值貼上 |
 | `LINE_LOGIN_CHANNEL_SECRET` | 無感 | LINE Developers → LINE Login channel →「Basic settings」→ Channel secret「Issue」，再貼到 Cloudflare |
 | `LINE_MESSAGING_CHANNEL_SECRET`、`LINE_MESSAGING_ACCESS_TOKEN` | 更換期間機器人可能不回覆 | LINE Developers → Messaging API channel 重新發行，兩個都更新 |
@@ -405,3 +405,24 @@ D-073。門禁預設**開放**：任何人用 LINE 登入都可以送出志工�
 | `DRIVE_TOKEN_ENCRYPTION_KEY` | 換完要重新連線雲端硬碟；上傳到一半的檔案要重新上傳 | 產生 32 bytes 隨機值的 base64 貼上，再到「系統設定」重新連線 |
 
 每次更換後：登入網站、打開任務管理，確認正常；有用 LINE 機器人的話傳一次「我的班表」。
+
+## 20. 讀取量與額度用完（R36）
+
+D-077。Firestore 免費方案每天 5 萬次讀取、2 萬次寫入，太平洋時間午夜重置（台灣下午 4 點；美國夏令時間 3 月～11 月為下午 3 點）。
+
+**A. R36 合併後會發生的事**
+1. **所有人要重新登入一次**：登入 Cookie 改成有簽章的格式，舊的不再接受。打開網站會看到登入按鈕，按「使用 LINE 登入」即可。建議合併前在封測群組先說一聲。
+2. **還沒用掉的邀請連結失效**：R36 以前產生、狀態還是「未使用」的邀請連結，對方打開會看到「這個邀請連結已失效」。到「志工名冊」或「系統設定」的邀請清單把它們撤銷，再重新產生、重新傳給對方。「已登入，待送出申請」「已使用」的不受影響。
+3. 任務管理的「已關閉封存」「全部」按鈕在第一次按之前不顯示數字（按了才讀已封存任務）。
+4. 志工名冊的出席次數與時數最多晚 10 分鐘更新（標出勤後立即清除暫存，通常打開就是新的）；志工「我的班表」的服務紀錄最多晚 10 分鐘，重新整理網頁會立即更新。
+
+**B. 額度用完時**
+- 網頁顯示「今天的資料庫使用量已達免費方案上限，暫時無法讀取資料，約台灣時間下午 3～4 點後恢復。」；LINE 一對一聊天回同樣的提示；Worker 記錄出現 `DB_QUOTA_EXCEEDED`（status 503）。
+- 不用做任何事，時間到自動恢復。恢復後到 Firebase 主控台 →「Firestore Database」→「用量」（Usage）看是哪個時段讀取暴增，把時段和 Worker 記錄裡那段時間最多的 path 告訴 Claude。
+- 若常常發生（例如活動前大家一直查班表），先把時段與 path 告訴 Claude 找原因；也可以考慮升級 Firebase 的 Blaze（用量計費）方案，超過免費額度的部分才計費（價格以 Firebase 官網為準），升級時一併設定預算提醒。
+
+**C. 次數限制**
+- 問題回報：同一網路位址每小時 5 筆、全站每天 200 筆（存在 Firestore）；另外每份 Worker 在記憶體擋下 10 分鐘內同一位址第 11 次、全部第 61 次（不讀資料庫）。
+- 檢查邀請連結：同一位址 10 分鐘 30 次、全部 300 次（記憶體）。假的邀請碼與假的登入 Cookie 不讀資料庫。
+- Cloudflare 的 Rate Limiting binding（`ratelimits`）沒有使用：官方文件沒寫免費方案能不能用，設定錯誤會讓部署失敗。之後若要用，先在 Cloudflare 主控台確認可用，再請 Claude 評估。
+
