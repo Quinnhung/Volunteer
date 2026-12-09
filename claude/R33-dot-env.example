@@ -1,0 +1,35 @@
+# Copy to .dev.vars for local Cloudflare Worker development.
+# Never commit real credentials or tokens.
+
+LINE_LOGIN_CHANNEL_ID=
+LINE_LOGIN_CHANNEL_SECRET=
+LINE_LOGIN_CALLBACK_URL=http://localhost:5173/api/auth/line/callback
+
+# Generate a random secret with at least 32 characters.
+# Example: openssl rand -base64 32
+LINE_OAUTH_STATE_SECRET=
+
+# Firestore: the Worker service account's full key JSON (roles/datastore.user only); a Cloudflare Secret.
+# Never put real credentials in this file or commit real values.
+GCP_SERVICE_ACCOUNT_JSON=
+
+# Independent random secret for session hashing and CSRF derivation (at least 32 characters).
+# Never commit a real value.
+SESSION_HASH_SECRET=
+
+# OAuth client ID (Text); purpose: identify Google OAuth client; do not commit real values.
+GOOGLE_OAUTH_CLIENT_ID=
+# OAuth client secret (Secret); purpose: authenticate OAuth client; do not commit real values.
+GOOGLE_OAUTH_CLIENT_SECRET=
+# OAuth callback URL (Text); purpose: registered callback endpoint; do not commit real values.
+GOOGLE_OAUTH_CALLBACK_URL=
+# AES-256-GCM 32-byte random key in base64/base64url (Secret); do not commit real values.
+DRIVE_TOKEN_ENCRYPTION_KEY=
+# Allowed Google Workspace account email (Text); do not commit real values.
+DRIVE_OWNER_EMAIL=
+
+# LINE bot (Messaging API of the official account, same provider as LINE Login); optional: without both the bot is off.
+# Channel secret (Secret); do not commit real values.
+LINE_MESSAGING_CHANNEL_SECRET=
+# Channel access token, long-lived (Secret); do not commit real values.
+LINE_MESSAGING_ACCESS_TOKEN=
