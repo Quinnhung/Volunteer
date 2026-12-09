@@ -99,7 +99,9 @@ const queries: any[] = [];
       if (w.currentDocument?.exists === true && !store.has(p)) return err(404, "NOT_FOUND"); }
     for (const w of body.writes) { if (w.delete) { store.delete(w.delete.slice(PREFIX.length)); continue; }
       const p = w.update.name.slice(PREFIX.length); const cur = store.get(p);
-      store.set(p, { fields: w.updateMask ? { ...(cur?.fields ?? {}), ...w.update.fields } : w.update.fields, v: (cur?.v ?? 0) + 1 }); }
+      store.set(p, { fields: w.updateMask ? { ...(cur?.fields ?? {}), ...w.update.fields } : w.update.fields, v: (cur?.v ?? 0) + 1 });
+      // R35: increments (photo summaries)
+      for (const t of w.updateTransforms ?? []) { const f = store.get(p)!.fields; f[t.fieldPath] = { integerValue: String(Number(f[t.fieldPath]?.integerValue ?? 0) + Number(t.increment.integerValue)) }; } }
     return res(200, {});
   }
   if (url.startsWith(BASE + "/")) { const rest = decodeURIComponent(url.slice(BASE.length + 1).split("?")[0]);
@@ -182,7 +184,8 @@ const uploadFile = await create("IMG_9.jpg", 1000, today, ckV, csV);
 check("an upload after it goes into the same date folder", uploadFile.status === 201 && [...sessions.values()].pop()?.parent === dateFolder);
 
 // ---------- lists: delete permission, date groups
-for (const [k] of [...store.entries()].filter(([p]) => p.startsWith("photoUploads/"))) store.delete(k);
+// R35: the summaries go too, so the next list rebuilds them from the records seeded below
+for (const [k] of [...store.entries()].filter(([p]) => /^(photoUploads|photoDays|photoUserDays|photoUsers|photoStats)\//.test(p))) store.delete(k);
 const NOW = Date.now(), HOUR = 3600e3;
 const seed = (id: string, f: { by: string; date: string; hoursAgo: number; size?: number; folder?: string }) => store.set("photoUploads/" + id, { v: 1, fields: {
   uploadedBy: { stringValue: f.by }, fileName: { stringValue: id + ".jpg" }, originalFileName: { stringValue: id + ".jpg" }, kind: { stringValue: "photo" },
@@ -195,17 +198,18 @@ seed(NEW2, { by: V, date: "2026-12-05", hoursAgo: 23, size: 3 * 1048576, folder:
 seed(OLD1, { by: V, date: "2026-12-01", hoursAgo: 30, folder: "fold-b" });
 seed(WFILE, { by: W, date: "2026-12-01", hoursAgo: 2, folder: "fold-b" });
 let mine = await J(call("GET", "/api/photos/mine", { Cookie: ckV }));
+let mineDay = await J(call("GET", "/api/photos/mine/day?date=2026-12-05", { Cookie: ckV }));
+const oldDay = await J(call("GET", "/api/photos/mine/day?date=2026-12-01", { Cookie: ckV }));
 const byId = (list: any[], key: string) => list.find((x: any) => x.id === key);
-check("my list: own files within 24 hours can be deleted (and until when); older ones cannot", byId(mine.body.items, NEW1).canDelete === true && byId(mine.body.items, NEW2).canDelete === true &&
-  byId(mine.body.items, OLD1).canDelete === false && Math.abs(Date.parse(byId(mine.body.items, NEW1).deleteUntil) - (NOW - HOUR + 24 * HOUR)) < 2000, mine.body.items);
-check("my list grouped by date: newest date first, count and size per date, no Drive folder or IDs", JSON.stringify(mine.body.groups) === JSON.stringify([
-  { date: "2026-12-05", count: 2, bytes: 5 * 1048576 }, { date: "2026-12-01", count: 1, bytes: 1048576 }]) && mine.body.items[0].date === "2026-12-05" &&
-  mine.body.items.every((x: any) => !("folderId" in x) && !("fileUrl" in x)), mine.body.groups);
+check("my list: own files within 24 hours can be deleted (and until when); older ones cannot", byId(mineDay.body.items, NEW1).canDelete === true && byId(mineDay.body.items, NEW2).canDelete === true &&
+  byId(oldDay.body.items, OLD1).canDelete === false && Math.abs(Date.parse(byId(mineDay.body.items, NEW1).deleteUntil) - (NOW - HOUR + 24 * HOUR)) < 2000, mineDay.body.items);
+check("my list by date: newest date first, count and size per date, no Drive folder or IDs (R35: from the date summaries)", JSON.stringify(mine.body.days) === JSON.stringify([
+  { date: "2026-12-05", count: 2, bytes: 5 * 1048576, videos: 0 }, { date: "2026-12-01", count: 1, bytes: 1048576, videos: 0 }]) &&
+  mineDay.body.items.every((x: any) => !("folderId" in x) && !("fileUrl" in x)), mine.body.days);
 let all = await J(call("GET", "/api/admin/photos", { Cookie: ckC }));
-check("admin list: every file can be deleted; groups have the date folder link; items carry no folder ID", all.body.items.every((x: any) => x.canDelete === true && x.deleteUntil === null && !("folderId" in x)) &&
-  all.body.groups.find((g: any) => g.date === "2026-12-01").folderUrl === "https://drive.google.com/drive/folders/fold-b" && all.body.groups.find((g: any) => g.date === "2026-12-01").count === 2, all.body.groups);
-const filtered = await J(call("GET", "/api/photos/mine?date=2026-12-05&limit=1", { Cookie: ckV }));
-check("groups count all matching files, not only the page shown", filtered.body.items.length === 1 && filtered.body.groups[0].count === 2);
+const allDay = await J(call("GET", "/api/admin/photos/day?date=2026-12-01", { Cookie: ckC }));
+check("admin list: every file can be deleted; dates have the date folder link; items carry no folder ID", allDay.body.items.length === 2 && allDay.body.items.every((x: any) => x.canDelete === true && x.deleteUntil === null && !("folderId" in x)) &&
+  all.body.days.find((g: any) => g.date === "2026-12-01").folderUrl === "https://drive.google.com/drive/folders/fold-b" && all.body.days.find((g: any) => g.date === "2026-12-01").count === 2, all.body.days);
 
 // ---------- delete
 const delFile = (key: string, ck = ckV, cs: string | null = csV) => call("DELETE", "/api/photos/files/" + key, H(ck, cs));
@@ -227,6 +231,7 @@ check("someone else's file: not found for a volunteer", (await delFile(WFILE)).s
 r = await J(delFile(OLD1, ckC, csC));
 check("admin deletes any file at any time", r.status === 200 && !store.has("photoUploads/" + OLD1) && trashed.includes("drv-" + OLD1) && audits().length === 2);
 seed(GONE, { by: V, date: "2026-12-05", hoursAgo: 1 });
+store.delete("photoStats/summary"); // R35: seeded straight into the records, so the summaries are rebuilt at the next list
 trashMode = "404";
 r = await J(delFile(GONE));
 check("file already gone from Drive: record removed anyway", r.status === 200 && r.body.driveTrashed === false && !store.has("photoUploads/" + GONE));
@@ -237,7 +242,8 @@ check("Drive error: 502 DRIVE_DELETE_FAILED, record kept (can try again)", r.sta
 trashMode = "ok";
 check("deleted twice: second time not found", (await delFile(NEW1)).status === 404);
 mine = await J(call("GET", "/api/photos/mine", { Cookie: ckV }));
-check("list after deleting: counts and groups updated", mine.body.all === 2 && !byId(mine.body.items, NEW1) && mine.body.groups[0].count === 2);
+mineDay = await J(call("GET", "/api/photos/mine/day?date=2026-12-05", { Cookie: ckV }));
+check("list after deleting: counts and dates updated", mine.body.all === 2 && !byId(mineDay.body.items, NEW1) && mine.body.days[0].count === 2 && mine.body.days.length === 1, mine.body);
 check("audit action has a Chinese name", ACTION_LABELS.photo_delete === "刪除上傳的照片或影片");
 
 // ---------- which file uploads next (the page)

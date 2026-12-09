@@ -1,6 +1,6 @@
 import type { Env } from "./env";
 import type { FirestoreContext } from "./firestore";
-import { FirestoreError, commit, fromFields, getDocument, runQuery, toFields } from "./firestore";
+import { FirestoreError, batchGet, commit, fromFields, getDocument, runQuery, toFields } from "./firestore";
 import { getFirestoreContext } from "./gcp";
 import { DriveFolderError, decrypt, encrypt, ensureSubfolder, getDriveAccessToken, DRIVE_FILES_URL, DRIVE_UPLOAD_URL, INTEGRATION_PATH } from "./drive";
 import { verifyCsrf } from "./session";
@@ -16,6 +16,12 @@ import { getCaller, uploaderCode } from "./access";
 // wrong upload can be deleted (DELETE /api/photos/files/{id}): by the uploader within 24 hours of uploading, by an
 // admin at any time. The Drive file goes to the Drive trash (the super admin can restore it there for 30 days), the
 // upload record is deleted and the deletion is written to the audit log with the file name.
+// R35 (2026-12, D-076): reading the lists used to read every upload record each time (and after every finished file),
+// which would use up the free Firestore reads once photos add up. Now each finished upload also adds to three small
+// summaries in the same commit — per activity date (photoDays), per uploader and date (photoUserDays) and per uploader
+// (photoUsers) — and a delete takes it off again. The lists read only these summaries; the files of one date are read
+// when that date is opened. Summaries for uploads made before R35 (or after photoStats/summary is deleted, e.g. when
+// clearing the beta data) are rebuilt from photoUploads the next time a list is opened.
 
 export const CHUNK_SIZE = 8388608;
 export const PHOTO_MAX_BYTES = 31457280;
@@ -248,6 +254,9 @@ async function deleteFile(request: Request, env: Env, url: URL, id: string): Pro
       { update: { name: docName(a.ctx, "auditLogs/" + randomId()), fields: toFields({ action: "photo_delete", actorSub: a.userSub, target: path,
           targetName: fileName + (typeof item.date === "string" && item.date ? "（活動日期 " + item.date + "）" : ""), createdAt: now }) },
         currentDocument: { exists: false } },
+      // R35: taken off the summaries in the same commit
+      ...summaryWrites(a.ctx, { date: typeof item.date === "string" ? item.date : "", sub: typeof item.uploadedBy === "string" ? item.uploadedBy : "",
+        sizeBytes: typeof item.sizeBytes === "number" ? item.sizeBytes : 0, kind: typeof item.kind === "string" ? item.kind : "photo" }, -1, now),
     ]);
   } catch (error) {
     if (error instanceof FirestoreError && (error.status === 404 || error.grpcStatus === "NOT_FOUND")) return json({ ok: true, deleted: false });
@@ -288,6 +297,7 @@ async function finish(ctx: FirestoreContext, uploadId: string, data: UploadDoc, 
   if (!result.id || !result.name) return json({ error: "DRIVE_UPLOAD_FAILED", retryable: true }, 502);
   const now = new Date();
   const size = typeof result.size === "number" ? result.size : Number(result.size ?? data.totalBytes);
+  // R35: the summaries change in the same commit, so they never count a file whose record was not written (or twice)
   await commit(ctx, [
     update("driveUploadSessions/" + uploadId, ctx, { status: "completed", uploadedBytes: data.totalBytes ?? 0,
       driveFileId: result.id, completedAt: now, updatedAt: now }, ["status", "uploadedBytes", "driveFileId", "completedAt", "updatedAt"]),
@@ -295,6 +305,8 @@ async function finish(ctx: FirestoreContext, uploadId: string, data: UploadDoc, 
       mimeType: data.mimeType ?? "", kind: data.kind ?? "photo", sizeBytes: size, date: data.date ?? "",
       folderId: data.folderId ?? "", uploadedBy: userSub, uploadedAt: now, status: "completed",
       originalFileName: data.originalFileName ?? result.name, uploaderCode: data.uploaderCode ?? "", uploaderName: data.uploaderName ?? "" }),
+    ...summaryWrites(ctx, { date: data.date ?? "", sub: userSub, sizeBytes: Number.isFinite(size) ? size : 0, kind: data.kind ?? "photo",
+      folderId: data.folderId ?? "", uploaderName: data.uploaderName ?? "", uploaderCode: data.uploaderCode ?? "" }, 1, now),
   ]);
   return json({ status: "completed", fileId: result.id, name: result.name });
 }
@@ -391,7 +403,6 @@ function uploadItem(id: string, v: Meta, admin: boolean, caller?: Pick<Caller, "
     item.canDelete = rule.allowed;
     item.deleteUntil = rule.allowed ? rule.until : null;
   }
-  if (admin) item.folderId = typeof v.folderId === "string" ? v.folderId : "";
   if (admin) {
     item.uploaderName = v.uploaderName ?? "";
     item.uploaderCode = v.uploaderCode ?? "";
@@ -402,119 +413,223 @@ function uploadItem(id: string, v: Meta, admin: boolean, caller?: Pick<Caller, "
 function byNewest(a: Record<string, unknown>, b: Record<string, unknown>): number {
   return (Date.parse(String(b.uploadedAt ?? "")) || 0) - (Date.parse(String(a.uploadedAt ?? "")) || 0);
 }
-/** R29: newest activity date first, then newest upload, so pages follow the date groups */
-function byDateThenNewest(a: Record<string, unknown>, b: Record<string, unknown>): number {
-  const da = String(a.date ?? ""), db = String(b.date ?? "");
-  return da === db ? byNewest(a, b) : da < db ? 1 : -1;
-}
 
-// R15 (2026-12-04): filters and search for upload lists. The list is filtered here (not in the browser) so a search
-// covers every upload, not only the first page. Only single-field queries are used, so no composite index is needed.
-export const LIST_PAGE = 30;
-const LIST_MAX = 500;
-const MINE_SCAN = 2000;
-const ALL_SCAN = 5000;
-const LIST_FIELDS = ["fileName", "originalFileName", "kind", "sizeBytes", "date", "uploadedAt"];
-export type ListQuery = { date: string; kind: "" | "photo" | "video"; q: string; uploader: string; limit: number };
+// ---------------------------------------------------------------- R35: summaries (D-076)
+export const DAYS = "photoDays";
+export const USER_DAYS = "photoUserDays";
+export const USERS = "photoUsers";
+export const STATE_PATH = "photoStats/summary";
+export const SUMMARY_VERSION = 1;
+/** files of one date read at a time; date summaries read for a list */
+export const DAY_SCAN = 1000;
+const SUMMARY_SCAN = 3000;
+/** a rebuild reads at most this many upload records (enough for a year of a small team) */
+export const REBUILD_SCAN = 5000;
+const COMMIT_MAX = 450;
+const LIST_FIELDS = ["fileName", "originalFileName", "kind", "sizeBytes", "date", "uploadedAt", "uploadedBy"];
+const DAY_ID = /^\d{4}-\d{2}-\d{2}$/;
+const SUB_ID = /^[A-Za-z0-9_-]{1,100}$/;
+export const userDayId = (sub: string, date: string) => sub + "_" + date;
+const folderUrl = (folderId: unknown) => typeof folderId === "string" && folderId ? "https://drive.google.com/drive/folders/" + encodeURIComponent(folderId) : null;
 
-/** date = YYYY-MM-DD (one day) or YYYY-MM (whole month); kind = photo|video; q = search text; uploader = file-name code. */
-export function parseListQuery(raw: string): ListQuery {
-  const params = new URL(raw).searchParams;
-  const date = params.get("date") ?? "";
-  const kind = params.get("kind") ?? "";
-  const uploader = (params.get("uploader") ?? "").toUpperCase();
-  const limit = Number(params.get("limit") ?? "");
-  return {
-    date: /^\d{4}-\d{2}(-\d{2})?$/.test(date) ? date : "",
-    kind: kind === "photo" || kind === "video" ? kind : "",
-    q: Array.from((params.get("q") ?? "").trim().toLowerCase()).slice(0, 50).join(""),
-    uploader: /^[A-Z0-9-]{1,12}$/.test(uploader) ? uploader : "",
-    limit: Number.isInteger(limit) && limit > 0 ? Math.min(limit, LIST_MAX) : LIST_PAGE,
+type SummaryItem = { date: string; sub: string; sizeBytes: number; kind: string; folderId?: string; uploaderName?: string; uploaderCode?: string };
+/** R35: adds one file to (sign 1) or takes it off (sign -1) the three summaries, as commit writes (increments, no read needed). */
+export function summaryWrites(ctx: FirestoreContext, item: SummaryItem, sign: 1 | -1, now: Date): Array<Record<string, unknown>> {
+  if (!DAY_ID.test(item.date) || !SUB_ID.test(item.sub)) return [];
+  const counts = (fields: Meta) => {
+    const mask = Object.keys(fields);
+    return {
+      update: { fields: toFields(fields) }, updateMask: { fieldPaths: mask },
+      updateTransforms: [
+        { fieldPath: "count", increment: { integerValue: String(sign) } },
+        { fieldPath: "bytes", increment: { integerValue: String(sign * Math.max(0, Math.round(item.sizeBytes))) } },
+        { fieldPath: "videos", increment: { integerValue: String(item.kind === "video" ? sign : 0) } },
+      ],
+    };
   };
+  const adding = sign === 1;
+  const folder: Meta = adding && item.folderId ? { folderId: item.folderId } : {};
+  const person: Meta = adding ? { name: item.uploaderName ?? "", code: item.uploaderCode ?? "" } : {};
+  const write = (path: string, fields: Meta) => { const w = counts(fields); return { ...w, update: { name: docName(ctx, path), ...w.update } }; };
+  return [
+    write(DAYS + "/" + item.date, { date: item.date, updatedAt: now, ...folder }),
+    write(USER_DAYS + "/" + userDayId(item.sub, item.date), { sub: item.sub, date: item.date, updatedAt: now, ...folder }),
+    write(USERS + "/" + item.sub, { sub: item.sub, updatedAt: now, ...person }),
+  ];
 }
 
-/** Filter, count and page a list of uploads; date and uploader choices are counted over the whole list. */
-export function filterUploads(rows: Array<Record<string, unknown>>, query: ListQuery, admin: boolean) {
-  const text = (row: Record<string, unknown>) => [row.fileName, row.originalFileName, ...(admin ? [row.uploaderName, row.uploaderCode] : [])]
-    .map((value) => String(value ?? "").toLowerCase()).join("\n");
-  const matched = rows.filter((row) => {
-    const date = String(row.date ?? "");
-    if (query.date && !(query.date.length === 7 ? date.startsWith(query.date + "-") : date === query.date)) return false;
-    if (query.kind && row.kind !== query.kind) return false;
-    if (admin && query.uploader && String(row.uploaderCode ?? "").toUpperCase() !== query.uploader) return false;
-    return !query.q || text(row).includes(query.q);
-  }).sort(byDateThenNewest);
-  // R29: count and size of the matching files per activity date (all pages), and the date folder for admins
-  const groups = new Map<string, { date: string; count: number; bytes: number; folderUrl?: string | null }>();
-  for (const row of matched) {
-    const date = String(row.date ?? "");
-    const group = groups.get(date) ?? { date, count: 0, bytes: 0, ...(admin ? { folderUrl: null } : {}) };
-    group.count += 1;
-    group.bytes += typeof row.sizeBytes === "number" ? row.sizeBytes : 0;
-    if (admin && !group.folderUrl && typeof row.folderId === "string" && row.folderId) group.folderUrl = "https://drive.google.com/drive/folders/" + encodeURIComponent(row.folderId);
-    groups.set(date, group);
-  }
-  const dateCounts = new Map<string, number>();
+type Totals = { count: number; bytes: number; videos: number };
+const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
+/** R35: the summaries computed from upload records (used to rebuild them) */
+export function computeSummaries(rows: Array<Record<string, unknown>>) {
+  const days = new Map<string, Totals & { date: string; folderId: string }>();
+  const userDays = new Map<string, Totals & { sub: string; date: string; folderId: string }>();
+  const users = new Map<string, Totals & { sub: string; name: string; code: string; latest: number }>();
   for (const row of rows) {
-    const date = String(row.date ?? "");
-    if (date) dateCounts.set(date, (dateCounts.get(date) ?? 0) + 1);
+    const date = String(row.date ?? ""), sub = String(row.uploadedBy ?? "");
+    if (!DAY_ID.test(date) || !SUB_ID.test(sub)) continue;
+    const bytes = Math.max(0, Math.round(num(row.sizeBytes))), video = row.kind === "video" ? 1 : 0;
+    const folderId = typeof row.folderId === "string" ? row.folderId : "";
+    const at = Date.parse(String(row.uploadedAt ?? "")) || 0;
+    const day = days.get(date) ?? { date, folderId: "", count: 0, bytes: 0, videos: 0 };
+    day.count += 1; day.bytes += bytes; day.videos += video; if (folderId) day.folderId = folderId;
+    days.set(date, day);
+    const key = userDayId(sub, date);
+    const userDay = userDays.get(key) ?? { sub, date, folderId: "", count: 0, bytes: 0, videos: 0 };
+    userDay.count += 1; userDay.bytes += bytes; userDay.videos += video; if (folderId) userDay.folderId = folderId;
+    userDays.set(key, userDay);
+    const user = users.get(sub) ?? { sub, name: "", code: "", latest: -1, count: 0, bytes: 0, videos: 0 };
+    user.count += 1; user.bytes += bytes; user.videos += video;
+    if (at >= user.latest) { user.latest = at; user.name = String(row.uploaderName ?? ""); user.code = String(row.uploaderCode ?? ""); }
+    users.set(sub, user);
   }
-  const result: Record<string, unknown> = {
-    items: matched.slice(0, query.limit).map((row) => { const { folderId: _f, ...rest } = row; void _f; return rest; }),
-    groups: [...groups.values()],
-    total: matched.length,
-    all: rows.length,
-    dates: [...dateCounts].sort((a, b) => (a[0] < b[0] ? 1 : -1)).map(([date, count]) => ({ date, count })),
-  };
-  if (admin) {
-    const people = new Map<string, { code: string; name: string; count: number; latest: number }>();
-    for (const row of rows) {
-      const code = String(row.uploaderCode ?? "").toUpperCase();
-      if (!code) continue;
-      const at = Date.parse(String(row.uploadedAt ?? "")) || 0;
-      const entry = people.get(code) ?? { code, name: "", count: 0, latest: -1 };
-      entry.count += 1;
-      if (at >= entry.latest) { entry.latest = at; entry.name = String(row.uploaderName ?? ""); }
-      people.set(code, entry);
-    }
-    result.uploaders = [...people.values()]
-      .sort((a, b) => a.name.localeCompare(b.name, "zh-Hant") || a.code.localeCompare(b.code))
-      .map(({ code, name, count }) => ({ code, name, count }));
-  }
-  return result;
+  return { days, userDays, users };
 }
 
-/** The caller's own completed uploads (filtered and paged), plus their file-name code and whether Drive is ready. */
+/**
+ * R35: rebuilds the three summaries from photoUploads: writes every summary in full and deletes summaries that no
+ * longer have files. Runs when photoStats/summary is missing (uploads made before R35, or the beta data was cleared).
+ * The state document is written last with a precondition, so of two rebuilds running at the same time only one
+ * records itself.
+ */
+export async function rebuildSummaries(ctx: FirestoreContext, state: { exists: boolean; updateTime?: string }): Promise<void> {
+  const [uploads, oldDays, oldUserDays, oldUsers] = await Promise.all([
+    runQuery(ctx, "photoUploads", { limit: REBUILD_SCAN, select: ["date", "sizeBytes", "kind", "uploadedBy", "folderId", "uploaderName", "uploaderCode", "uploadedAt"] }),
+    runQuery(ctx, DAYS, { limit: SUMMARY_SCAN * 3, select: ["date"] }),
+    runQuery(ctx, USER_DAYS, { limit: SUMMARY_SCAN * 3, select: ["date"] }),
+    runQuery(ctx, USERS, { limit: SUMMARY_SCAN, select: ["sub"] }),
+  ]);
+  const { days, userDays, users } = computeSummaries(uploads.map((doc) => fromFields(doc.fields)));
+  const now = new Date();
+  const writes: Array<Record<string, unknown>> = [];
+  const put = (path: string, fields: Meta) => writes.push({ update: { name: docName(ctx, path), fields: toFields(fields) } });
+  for (const d of days.values()) put(DAYS + "/" + d.date, { date: d.date, count: d.count, bytes: d.bytes, videos: d.videos, updatedAt: now, ...(d.folderId ? { folderId: d.folderId } : {}) });
+  for (const [id, d] of userDays) put(USER_DAYS + "/" + id, { sub: d.sub, date: d.date, count: d.count, bytes: d.bytes, videos: d.videos, updatedAt: now, ...(d.folderId ? { folderId: d.folderId } : {}) });
+  for (const u of users.values()) put(USERS + "/" + u.sub, { sub: u.sub, name: u.name, code: u.code, count: u.count, bytes: u.bytes, videos: u.videos, updatedAt: now });
+  const keep = (collection: string, ids: Set<string>) => (doc: { id: string }) => { if (!ids.has(doc.id)) writes.push({ delete: docName(ctx, collection + "/" + doc.id) }); };
+  oldDays.forEach(keep(DAYS, new Set(days.keys())));
+  oldUserDays.forEach(keep(USER_DAYS, new Set(userDays.keys())));
+  oldUsers.forEach(keep(USERS, new Set(users.keys())));
+  const marker = { update: { name: docName(ctx, STATE_PATH), fields: toFields({ version: SUMMARY_VERSION, builtAt: now, files: uploads.length }) },
+    currentDocument: state.exists && state.updateTime ? { updateTime: state.updateTime } : { exists: false } };
+  for (let i = 0; i < writes.length; i += COMMIT_MAX) await commit(ctx, writes.slice(i, i + COMMIT_MAX));
+  try { await commit(ctx, [marker]); }
+  catch (error) {
+    // another list request rebuilt them at the same time and recorded it first: its result is the same
+    if (!(error instanceof FirestoreError) || !["ALREADY_EXISTS", "FAILED_PRECONDITION"].includes(error.grpcStatus)) throw error;
+  }
+}
+async function ensureSummaries(ctx: FirestoreContext, state: { exists: boolean; fields?: Record<string, unknown>; updateTime?: string }): Promise<void> {
+  const version = state.exists ? fromFields(state.fields as never).version : 0;
+  if (typeof version === "number" && version >= SUMMARY_VERSION) return;
+  await rebuildSummaries(ctx, state);
+}
+
+type DaySummary = { date: string; count: number; bytes: number; videos: number; folderUrl?: string | null };
+/** summaries with files, newest date first */
+function daysFrom(docs: Array<{ fields: Record<string, unknown> | undefined }>, admin: boolean): DaySummary[] {
+  return docs.map((doc) => fromFields(doc.fields as never))
+    .filter((v) => DAY_ID.test(String(v.date ?? "")) && num(v.count) > 0)
+    .map((v) => ({ date: String(v.date), count: num(v.count), bytes: Math.max(0, num(v.bytes)), videos: Math.max(0, num(v.videos)), ...(admin ? { folderUrl: folderUrl(v.folderId) } : {}) }))
+    .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+}
+const sum = (days: DaySummary[]) => ({ all: days.reduce((n, d) => n + d.count, 0), bytes: days.reduce((n, d) => n + d.bytes, 0) });
+/** R35: uploaders are chosen by a key derived from the LINE ID, so the LINE ID itself is never sent to the page */
+export async function uploaderKey(sub: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode("vfs-uploader:" + sub)));
+  return Array.from(digest.slice(0, 8), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+const UPLOADER_KEY = /^[0-9a-f]{16}$/;
+function dayParam(request: Request): string {
+  const date = new URL(request.url).searchParams.get("date") ?? "";
+  return DAY_ID.test(date) ? date : "";
+}
+
+/** R35: my dates (count and size per date), my file-name code and whether Drive is ready. */
 async function listMine(request: Request, env: Env): Promise<Response> {
   const a = await auth(request, env); if (isAuth(a)) return a;
-  const [docs, integration] = await Promise.all([
-    runQuery(a.ctx, "photoUploads", { filters: [{ field: "uploadedBy", op: "EQUAL", value: a.userSub }], limit: MINE_SCAN, select: LIST_FIELDS }),
-    getDocument(a.ctx, INTEGRATION_PATH),
-  ]);
+  const docs = await batchGet(a.ctx, [INTEGRATION_PATH, STATE_PATH]);
+  await ensureSummaries(a.ctx, docs.get(STATE_PATH) ?? { exists: false });
+  const integration = docs.get(INTEGRATION_PATH) ?? { exists: false, fields: undefined };
   const drive = fromFields(integration.fields);
-  const nowMs = Date.now();
-  const rows = docs.map((doc) => uploadItem(doc.id, fromFields(doc.fields), false, a.caller, nowMs));
+  const days = daysFrom(await runQuery(a.ctx, USER_DAYS, { filters: [{ field: "sub", op: "EQUAL", value: a.userSub }], limit: SUMMARY_SCAN }), false);
   return json({
-    ...filterUploads(rows, parseListQuery(request.url), false),
+    days, ...sum(days),
     uploaderCode: uploaderCode(a.caller), photoMaxBytes: PHOTO_MAX_BYTES,
     driveConnected: integration.exists && drive.status === "connected" && typeof drive.folderId === "string" && drive.folderId !== "",
   });
 }
-/** Everyone's uploads for admins (filtered and paged), with uploader name and code. */
-async function listAll(request: Request, env: Env): Promise<Response> {
+/** R35: my files of one date, newest first. Two equality filters need no composite index; if the database still
+ * asks for one, the date alone is queried and the files filtered here. */
+async function listMineDay(request: Request, env: Env): Promise<Response> {
+  const a = await auth(request, env); if (isAuth(a)) return a;
+  const date = dayParam(request); if (!date) return json({ error: "INVALID_DATE" }, 400);
+  let docs;
+  try {
+    docs = await runQuery(a.ctx, "photoUploads", { filters: [{ field: "date", op: "EQUAL", value: date }, { field: "uploadedBy", op: "EQUAL", value: a.userSub }], limit: DAY_SCAN, select: LIST_FIELDS });
+  } catch (error) {
+    if (!(error instanceof FirestoreError) || error.grpcStatus !== "FAILED_PRECONDITION") throw error;
+    docs = await runQuery(a.ctx, "photoUploads", { filters: [{ field: "date", op: "EQUAL", value: date }], limit: DAY_SCAN, select: LIST_FIELDS });
+  }
+  const nowMs = Date.now();
+  const items = docs.map((doc) => ({ id: doc.id, v: fromFields(doc.fields) })).filter(({ v }) => v.uploadedBy === a.userSub)
+    .map(({ id, v }) => uploadItem(id, v, false, a.caller, nowMs)).sort(byNewest);
+  return json({ date, items });
+}
+async function adminCaller(request: Request, env: Env): Promise<{ ctx: FirestoreContext; caller: Caller } | Response> {
   const ctx = await getFirestoreContext(env);
   const caller = await getCaller(request, env, ctx);
   if (!caller) return json({ error: "LOGIN_REQUIRED" }, 401);
   if (!caller.adminRole) return json({ error: "FORBIDDEN" }, 403);
-  const docs = await runQuery(ctx, "photoUploads", { limit: ALL_SCAN, select: [...LIST_FIELDS, "uploaderName", "uploaderCode", "driveFileId", "folderId", "uploadedBy"] });
+  return { ctx, caller };
+}
+/** R35: everyone's dates (or one uploader's, ?uploader=<key>) with the Drive date folder, and the uploaders to choose from. */
+async function listAll(request: Request, env: Env): Promise<Response> {
+  const a = await adminCaller(request, env); if (a instanceof Response) return a;
+  const { ctx } = a;
+  await ensureSummaries(ctx, await getDocument(ctx, STATE_PATH));
+  const wanted = new URL(request.url).searchParams.get("uploader") ?? "";
+  const [dayDocs, userDocs] = await Promise.all([
+    wanted ? Promise.resolve(null) : runQuery(ctx, DAYS, { limit: SUMMARY_SCAN }),
+    runQuery(ctx, USERS, { limit: SUMMARY_SCAN }),
+  ]);
+  const people = await Promise.all(userDocs.map(async (doc) => ({ sub: doc.id, key: await uploaderKey(doc.id), v: fromFields(doc.fields) })));
+  const uploaders = people.filter((p) => num(p.v.count) > 0)
+    .map((p) => ({ key: p.key, name: String(p.v.name ?? ""), code: String(p.v.code ?? ""), count: num(p.v.count) }))
+    .sort((x, y) => x.name.localeCompare(y.name, "zh-Hant") || x.code.localeCompare(y.code));
+  let days: DaySummary[];
+  if (wanted) {
+    const person = UPLOADER_KEY.test(wanted) ? people.find((p) => p.key === wanted) : undefined;
+    days = person ? daysFrom(await runQuery(ctx, USER_DAYS, { filters: [{ field: "sub", op: "EQUAL", value: person.sub }], limit: SUMMARY_SCAN }), true) : [];
+  } else {
+    days = daysFrom(dayDocs ?? [], true);
+  }
+  return json({ days, ...sum(days), uploaders });
+}
+/** R35: everyone's files of one date (or one uploader's), newest first, with uploader name, code and Drive link. */
+async function listAllDay(request: Request, env: Env): Promise<Response> {
+  const a = await adminCaller(request, env); if (a instanceof Response) return a;
+  const date = dayParam(request); if (!date) return json({ error: "INVALID_DATE" }, 400);
+  const wanted = new URL(request.url).searchParams.get("uploader") ?? "";
+  const docs = await runQuery(a.ctx, "photoUploads", { filters: [{ field: "date", op: "EQUAL", value: date }], limit: DAY_SCAN,
+    select: [...LIST_FIELDS, "uploaderName", "uploaderCode", "driveFileId"] });
   const nowMs = Date.now();
-  const rows = docs.map((doc) => uploadItem(doc.id, fromFields(doc.fields), true, caller, nowMs));
-  return json(filterUploads(rows, parseListQuery(request.url), true));
+  const rows = await Promise.all(docs.map(async (doc) => {
+    const v = fromFields(doc.fields);
+    return { key: typeof v.uploadedBy === "string" ? await uploaderKey(v.uploadedBy) : "", item: uploadItem(doc.id, v, true, a.caller, nowMs) };
+  }));
+  const items = rows.filter((row) => !wanted || row.key === wanted).map((row) => row.item).sort(byNewest);
+  return json({ date, items });
 }
 export async function handlePhotoRequest(request: Request, env: Env, url: URL): Promise<Response | null> {
-  if (url.pathname === "/api/photos/mine" || url.pathname === "/api/admin/photos") {
+  // R35: date summaries, and the files of one date
+  const lists: Record<string, (request: Request, env: Env) => Promise<Response>> = {
+    "/api/photos/mine": listMine, "/api/photos/mine/day": listMineDay, "/api/admin/photos": listAll, "/api/admin/photos/day": listAllDay,
+  };
+  const list = lists[url.pathname];
+  if (list) {
     if (request.method !== "GET") return json({ error: "METHOD_NOT_ALLOWED" }, 405);
-    try { return url.pathname === "/api/photos/mine" ? await listMine(request, env) : await listAll(request, env); }
+    try { return await list(request, env); }
     catch { return json({ error: "PHOTO_INTERNAL_ERROR" }, 500); }
   }
   // R29: date folder first, and deleting a wrong upload

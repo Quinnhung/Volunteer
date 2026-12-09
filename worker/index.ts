@@ -526,7 +526,7 @@ async function route(request: Request, env: Env, url: URL, exec?: ScheduledConte
     if (driveResponse) return driveResponse;
   }
 
-  if (url.pathname.startsWith("/api/photos/") || url.pathname === "/api/admin/photos") {
+  if (url.pathname.startsWith("/api/photos/") || url.pathname === "/api/admin/photos" || url.pathname.startsWith("/api/admin/photos/")) {
     const photoResponse = await handlePhotoRequest(request, env, url);
     if (photoResponse) return photoResponse;
   }

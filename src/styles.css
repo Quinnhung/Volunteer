@@ -814,3 +814,7 @@ textarea.input { min-height: 84px; resize: vertical; }
   .segmented-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); justify-self: stretch; }
   .segmented-3 button { padding: 0 6px; }
 }
+
+/* ---------------------------------------------------------------- R35: photo lists by date (files read when a date opens) */
+.upload-day-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 4px 8px 22px; }
+.upload-day-row td { background: #fff; }
