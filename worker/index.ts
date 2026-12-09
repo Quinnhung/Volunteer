@@ -1,5 +1,4 @@
 import type { Env } from "./env";
-import { handleDevRequest } from "./dev-poc";
 import { handleDriveRequest } from "./drive";
 import { handlePhotoRequest } from "./photos";
 import { handleApplicationRequest } from "./applications";
@@ -454,17 +453,6 @@ async function route(request: Request, env: Env, url: URL, exec?: ScheduledConte
     return json({ configured: isLineConfigured(env) });
   }
 
-  if (url.pathname === "/api/auth/line/diagnostics" && request.method === "GET") {
-    return json({
-      channelIdPresent: Boolean(env.LINE_LOGIN_CHANNEL_ID?.trim()),
-      channelSecretPresent: Boolean(env.LINE_LOGIN_CHANNEL_SECRET?.trim()),
-      callbackUrlPresent: Boolean(env.LINE_LOGIN_CALLBACK_URL?.trim()),
-      stateSecretPresent: Boolean(env.LINE_OAUTH_STATE_SECRET),
-      stateSecretLengthValid: (env.LINE_OAUTH_STATE_SECRET?.length ?? 0) >= 32,
-      configured: isLineConfigured(env),
-    });
-  }
-
   if (url.pathname === "/api/auth/line/start" && request.method === "GET") {
     return startLineLogin(request, env);
   }
@@ -543,11 +531,8 @@ async function route(request: Request, env: Env, url: URL, exec?: ScheduledConte
     if (photoResponse) return photoResponse;
   }
 
-  if (url.pathname.startsWith("/api/dev/")) {
-    const devResponse = await handleDevRequest(request, env, url);
-    if (devResponse) return devResponse;
-  }
-
+  // R33 (D-074): the Phase 0 test endpoints (/api/dev/*) and /api/auth/line/diagnostics were removed before launch;
+  // they now fall through to this 404 like any unknown API path.
   if (url.pathname.startsWith("/api/")) {
     return json({ error: "NOT_FOUND" }, 404);
   }

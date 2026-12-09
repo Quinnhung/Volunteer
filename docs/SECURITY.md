@@ -1,6 +1,6 @@
 # 安全與權限規範（SECURITY）
 
-- 更新日期：2026-12-08（R32）
+- 更新日期：2026-12-09（R33）
 - 本文件寫的是目前實作的安全規則。新功能必須符合本文件；要改規則時先在 [DECISIONS](DECISIONS.md) 記錄。
 
 ## 1. 原則
@@ -63,8 +63,8 @@
   - `GET /api/public/site`：只回網站設定中顯示用的文字與配色（預設值已補上），以及新成員門禁是否關閉（R32，首頁要顯示對應文字），不含修改人、時間、個資告知或任何其他設定值。聯絡方式本來就是公開資料，設定頁提醒只填可以公開的內容（D-058）。
   - `POST /api/invites/check`（R32）：檢查 Origin；只回邀請連結的狀態（可用、已綁定、已使用、已撤銷、已過期、無效）、角色與到期時間，不回對象、產生者或 LINE 識別碼，也不會用掉連結。隨機碼有 256 位元，無法猜測，不另做次數限制。
   - `POST /api/issue-reports`：檢查 Origin、隱藏誘捕欄位、長度與類型白名單；同一網路位址每小時最多 5 筆、全站每天最多 200 筆；網路位址只以 HMAC 雜湊存在計數文件。
-- `GET /api/health`、`/api/auth/line/config`、`/api/auth/line/diagnostics` 只回傳布林值與服務名稱，不含任何設定值。
-- 測試端點 `/api/dev/*` 必須同時符合 `DEV_ENDPOINTS_ENABLED=true` 與正確的 `DEV_API_TOKEN`，否則回一般 404；平時保持關閉（D-015）。
+- `GET /api/health`、`/api/auth/line/config` 只回傳服務名稱與是否已設定，不含任何設定值。
+- Phase 0 的測試端點 `/api/dev/*` 與設定檢查端點 `/api/auth/line/diagnostics` 已在 R33 移除（D-074），一律回一般 404。
 - 公告與個資告知的 HTML 以白名單清理（只留基本排版標籤與 http／https／mailto 連結，移除其他屬性與 script、style、iframe 等），存檔與讀取時各清理一次（D-044、D-059）。
 - 網站設定的文字一律以純文字顯示（React 自動跳脫），不會被當成 HTML；每個欄位有字數與格式檢查（電話、LINE 官方帳號只接受 @ID 或 lin.ee／line.me 網址、Email），不能有控制字元（D-058）。
 
@@ -153,7 +153,9 @@
 
 只列名稱，實際值由 Cloudflare 設定，清單與類型見 [操作手冊](OPERATIONS.md)：
 
-`LINE_LOGIN_CHANNEL_ID`、`LINE_LOGIN_CHANNEL_SECRET`、`LINE_LOGIN_CALLBACK_URL`、`LINE_OAUTH_STATE_SECRET`、`SESSION_HASH_SECRET`、`GCP_SERVICE_ACCOUNT_JSON`、`DEV_ENDPOINTS_ENABLED`、`DEV_API_TOKEN`、`GOOGLE_OAUTH_CLIENT_ID`、`GOOGLE_OAUTH_CLIENT_SECRET`、`GOOGLE_OAUTH_CALLBACK_URL`、`DRIVE_TOKEN_ENCRYPTION_KEY`、`DRIVE_OWNER_EMAIL`
+`LINE_LOGIN_CHANNEL_ID`、`LINE_LOGIN_CHANNEL_SECRET`、`LINE_LOGIN_CALLBACK_URL`、`LINE_OAUTH_STATE_SECRET`、`SESSION_HASH_SECRET`、`GCP_SERVICE_ACCOUNT_JSON`、`GOOGLE_OAUTH_CLIENT_ID`、`GOOGLE_OAUTH_CLIENT_SECRET`、`GOOGLE_OAUTH_CALLBACK_URL`、`DRIVE_TOKEN_ENCRYPTION_KEY`、`DRIVE_OWNER_EMAIL`、`LINE_MESSAGING_CHANNEL_SECRET`、`LINE_MESSAGING_ACCESS_TOKEN`
+
+R33 起程式不再讀 `DEV_ENDPOINTS_ENABLED`、`DEV_API_TOKEN`，Cloudflare 上的這兩個變數可以刪除。更換金鑰的步驟與影響見操作手冊第 19 節。
 
 各 Secret 使用獨立隨機值，不得共用。GitHub 只保存 `.env.example` 的空值範本。截圖或貼到對話前要遮住所有 Secret。
 
@@ -176,7 +178,7 @@
 - [x] 靜態頁面安全標頭（實測）。
 - [x] 管理員敏感操作寫入 auditLogs。
 - [ ] Google OAuth Token、LINE sub 不出現在前端或 Worker 記錄（封測期間在 Cloudflare 記錄頁抽查，見操作手冊）。
-- [ ] Repository 無任何真實 Secret、私鑰或 Email（R21 整理後再檢查一次）。
-- [ ] `DEV_ENDPOINTS_ENABLED` 為 false。
+- [x] Repository 與整個 git 歷史無任何真實 Secret、私鑰、Email 或真實 LINE 識別碼（2026-12-09 全面審查掃描）。
+- [x] 測試端點與設定檢查端點已移除（R33）；正式站 `/api/dev/*` 回 404。
 - [ ] 封測檢核表 C（資料正確性）全部通過。
 - [ ] 全隊都已登入並核准後，關閉新成員門禁（R32，見操作手冊）；用一個非成員的 LINE 帳號確認會被擋下。

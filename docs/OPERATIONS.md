@@ -1,6 +1,6 @@
 # 操作手冊（OPERATIONS）
 
-- 更新日期：2026-12-08（R32）
+- 更新日期：2026-12-09（R33）
 - 給專案擁有者（超級管理員）與接手的開發者。各輪測試結果見 [TEST_RECORD](TEST_RECORD.md)；舊的 Phase 0 手冊原文在 [archive/PHASE0_RUNBOOK.md](archive/PHASE0_RUNBOOK.md)。
 - 截圖或貼到對話前，請先遮住所有 Secret、Token 與金鑰。
 
@@ -54,12 +54,12 @@ npx wrangler deploy --dry-run
 | `GOOGLE_OAUTH_CALLBACK_URL` | 文字 | `https://<網站網址>/api/admin/drive/callback` |
 | `DRIVE_TOKEN_ENCRYPTION_KEY` | 祕密 | 32 bytes 隨機值的 base64，用於加密 Refresh Token 與上傳工作階段 |
 | `DRIVE_OWNER_EMAIL` | 文字 | 允許連線雲端硬碟的帳號（超級管理員的 Google 帳號） |
-| `DEV_ENDPOINTS_ENABLED` | 文字 | 測試端點開關，平時一定是 `false` |
-| `DEV_API_TOKEN` | 祕密 | 測試端點的 Token；只在開啟測試端點時使用 |
 | `LINE_MESSAGING_CHANNEL_SECRET` | 祕密 | LINE 機器人（官方帳號 Messaging API）的 Channel secret；沒設定時機器人不啟用（第 17 節） |
 | `LINE_MESSAGING_ACCESS_TOKEN` | 祕密 | LINE 機器人的 Channel access token（long-lived）（第 17 節） |
 
-產生隨機值：`openssl rand -base64 32`。各 Secret 不可共用。診斷：開啟 `/api/auth/line/diagnostics`，六項都應為 true（只回傳布林值）。
+產生隨機值：`openssl rand -base64 32`。各 Secret 不可共用。檢查 LINE 登入設定：首頁的「使用 LINE 登入」按鈕可以按（沒設定好時按鈕會停用）。
+
+R33 起測試端點已移除（D-074）：`DEV_ENDPOINTS_ENABLED`、`DEV_API_TOKEN` 不再使用，可以從 Cloudflare 刪除。更換任何祕密的步驟與影響見第 19 節。
 
 ## 5. 外部後台設定
 
@@ -114,7 +114,7 @@ npx wrangler deploy --dry-run
 約 5 位志工、約一週；管理員只有專案擁有者（D-054）。
 
 ### 8.1 開始前
-1. 確認 R21～R25 已合併並部署成功、[TEST_RECORD](TEST_RECORD.md) 第 5～7 節實測通過；LINE Login Channel 為 Published、`DEV_ENDPOINTS_ENABLED` 為 `false`（第 11 節的兩項，受邀志工不在 LINE 測試者名單內也要能登入）；在「網站設定」確認網站名稱、首頁文字、聯絡方式與個資告知是要給志工看的內容（第 13 節），之後封測期間不再修改，以免畫面變動影響測試判斷。
+1. 確認 R21～R25 已合併並部署成功、[TEST_RECORD](TEST_RECORD.md) 第 5～7 節實測通過；LINE Login Channel 為 Published（受邀志工不在 LINE 測試者名單內也要能登入）；在「網站設定」確認網站名稱、首頁文字、聯絡方式與個資告知是要給志工看的內容（第 13 節），之後封測期間不再修改，以免畫面變動影響測試判斷。
 2. 「公告管理」新增置頂、志工限定公告，說明封測資料會在正式上線前清除，以及照片只上傳不含人物或個資的內容。範例：
    > 【封測說明】這一週是網站封測，登記、時數、上傳的照片都是測試資料，正式上線前會全部清除（志工資格會保留）。上傳照片請用風景等不含人物或個資的內容。遇到問題請按頁面最下方的「問題回報」，或在群組告訴我。
 3. 建立模擬任務（名稱都加「【測試】」）：
@@ -196,14 +196,16 @@ npx wrangler deploy --dry-run
    - `auditLogs`
    - 建議一併刪除：`driveUploadSessions`（封測的上傳工作階段）、`issueReportLimits`（問題回報次數計數）、`_poc_` 開頭的測試集合、`invites`（封測期間的邀請連結，R32）
    - `system` 集合裡的 `backupStatus` 文件（封測期間的備份紀錄；點文件 →「⋮」→「刪除文件」）。`system` 的其他文件保留
-   - **不要刪**：`users`、`volunteers`、`volunteerApplications`、`admins`、`sessions`、`system`（含網站設定）、`systemIntegrations`、`privacyNotices`（個資告知各版本全文，申請紀錄的同意版本要對得上）（封測志工的志工資格沿用到正式上線）
+   - **不要刪**：`users`、`volunteers`、`volunteerApplications`、`admins`、`system`（含網站設定）、`systemIntegrations`、`privacyNotices`（個資告知各版本全文，申請紀錄的同意版本要對得上）（封測志工的志工資格沿用到正式上線）
+   - 選擇：`sessions`（登入紀錄，過期的不會自動刪除）。刪除後所有人要重新登入一次；不刪也沒關係。
+   - 選擇：不是成員的帳號（例如實測用的家人帳號、以前登入過但沒申請的人）：在 `users` 集合依 `displayName` 找到該文件刪除。門禁關閉時他們本來就無法再登入。
 4. **網站**：「報表」→「立即同步」一次，讓試算表也變成正式上線的起點；再到「系統紀錄與備份」按「立即備份」與「同步系統紀錄」，留下正式上線的第一份備份。
 5. **檢查**：任務管理沒有任務；志工名冊的志工都在、出席與時數為 0；「我的班表」與上傳清單是空的；首頁沒有封測公告。
 
 ## 11. 上線檢查
 
 - [ ] 第 9 節判斷可以上線，第 10 節清空完成。
-- [ ] Cloudflare 變數 `DEV_ENDPOINTS_ENABLED` 為 `false`。
+- [ ] Cloudflare 上已刪除 `DEV_ENDPOINTS_ENABLED`、`DEV_API_TOKEN`（R33 起不再使用）；`https://<網站網址>/api/dev/firestore/health` 回 404。
 - [ ] LINE Login Channel 為 Published。
 - [ ] 「系統設定」的雲端硬碟顯示已連線。
 - [ ] 「網站設定」：網站名稱、單位名稱、頁尾文字（例如拿掉「試營運」）、聯絡方式都是正式內容；個資告知為正式版本。
@@ -385,3 +387,19 @@ D-073。門禁預設**開放**：任何人用 LINE 登入都可以送出志工�
 - 測試時請用另一個 LINE 帳號：管理員自己點志工連結，會把連結綁到自己（管理員可以用志工連結成為志工）。
 - 邀請連結不放進 JSON 備份；上線前清空時 `invites` 集合可以一併刪除（第 10 節）。
 - 每次產生、撤銷、使用與門禁開關都寫入操作紀錄（`invite_create`、`invite_revoke`、`invite_use`、`member_gate_close`、`member_gate_open`），系統紀錄試算表會顯示中文。
+
+## 19. 更換金鑰與祕密（R33）
+
+有人員異動、祕密可能外流（例如截圖沒遮），或每年一次時更換。Cloudflare 的祕密：「Workers 和 Pages」→ `volunteer-flow-sync` →「設定」→「變數和祕密」→ 該項目 →「編輯」→ 貼上新值 →「部署」。新值不要貼到任何對話或文件。
+
+| 祕密 | 更換後的影響 | 步驟 |
+|---|---|---|
+| `GCP_SERVICE_ACCOUNT_JSON`（服務帳號金鑰） | 無感 | Google Cloud 主控台 →「IAM 與管理」→「服務帳戶」→ Worker 服務帳號 →「金鑰」→「新增金鑰」→ JSON，下載後把整個檔案內容貼到 Cloudflare 祕密並部署；確認網站正常後，回到同一頁把**舊金鑰刪除**，再刪除電腦裡下載的檔案 |
+| `SESSION_HASH_SECRET` | 所有人被登出要重新登入；進行中的手動備份要重來 | 產生新隨機值貼上 |
+| `LINE_OAUTH_STATE_SECRET` | 當下正在登入（5 分鐘內）的人要重按一次登入 | 產生新隨機值貼上 |
+| `LINE_LOGIN_CHANNEL_SECRET` | 無感 | LINE Developers → LINE Login channel →「Basic settings」→ Channel secret「Issue」，再貼到 Cloudflare |
+| `LINE_MESSAGING_CHANNEL_SECRET`、`LINE_MESSAGING_ACCESS_TOKEN` | 更換期間機器人可能不回覆 | LINE Developers → Messaging API channel 重新發行，兩個都更新 |
+| `GOOGLE_OAUTH_CLIENT_SECRET` | 換完要到「系統設定」重新連線雲端硬碟 | Google Cloud 主控台 →「API 和服務」→「憑證」→ OAuth 用戶端 → 新增密鑰，貼上後停用舊密鑰 |
+| `DRIVE_TOKEN_ENCRYPTION_KEY` | 換完要重新連線雲端硬碟；上傳到一半的檔案要重新上傳 | 產生 32 bytes 隨機值的 base64 貼上，再到「系統設定」重新連線 |
+
+每次更換後：登入網站、打開任務管理，確認正常；有用 LINE 機器人的話傳一次「我的班表」。

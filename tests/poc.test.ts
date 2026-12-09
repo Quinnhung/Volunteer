@@ -1,3 +1,5 @@
+// Service account key parsing, the Google access token (JWT, cache); R33: the Phase 0 /api/dev/* endpoints and
+// /api/auth/line/diagnostics are gone (404 even with the old switch and token).
 import "./quiet-logs";
 import worker from "../worker/index";
 import { parseServiceAccount, getAccessToken } from "../worker/google-auth";
@@ -106,49 +108,22 @@ const toks = await Promise.all([getAccessToken(sa), getAccessToken(sa), getAcces
 await getAccessToken(sa);
 check("JWT signature/claims valid and 1 token fetch for 4 calls", toks.every(t => t === "tok") && tokenFetches === 1, { tokenFetches });
 
-// 3. gate
-check("disabled -> 404", (await call("GET", "/api/dev/firestore/health", { ...env, DEV_ENDPOINTS_ENABLED: "false" })).status === 404);
-check("wrong token -> 404", (await call("GET", "/api/dev/firestore/health", env, "Bearer " + "b".repeat(40))).status === 404);
-check("short token config -> 404", (await call("GET", "/api/dev/firestore/health", { ...env, DEV_API_TOKEN: "short" }, "Bearer short")).status === 404);
-check("no SA -> 500 SERVICE_ACCOUNT_INVALID", (await call("GET", "/api/dev/firestore/health", { ...env, GCP_SERVICE_ACCOUNT_JSON: undefined })).body?.error === "SERVICE_ACCOUNT_INVALID");
-check("LINE health route unaffected", (await call("GET", "/api/health")).body?.status === "ok");
-
-// 4. health
-const h = await call("GET", "/api/dev/firestore/health");
-check("health ok", h.status === 200 && h.body.ok === true && h.body.readBackAt === h.body.wroteAt, h.body);
-
-// 5. race under various settings, incl. injected aborts
-let maxSub = 0;
-for (const [rate, runs] of [[0, 20], [0.3, 20], [0.6, 20]] as const) {
-  abortRate = rate;
-  let passes = 0, errs = 0;
-  for (let i = 0; i < runs; i++) {
-    const cap = 1 + (i % 3), att = Math.max(cap + 1, 5);
-    const r = await call("POST", "/api/dev/firestore/race", env, "Bearer " + TOKEN, JSON.stringify({ capacity: cap, attempts: att }));
-    maxSub = Math.max(maxSub, r.subrequests);
-    const b = r.body;
-    // invariants must hold even when retries are exhausted
-    const regs = b.results.filter((x: any) => x.outcome === "registered").length;
-    if (!(b.checks.countMatchesDocs && b.checks.noDoubleRegistration && b.final.registeredCount <= cap && regs <= cap)) { check("invariant", false, b); }
-    if (b.pass) passes++; if (b.results.some((x: any) => x.outcome === "error")) errs++;
-  }
-  console.log(`abortRate=${rate}: pass ${passes}/${runs}, runs with error outcome ${errs}`);
-  if (rate === 0) check("race passes without injected aborts", passes === runs);
+// 3. R33 (D-074): the Phase 0 test endpoints are gone. Even with the old switch on and the right token, every
+//    /api/dev/* path (health, race, delete, bootstrap) is a plain 404 and touches nothing.
+const before = JSON.stringify([...store.entries()]);
+for (const [method, path, body] of [
+  ["GET", "/api/dev/firestore/health", undefined],
+  ["POST", "/api/dev/firestore/race", JSON.stringify({ capacity: 2, attempts: 5 })],
+  ["DELETE", "/api/dev/firestore/race/abc", undefined],
+  ["POST", "/api/dev/bootstrap-super-admin", undefined],
+] as const) {
+  const r = await call(method, path, env, "Bearer " + TOKEN, body);
+  check(`R33 ${method} ${path} -> 404 NOT_FOUND (switch on, valid token)`, r.status === 404 && r.body?.error === "NOT_FOUND" && r.subrequests === 0, r);
 }
-check("max subrequests per race request <= 50", maxSub <= 50, { maxSub });
-console.log("max subrequests observed:", maxSub);
-abortRate = 0;
-
-// 6. input validation + delete
-for (const bad of ['{"capacity":4}', '{"capacity":2,"attempts":6}', '{"capacity":2,"attempts":2}', '[1]', '{bad']) {
-  check("race rejects " + bad, (await call("POST", "/api/dev/firestore/race", env, "Bearer " + TOKEN, bad)).status === 400);
-}
-const r = await call("POST", "/api/dev/firestore/race", env, "Bearer " + TOKEN, "");
-const d = await call("DELETE", "/api/dev/firestore/race/" + r.body.shiftId);
-check("delete removes shift + registrations", d.body?.deleted === 3 && ![...store.keys()].some(k => k.includes(r.body.shiftId)), d.body);
-check("second delete reports 0", (await call("DELETE", "/api/dev/firestore/race/" + r.body.shiftId)).body?.deleted === 0);
-check("delete rejects bad id", (await call("DELETE", "/api/dev/firestore/race/..%2Fx")).status === 400);
-
-// 7. R05: bootstrap route gone even with a valid dev token
-check("R05 bootstrap route -> 404 with valid token", (await call("POST", "/api/dev/bootstrap-super-admin")).status === 404);
+check("R33 /api/dev/* wrote nothing to Firestore", JSON.stringify([...store.entries()]) === before);
+// the LINE setup check endpoint (booleans only) was removed with them
+check("R33 /api/auth/line/diagnostics -> 404", (await call("GET", "/api/auth/line/diagnostics")).status === 404);
+check("health route unaffected", (await call("GET", "/api/health")).body?.status === "ok");
+const source = (await import("node:fs")).readFileSync((await import("node:path")).join(process.cwd(), "worker", "index.ts"), "utf8");
+check("R33 index.ts no longer reads DEV_ENDPOINTS_ENABLED / DEV_API_TOKEN or imports dev-poc", !/DEV_ENDPOINTS_ENABLED|DEV_API_TOKEN|dev-poc/.test(source));
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nALL CHECKS PASSED");

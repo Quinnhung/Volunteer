@@ -11,14 +11,14 @@
 - **專案擁有者**：決策、各平台後台操作、上傳 Claude 提供的檔案到 `main` 的 `claude/`、合併 PR。
 - **Claude**：撰寫程式與文件，完成建置與全部模擬測試；提供每一輪的完整 prompt；審查 PR。
 - **小G**：依 Claude 的 prompt，用 GitHub Git Data API 把 `claude/Rxx-*` 檔案**依 blob SHA 原封不動**搬到功能分支、開 Draft PR、在 PR 回報。**不得改寫、重新輸入或格式化任何程式與文件**；不直接 commit 到 `main`；不合併 PR。
-- 每輪 prompt 會列出要刪除的上一輪 `claude/Rxx-*` 暫用檔；沒列出的不要刪。詳細規則見 `claude/README.md`。
+- 每輪的第二個 commit 會刪除 `claude/` 裡除了 `README.md` 以外的所有暫用檔（包含本輪上傳的），合併後 `main` 的 `claude/` 只剩 `README.md`；prompt 沒有要求時不要刪。詳細規則見 `claude/README.md`。
 
 ## 二、專案現況
 
 - Repository：`https://github.com/Quinnhung/Volunteer`，正式分支 `main`（Cloudflare Workers Builds 自動部署）。
 - 網站：`https://volunteer-flow-sync.q-7e3.workers.dev`
 - 技術：React + Vite + TypeScript；單一 Cloudflare Worker 提供網頁與 `/api/*`；LINE Login；Firestore（REST）；Google Drive／Sheets（超級管理員的 OAuth）。
-- V1 功能完成並經實測至 R20。R21 為封測準備：個資告知、Worker 記錄、測試移到 `tests/`、文件重整。R22 加入超級管理員的「網站設定」（準 SaaS：一個單位一套部署，名稱、配色、首頁、選單名稱與個資告知在後台修改）。R23 改善速度（網頁暫存、單筆更新、並行讀取、Workers KV 快取）。R24 加入超級管理員的系統紀錄試算表與 JSON 備份（每週日自動、手動分批），雲端硬碟分成照片、報表、系統紀錄與備份三個子資料夾。R25 為外部審查後的封測前小修（D-065）。R26 為只回覆的 LINE 機器人（D-066），R27 為志工名冊查個人排班與管理員清單緊湊化（D-068），R28 為 LINE 機器人指令擴充（D-069），R28-1 修正手機版面寬度，R29 為照片上傳改善（D-070），R30 為任務管理「待處理」區塊（D-071），R31 為超級管理員超額代排（D-072），R32 為新成員門禁開關與一次性邀請連結（D-073，門禁預設開放，全隊加入後關閉）。之後封測約一週，依 `docs/OPERATIONS.md` 的檢核表決定上線。
+- V1 功能完成並經實測至 R20。R21 為封測準備：個資告知、Worker 記錄、測試移到 `tests/`、文件重整。R22 加入超級管理員的「網站設定」（準 SaaS：一個單位一套部署，名稱、配色、首頁、選單名稱與個資告知在後台修改）。R23 改善速度（網頁暫存、單筆更新、並行讀取、Workers KV 快取）。R24 加入超級管理員的系統紀錄試算表與 JSON 備份（每週日自動、手動分批），雲端硬碟分成照片、報表、系統紀錄與備份三個子資料夾。R25 為外部審查後的封測前小修（D-065）。R26 為只回覆的 LINE 機器人（D-066），R27 為志工名冊查個人排班與管理員清單緊湊化（D-068），R28 為 LINE 機器人指令擴充（D-069），R28-1 修正手機版面寬度，R29 為照片上傳改善（D-070），R30 為任務管理「待處理」區塊（D-071），R31 為超級管理員超額代排（D-072），R32 為新成員門禁開關與一次性邀請連結（D-073，門禁預設開放，全隊加入後關閉），R33 為上線前整理（D-074：移除測試端點、任務清單查詢、套件更新、文件；暫不處理的已知限制記在 ROADMAP 第 2 節）。之後封測約一週，依 `docs/OPERATIONS.md` 的檢核表決定上線。
 
 ## 三、先讀這些文件
 
