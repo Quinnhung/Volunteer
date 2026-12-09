@@ -1,6 +1,6 @@
 # 操作手冊（OPERATIONS）
 
-- 更新日期：2026-12-09（R34）
+- 更新日期：2026-12-09（R35）
 - 給專案擁有者（超級管理員）與接手的開發者。各輪測試結果見 [TEST_RECORD](TEST_RECORD.md)；舊的 Phase 0 手冊原文在 [archive/PHASE0_RUNBOOK.md](archive/PHASE0_RUNBOOK.md)。
 - 截圖或貼到對話前，請先遮住所有 Secret、Token 與金鑰。
 
@@ -193,6 +193,7 @@ R33 起測試端點已移除（D-074）：`DEV_ENDPOINTS_ENABLED`、`DEV_API_TOK
 3. **Firebase 主控台** →「Firestore Database」→「資料」：點集合名稱 → 該欄上方的「⋮」→「刪除集合」→ 輸入集合 ID 確認。刪除：
    - `tasks`、`shifts`、`registrations`
    - `photoUploads`、`driveFolders`（與第 2 步同一次做）
+   - `photoStats`（照片摘要的狀態，只有一份文件；R35）。刪除後下一次打開照片清單會自動重新計算，並清掉封測期間的日期摘要。也可以直接一併刪除 `photoDays`、`photoUserDays`、`photoUsers`
    - `auditLogs`
    - 建議一併刪除：`driveUploadSessions`（封測的上傳工作階段）、`issueReportLimits`（問題回報次數計數）、`_poc_` 開頭的測試集合、`invites`（封測期間的邀請連結，R32）
    - `system` 集合裡的 `backupStatus` 文件（封測期間的備份紀錄；點文件 →「⋮」→「刪除文件」）。`system` 的其他文件保留
@@ -221,7 +222,7 @@ R33 起測試端點已移除（D-074）：`DEV_ENDPOINTS_ENABLED`、`DEV_API_TOK
 
 1. 先在網站處理：把他目前登記中或候補中的班次在名單上「取消登記」（直接刪資料庫的登記會讓班次人數不準）；在志工名冊「註銷志工資格」。
 2. Firebase 主控台找出他的 LINE sub：`volunteerApplications` 依 `realName` 篩選，文件 ID 就是 LINE sub。
-3. 刪除文件：`users/{sub}`、`volunteerApplications/{sub}`；`registrations`、`photoUploads`、`sessions`、`issueReports` 依 `volunteerSub`／`uploadedBy`／`userSub`／`reporterSub` 篩選後刪除。
+3. 刪除文件：`users/{sub}`、`volunteerApplications/{sub}`；`registrations`、`photoUploads`、`sessions`、`issueReports` 依 `volunteerSub`／`uploadedBy`／`userSub`／`reporterSub` 篩選後刪除。照片摘要（R35）：刪除 `photoUsers/{sub}`，以及 `photoUserDays` 裡 `sub` 等於他的文件；再刪除 `photoStats/summary`，下一次打開照片清單會重算日期的檔案數。
 4. 雲端硬碟刪除檔名結尾是他識別碼的照片與影片。
 5. 之後同步一次試算表與系統紀錄試算表，並按「立即備份」。舊的 JSON 備份檔仍含他的資料；自動、手動各只保留 4 份，最多約 4 週後全部被新的備份取代刪除。要立即刪除時，在「系統紀錄與備份」資料夾把舊的備份檔移到垃圾桶並清空（D-064）。
 
@@ -299,7 +300,7 @@ R23 起 Worker 用 KV 快取存取權杖與公開資料（D-062）。KV 只是�
 1. 還原一律以 JSON 備份檔為準；試算表的數字、時間已轉成方便閱讀的格式，不能用來還原。
 2. 先決定要用哪一份備份（看檔名的日期時間），從雲端硬碟下載，**不要修改檔案內容**。
 3. 檔案裡 `collections` 的每一筆是 `{ "id": 文件 ID, "fields": Firestore 原始欄位 }`，還原時寫回同名集合的同一個文件 ID；備份時間之後新增的文件不在檔案裡，要先決定保留或刪除。
-4. 備份不含 sessions（所有人需要重新登入）、systemIntegrations（雲端硬碟要重新連線）、issueReportLimits、driveUploadSessions。
+4. 備份不含 sessions（所有人需要重新登入）、systemIntegrations（雲端硬碟要重新連線）、issueReportLimits、driveUploadSessions，也不含照片摘要（photoDays、photoUserDays、photoUsers、photoStats，R35）：還原 photoUploads 後刪除 `photoStats/summary`，下一次打開照片清單會重建。
 5. 還原前先再手動備份一次目前的資料，以免還原錯了無法回頭。
 6. 還原後檢查：志工名冊、任務與班次的名額、我的班表、報表同步。
 

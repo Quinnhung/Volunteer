@@ -1,6 +1,6 @@
 # Firestore 資料模型（DATA_MODEL）
 
-- 更新日期：2026-12-08（R32）
+- 更新日期：2026-12-09（R35）
 - 本文件寫的是目前實際使用的集合與欄位。變更經過見 [DECISIONS](DECISIONS.md)。
 
 ## 1. 設計原則
@@ -27,6 +27,8 @@
 | `registrations` | 登記、候補、取消與出勤 |
 | `announcements` | 公告 |
 | `photoUploads` | 已上傳的照片與影片 |
+| `photoDays`、`photoUserDays`、`photoUsers` | 照片清單用的摘要：每個活動日期、每位上傳者每個日期、每位上傳者的檔案數與大小（R35，可由 photoUploads 重建） |
+| `photoStats` | 照片摘要的狀態（`summary`：版本與重建時間；不存在時下次打開清單會重建摘要，R35） |
 | `driveFolders` | 日期子資料夾對照 |
 | `driveUploadSessions` | 進行中的分段上傳工作階段 |
 | `sessions` | 網站 Session |
@@ -215,7 +217,24 @@ super_admin 只能在 Firebase 主控台建立或調整。admin 由 super_admin 
 | uploadedAt | timestamp | 上傳完成時間 |
 | status | string | completed（上傳完成才建立） |
 
-文件 ID 與 driveUploadSessions 的 uploadId 相同。不保存 OAuth Token 或公開下載連結。誤傳刪除時整份文件刪除（雲端檔案移到垃圾桶），刪除寫入 auditLogs（photo_delete）；清單回應不含 folderId 與 uploadedBy，管理員清單改為每個日期組一個資料夾連結（D-070）。
+文件 ID 與 driveUploadSessions 的 uploadId 相同。不保存 OAuth Token 或公開下載連結。誤傳刪除時整份文件刪除（雲端檔案移到垃圾桶），刪除寫入 auditLogs（photo_delete）；清單回應不含 folderId 與 uploadedBy，管理員清單改為每個日期一個資料夾連結（D-070）。上傳完成與刪除時，同一個 commit 一起增減 3.9a 的摘要（R35）。
+
+### 3.9a 照片摘要（R35，D-076）
+
+上傳完成時（建立 photoUploads 的同一個 commit）以 Firestore 的遞增（increment）加 1，誤傳刪除時減 1，不需要先讀取。清單只讀這些摘要；點開某個日期才讀那天的 photoUploads。
+
+| 集合／文件 ID | 欄位 | 說明 |
+|---|---|---|
+| `photoDays/{YYYY-MM-DD}` | date、count、bytes、videos、folderId、updatedAt | 該活動日期全部檔案的數量、總大小、影片數；folderId 為日期資料夾（管理員清單的「開啟雲端資料夾」） |
+| `photoUserDays/{sub}_{YYYY-MM-DD}` | sub、date、count、bytes、videos、folderId、updatedAt | 某位上傳者在該日期的檔案（「我上傳的檔案」與管理員選上傳者時的日期清單） |
+| `photoUsers/{sub}` | sub、name、code、count、bytes、videos、updatedAt | 某位上傳者的全部檔案；name、code 為最近一次上傳時的姓名與識別碼（管理員的上傳者選單） |
+| `photoStats/summary` | version（目前 1）、builtAt、files | 摘要已建立的紀錄 |
+
+- count 為 0（檔案都刪了）的摘要不顯示。
+- **重建**：`photoStats/summary` 不存在（R35 以前上傳的檔案、清空封測資料、還原備份後）時，下一次打開照片清單會讀 photoUploads（最多 5,000 筆）重新計算三種摘要、刪除已經沒有檔案的摘要，最後寫入 `photoStats/summary`。要重算時刪除這份文件即可。
+- 已知限制：重建正好和某個檔案上傳完成同時發生時，那個檔案可能少算一次；刪除 `photoStats/summary` 重建即可修正。
+- 這四個集合不放進 JSON 備份（都可以由 photoUploads 重建）。
+- 管理員選上傳者時用 LINE sub 的 SHA-256 前 16 碼當代號（`uploaderKey`），清單回應不含 LINE sub。
 
 ### 3.10 driveFolders/{date}
 
@@ -410,14 +429,15 @@ Channel secret 與 access token 不在這裡（只在 Cloudflare 祕密）。這
 - registrations：volunteerSub、shiftId、taskId（含 IN）、attendance（= present）
 - volunteers：status、volunteerCode（檢查重複）
 - announcements：status（= published）
-- photoUploads：uploadedBy（我上傳的檔案）；管理員清單不加條件，只讀列表需要的欄位
+- photoUploads（R35）：date（管理員看某一天）；date＋uploadedBy 兩個等號條件（我上傳的檔案的某一天；Firestore 可合併單欄位索引，萬一要求複合索引就改為只用 date 再在 Worker 篩選）；只讀列表需要的欄位
+- photoUserDays：sub（我的日期、管理員選上傳者）；photoDays、photoUsers：不加條件（每個日期、每位上傳者各一份，數量小）
 - issueReports：不加條件
 - privacyNotices：不加條件（最多 100 筆，在 Worker 內依序號排序）
 - invites：不加條件（R32）；受邀志工送出申請時由 users 的 inviteHash 直接讀邀請文件，不用查詢
-- 報表同步與志工名冊會讀整個 tasks、shifts、registrations、volunteers、photoUploads 集合
+- 報表同步與志工名冊會讀整個 tasks、shifts、registrations、volunteers、photoUploads 集合；照片摘要重建時讀整個 photoUploads 與三種摘要集合（只在 photoStats/summary 不存在時）
 - R24 備份依文件名稱（`__name__`）排序、每頁 1,000 筆分頁讀取各集合；系統紀錄試算表讀各集合全部，以及 auditLogs 的 createdAt（大於等於 12 個月前）
 
-日後若需要多欄位條件或排序，再依 Firestore 錯誤訊息建立複合索引。資料量變大時（例如 photoUploads 超過 5,000 筆），改為依月份等條件分段查詢。
+日後若需要多欄位條件或排序，再依 Firestore 錯誤訊息建立複合索引。照片清單已改為讀摘要與單一日期（R35）；報表同步、名冊等其他整個集合的讀取見 ROADMAP 第 2 節。
 
 ## 5. 交易與一致性
 

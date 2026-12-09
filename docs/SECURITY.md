@@ -1,6 +1,6 @@
 # 安全與權限規範（SECURITY）
 
-- 更新日期：2026-12-09（R33）
+- 更新日期：2026-12-09（R35）
 - 本文件寫的是目前實作的安全規則。新功能必須符合本文件；要改規則時先在 [DECISIONS](DECISIONS.md) 記錄。
 
 ## 1. 原則
@@ -54,7 +54,7 @@
 
 - 前端不直接讀寫 Firestore；Security Rules 全部拒絕。Worker 服務帳號只有 `roles/datastore.user`，金鑰只在 Cloudflare Secret。
 - 不接受前端指定的 role、isAdmin、approved、registeredCount 等敏感值。
-- ID 與查詢參數以格式白名單檢查，不合格的值直接忽略或拒絕；列表 API 有筆數上限（上傳清單每次最多 500 筆）。
+- ID 與查詢參數以格式白名單檢查，不合格的值直接忽略或拒絕；列表 API 有筆數上限（上傳清單每次讀一個日期，最多 1,000 筆；日期格式不符回 400 INVALID_DATE）。
 - 錯誤回應只回大寫錯誤代碼（例如 SHIFT_FULL），不回資料庫路徑、Token 或內部設定；未預期的例外回 `500 INTERNAL_ERROR`。
 - 名額相關寫入一律在 transaction 中完成；管理員修改以 Firestore `updateTime` 作為前置條件。
 - LINE sub 與真實姓名只提供給有權限的管理員介面；問題回報者與照片上傳者的 LINE sub 不回傳前端。
@@ -80,6 +80,7 @@
 - Drive 上傳工作階段網址以 AES-256-GCM 加密保存（與 Refresh Token 使用不同的 AAD），不傳給瀏覽器。
 - 上傳前檢查檔案大小、類型與檔頭，不只相信瀏覽器提供的 MIME type；上傳工作階段只有建立者本人可續傳與取消。
 - 刪除上傳的檔案（DELETE /api/photos/files/{id}，CSRF＋同源）：志工只能刪自己的、且在上傳後 24 小時內（時間以伺服器記錄的上傳完成時間計算）；別人的檔案對志工一律回 404，不透露是否存在。管理員可刪任何檔案。雲端檔案只移到垃圾桶不永久刪除，寫入 auditLogs（photo_delete）。建立日期資料夾（POST /api/photos/folders）的權限與上傳相同。
+- 照片清單（R35）：`GET /api/photos/mine`（我的日期摘要）與 `/api/photos/mine/day?date=`（我某一天的檔案）限可上傳的人，只回自己的；`GET /api/admin/photos`（全部日期與上傳者）與 `/api/admin/photos/day?date=&uploader=` 限管理員。上傳者以 LINE sub 雜湊後的 16 碼代號（uploaderKey）表示，回應不含 LINE sub、Drive 資料夾 ID 或上傳工作階段網址。
 - 超額代排（R31，D-072）：POST /api/admin/shifts/{id}/assign 帶 allowOverCapacity 時，後端檢查呼叫者為超級管理員，否則回 403 OVER_CAPACITY_SUPER_ONLY；名額檢查與計數更新都在同一個 Firestore 交易中，同時多筆超額代排不會算錯。超額期間遞補由後端拒絕（OVER_CAPACITY）。每次超額代排寫 auditLogs（registration_assign_over）。
 - Drive 檔名與檔案說明只寫姓名、識別碼與原始檔名，不寫 LINE sub。
 - 試算表寫入使用 USER_ENTERED，以 `=`、`+`、`-`、`@` 開頭的文字前面加單引號，避免被當成公式。試算表在超級管理員的雲端硬碟，其他人需手動共用。

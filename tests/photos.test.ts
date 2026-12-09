@@ -31,6 +31,8 @@ let folderCreateDelay = 0;
 const leaks: string[] = [];
 let commitHook: (() => Promise<void>) | null = null;
 const queries: any[] = [];
+// R35: every query (any collection), to see which collections a list reads
+const allQueries: Array<{ coll: string; q: any }> = [];
 
 (globalThis as any).fetch = async (input: any, init: any = {}) => {
   const url = String(input); const method = init.method ?? "GET"; const headers = new Headers(init.headers);
@@ -85,6 +87,7 @@ const queries: any[] = [];
       .filter(([, d]) => filters.every((f: any) => (d.fields[f.field.fieldPath]?.stringValue ?? d.fields[f.field.fieldPath]?.timestampValue) === (f.value.stringValue ?? f.value.timestampValue)))
       .slice(0, q.limit ?? 1e9);
     if (coll === "photoUploads") queries.push(q);
+    allQueries.push({ coll, q });
     // R15: honour field projection, so a field missing from select would really be missing
     const project = (f: any) => q.select ? Object.fromEntries(Object.entries(f).filter(([k]) => q.select.fields.some((x: any) => x.fieldPath === k))) : f;
     return res(200, docs.length ? docs.map(([p, d]) => ({ document: { name: PREFIX + p, fields: project(d.fields) }, readTime: "t" })) : [{ readTime: "t" }]);
@@ -97,7 +100,9 @@ const queries: any[] = [];
       if (w.currentDocument?.exists === true && !store.has(p)) return err(404, "NOT_FOUND"); }
     for (const w of body.writes) { if (w.delete) { store.delete(w.delete.slice(PREFIX.length)); continue; }
       const p = w.update.name.slice(PREFIX.length); const cur = store.get(p);
-      store.set(p, { fields: w.updateMask ? { ...(cur?.fields ?? {}), ...w.update.fields } : w.update.fields, v: (cur?.v ?? 0) + 1 }); }
+      store.set(p, { fields: w.updateMask ? { ...(cur?.fields ?? {}), ...w.update.fields } : w.update.fields, v: (cur?.v ?? 0) + 1 });
+      // R35: increments (photo summaries)
+      for (const t of w.updateTransforms ?? []) { const f = store.get(p)!.fields; f[t.fieldPath] = { integerValue: String(Number(f[t.fieldPath]?.integerValue ?? 0) + Number(t.increment.integerValue)) }; } }
     return res(200, {});
   }
   if (url.startsWith(BASE + "/")) { const rest = decodeURIComponent(url.slice(BASE.length + 1).split("?")[0]);
@@ -296,20 +301,29 @@ check("other volunteer cannot touch someone else's upload -> 404", (await get(bv
 const longName = "長".repeat(196) + ".jpg";
 const rl = await create(longName, 100, today, ckV, csV); const bl = await rl.json() as any;
 check("long name trimmed to 200 chars keeping code and extension", rl.status === 201 && Array.from(bl.fileName as string).length === 200 && (bl.fileName as string).endsWith("_V012.jpg"), Array.from(bl.fileName ?? "").length);
+// R35: the lists read date summaries; the files of a date are read when it is opened
 const mineV = await (await call("GET", "/api/photos/mine", { Cookie: ckV })).json() as any;
-check("my list: only own completed uploads, code, Drive ready, no Drive ids", mineV.items.length === 1 && mineV.items[0].fileName === "IMG_0001_V012.JPG" &&
-  mineV.uploaderCode === "V012" && mineV.driveConnected === true && mineV.items[0].fileUrl === undefined && !JSON.stringify(mineV).includes("file-sess"), mineV);
-check("my list for volunteer with nothing done -> empty, code 9E8D", await (async () => { const m = await (await call("GET", "/api/photos/mine", { Cookie: ckW })).json() as any; return m.items.length === 0 && m.uploaderCode === "9E8D"; })());
-check("my list: non-volunteer -> 403, no login -> 401", (await call("GET", "/api/photos/mine", { Cookie: ckN })).status === 403 && (await call("GET", "/api/photos/mine")).status === 401);
-check("admin list: volunteer -> 403", (await call("GET", "/api/admin/photos", { Cookie: ckV })).status === 403);
+const dayV = await (await call("GET", "/api/photos/mine/day?date=" + today, { Cookie: ckV })).json() as any;
+check("my list: one date with my one completed upload, code, Drive ready", mineV.days.length === 1 && mineV.days[0].date === today && mineV.days[0].count === 1 && mineV.all === 1 &&
+  mineV.uploaderCode === "V012" && mineV.driveConnected === true, mineV);
+check("my files of that date: only own completed uploads, no Drive ids or LINE id", dayV.items.length === 1 && dayV.items[0].fileName === "IMG_0001_V012.JPG" && dayV.items[0].fileUrl === undefined &&
+  !JSON.stringify(dayV).includes("file-sess") && !JSON.stringify(dayV).includes(V), dayV);
+check("my list for volunteer with nothing done -> no dates, code 9E8D", await (async () => { const m = await (await call("GET", "/api/photos/mine", { Cookie: ckW })).json() as any; return m.days.length === 0 && m.all === 0 && m.uploaderCode === "9E8D"; })());
+check("my list and my date: non-volunteer -> 403, no login -> 401", (await call("GET", "/api/photos/mine", { Cookie: ckN })).status === 403 && (await call("GET", "/api/photos/mine")).status === 401 &&
+  (await call("GET", "/api/photos/mine/day?date=" + today, { Cookie: ckN })).status === 403);
+check("admin list and admin date: volunteer -> 403", (await call("GET", "/api/admin/photos", { Cookie: ckV })).status === 403 && (await call("GET", "/api/admin/photos/day?date=" + today, { Cookie: ckV })).status === 403);
 const allC = await (await call("GET", "/api/admin/photos", { Cookie: ckC })).json() as any;
-const vRow = allC.items.find((i: any) => i.fileName === "IMG_0001_V012.JPG");
-check("admin list: everyone's uploads with uploader name/code and Drive link", allC.items.length >= 3 && vRow?.uploaderName === "王小明" && vRow?.uploaderCode === "V012" &&
-  vRow?.fileUrl?.startsWith("https://drive.google.com/file/d/") && allC.items.some((i: any) => i.uploaderCode === "AAAA"), allC.items.map((i: any) => [i.fileName, i.uploaderCode]));
-check("admin list date filter", (await (await call("GET", "/api/admin/photos?date=2020-01-01", { Cookie: ckC })).json() as any).items.length === 0);
-check("photo lists: POST -> 405", (await call("POST", "/api/photos/mine", { Cookie: ckV })).status === 405);
+const dayC = await (await call("GET", "/api/admin/photos/day?date=" + today, { Cookie: ckC })).json() as any;
+const vRow = dayC.items.find((i: any) => i.fileName === "IMG_0001_V012.JPG");
+check("admin list: everyone's dates and the uploaders (name and code)", allC.all >= 3 && allC.days.some((d: any) => d.date === today) &&
+  allC.uploaders.some((u: any) => u.code === "V012" && u.name === "王小明") && allC.uploaders.some((u: any) => u.code === "AAAA"), allC);
+check("admin files of a date: uploader name/code and Drive link", vRow?.uploaderName === "王小明" && vRow?.uploaderCode === "V012" &&
+  vRow?.fileUrl?.startsWith("https://drive.google.com/file/d/") && dayC.items.some((i: any) => i.uploaderCode === "AAAA"), dayC.items.map((i: any) => [i.fileName, i.uploaderCode]));
+check("date lists: bad or missing date -> 400 INVALID_DATE", (await call("GET", "/api/admin/photos/day?date=2026-1", { Cookie: ckC })).status === 400 &&
+  (await call("GET", "/api/photos/mine/day", { Cookie: ckV })).status === 400);
+check("photo lists: POST -> 405", (await call("POST", "/api/photos/mine", { Cookie: ckV })).status === 405 && (await call("POST", "/api/admin/photos/day?date=" + today, { Cookie: ckC })).status === 405);
 
-// ---------- R15: search, filters and paging for upload lists ----------
+// ---------- R35 (replaces the R15 server-side search): summaries rebuilt from upload records, files of one date ----------
 const ts = (iso: string) => ({ timestampValue: iso });
 function seed(id: string, f: { by: string; name: string; orig?: string; kind?: string; size?: number; date: string; at: string; uname?: string; code?: string }) {
   store.set("photoUploads/" + id, { v: 1, fields: {
@@ -317,7 +331,7 @@ function seed(id: string, f: { by: string; name: string; orig?: string; kind?: s
     sizeBytes: { integerValue: String(f.size ?? 1000) }, date: { stringValue: f.date }, uploadedAt: ts(f.at), uploaderName: { stringValue: f.uname ?? "" },
     uploaderCode: { stringValue: f.code ?? "" }, driveFileId: { stringValue: "drv-" + id }, status: { stringValue: "completed" }, mimeType: { stringValue: "image/jpeg" } } });
 }
-for (const [k] of [...store.entries()].filter(([p]) => p.startsWith("photoUploads/"))) store.delete(k);
+for (const [k] of [...store.entries()].filter(([p]) => /^(photoUploads|photoDays|photoUserDays|photoUsers|photoStats)\//.test(p))) store.delete(k);
 // V: 70 uploads over Nov/Dec (photos and videos); W: 5 uploads; one upload by V under an old code / name
 for (let i = 0; i < 70; i++) {
   const day = i < 40 ? "2026-12-0" + (1 + (i % 3)) : "2026-11-2" + (i % 2);
@@ -328,48 +342,41 @@ for (let i = 0; i < 5; i++) seed("w" + i, { by: W, name: "beach_" + i + "_9E8D.j
 seed("old", { by: V, name: "old_X1.jpg", date: "2026-10-05", at: "2026-10-05T00:00:00Z", uname: "王小明舊名", code: "X1" });
 const mineQ = async (qs: string, ck = ckV) => (await (await call("GET", "/api/photos/mine" + qs, { Cookie: ck })).json()) as any;
 const allQ = async (qs: string) => (await (await call("GET", "/api/admin/photos" + qs, { Cookie: ckC })).json()) as any;
-queries.length = 0;
+const keys = (prefix: string) => [...store.keys()].filter(k => k.startsWith(prefix));
 let m = await mineQ("");
-// R29: newest activity date first (12/3), then newest upload
-check("R15 my list: first 30 (newest date, then newest), total/all 71, only own", m.items.length === 30 && m.total === 71 && m.all === 71 && m.items[0].fileName === "IMG_38_V012.JPG" &&
-  m.items.every((i: any) => !i.fileName.includes("9E8D")), { n: m.items.length, total: m.total, all: m.all, first: m.items[0]?.fileName });
-check("R15 my list query: uploadedBy filter + field projection (no Drive ids / owner)", queries.length === 1 && queries[0].where?.fieldFilter?.field?.fieldPath === "uploadedBy" &&
-  JSON.stringify(queries[0].select.fields.map((x: any) => x.fieldPath).sort()) === JSON.stringify(["date", "fileName", "kind", "originalFileName", "sizeBytes", "uploadedAt"]), queries[0]);
-check("R15 my list date choices: each date with count, newest first", JSON.stringify(m.dates) === JSON.stringify([
-  { date: "2026-12-03", count: 13 }, { date: "2026-12-02", count: 13 }, { date: "2026-12-01", count: 14 }, { date: "2026-11-21", count: 15 }, { date: "2026-11-20", count: 15 }, { date: "2026-10-05", count: 1 }]), m.dates);
-check("R15 show more: limit=60 -> 60; limit capped at 500; bad limit -> 30", (await mineQ("?limit=60")).items.length === 60 && (await mineQ("?limit=99999")).items.length === 71 &&
-  (await mineQ("?limit=0")).items.length === 30 && (await mineQ("?limit=abc")).items.length === 30);
-m = await mineQ("?date=2026-12-02");
-check("R15 filter by day", m.total === 13 && m.all === 71 && m.items.every((i: any) => i.date === "2026-12-02"), { total: m.total });
-m = await mineQ("?date=2026-11&limit=100");
-check("R15 filter by whole month", m.total === 30 && m.items.every((i: any) => i.date.startsWith("2026-11-")), { total: m.total });
-m = await mineQ("?kind=video&limit=100");
-check("R15 filter videos only", m.total === 7 && m.items.every((i: any) => i.kind === "video"), { total: m.total });
-m = await mineQ("?kind=photo&date=2026-12&limit=100");
-check("R15 photos in December", m.total === 36 && m.items.every((i: any) => i.kind === "photo" && i.date.startsWith("2026-12-")), { total: m.total });
-m = await mineQ("?q=" + encodeURIComponent("img_5"));
-check("R15 search is case-insensitive on file name (IMG_5, IMG_5x)", m.total === 10 && m.items.every((i: any) => /^IMG_5/.test(i.fileName)), m.items.map((i: any) => i.fileName));
-m = await mineQ("?q=clip_10.mov");
-check("R15 search matches original file name too", m.total === 1 && m.items[0].fileName === "Clip_10_V012.MOV", m.items);
-check("R15 my list: uploader name not searchable for volunteers (own files only)", (await mineQ("?q=" + encodeURIComponent("林阿美"))).total === 0);
-check("R15 bad filters ignored: date=2026-1, kind=x, very long q trimmed", (await mineQ("?date=2026-1&kind=x")).total === 71 &&
-  (await call("GET", "/api/photos/mine?q=" + "a".repeat(5000), { Cookie: ckV })).status === 200);
-check("R15 other volunteer's list unaffected", (await mineQ("", ckW)).total === 5);
-queries.length = 0;
+const state = store.get("photoStats/summary")?.fields;
+check("R35 no summaries yet (uploads made before R35) -> rebuilt from the upload records, state recorded", state?.version?.integerValue === "1" && state?.files?.integerValue === "76" &&
+  keys("photoDays/").length === 6 && keys("photoUserDays/").length === 7 && keys("photoUsers/").length === 2, { state, d: keys("photoDays/") });
+check("R35 my dates: newest first, count, size and videos per date; total 71; only own", JSON.stringify(m.days.map((d: any) => [d.date, d.count, d.videos])) === JSON.stringify([
+  ["2026-12-03", 13, 1], ["2026-12-02", 13, 1], ["2026-12-01", 14, 2], ["2026-11-21", 15, 0], ["2026-11-20", 15, 3], ["2026-10-05", 1, 0]]) && m.all === 71 && m.bytes === 71000 &&
+  m.days.every((d: any) => !("folderUrl" in d)), m.days);
+allQueries.length = 0;
+m = await mineQ("");
+check("R35 my list afterwards reads only my date summaries (one query by sub), not the upload records", allQueries.length === 1 && allQueries[0].coll === "photoUserDays" &&
+  allQueries[0].q.where?.fieldFilter?.field?.fieldPath === "sub" && allQueries[0].q.where.fieldFilter.value.stringValue === V && m.all === 71, allQueries.map(x => x.coll));
+allQueries.length = 0;
+let d = await (await call("GET", "/api/photos/mine/day?date=2026-12-02", { Cookie: ckV })).json() as any;
+const dq = allQueries[0]?.q;
+check("R35 my files of one date: 13, newest first, only own", d.date === "2026-12-02" && d.items.length === 13 && d.items[0].fileName === "IMG_37_V012.JPG" &&
+  d.items.every((i: any) => i.date === "2026-12-02" && i.fileName.endsWith("V012.JPG") || i.fileName.endsWith("V012.MOV")), d.items.map((i: any) => i.fileName));
+check("R35 my date query: date and uploadedBy (two equality filters, no composite index), no Drive ids in the projection", allQueries.length === 1 &&
+  JSON.stringify(dq.where.compositeFilter.filters.map((f: any) => f.fieldFilter.field.fieldPath)) === JSON.stringify(["date", "uploadedBy"]) &&
+  !dq.select.fields.some((x: any) => ["driveFileId", "folderId"].includes(x.fieldPath)), dq);
+check("R35 other volunteer: own dates and files only", (await mineQ("", ckW)).all === 5 &&
+  ((await (await call("GET", "/api/photos/mine/day?date=2026-12-02", { Cookie: ckW })).json()) as any).items.every((i: any) => i.fileName.startsWith("beach_")));
+allQueries.length = 0;
 let a = await allQ("");
-check("R15 admin list: first 30 of 76 (newest date first), uploader choices (stroke order)", a.items.length === 30 && a.total === 76 && a.all === 76 && a.items[0].fileName === "IMG_38_V012.JPG" &&
-  JSON.stringify(a.uploaders) === JSON.stringify([{ code: "V012", name: "王小明", count: 70 }, { code: "X1", name: "王小明舊名", count: 1 }, { code: "9E8D", name: "林阿美", count: 5 }]), { n: a.items.length, total: a.total, up: a.uploaders, first: a.items[0]?.fileName });
-check("R15 admin query: no where (single-field only), projection includes uploader + Drive id", queries.length === 1 && !queries[0].where &&
-  ["uploaderName", "uploaderCode", "driveFileId"].every(f => queries[0].select.fields.some((x: any) => x.fieldPath === f)), queries[0]);
-check("R15 admin list keeps Drive link and never sends LINE ids", a.items.every((i: any) => i.fileUrl?.startsWith("https://drive.google.com/file/d/drv-")) &&
-  !JSON.stringify(a).includes(V) && !JSON.stringify(a).includes(W));
-a = await allQ("?uploader=9e8d");
-check("R15 admin filter by uploader code (case-insensitive)", a.total === 5 && a.items.every((i: any) => i.uploaderCode === "9E8D"), { total: a.total });
-a = await allQ("?q=" + encodeURIComponent("林阿美"));
-check("R15 admin search by uploader name", a.total === 5);
-a = await allQ("?q=v012&kind=video&date=2026-12");
-check("R15 admin search by code + video + month", a.total === 4 && a.items.every((i: any) => i.kind === "video" && i.uploaderCode === "V012" && i.date.startsWith("2026-12")), { total: a.total });
-a = await allQ("?uploader=" + encodeURIComponent("X1\"><"));
-check("R15 admin invalid uploader value ignored", a.total === 76);
-check("R15 old ?date= links still work", (await allQ("?date=2026-12-02")).total === 18);
+const keyW = a.uploaders?.find((u: any) => u.code === "9E8D")?.key;
+check("R35 admin: every date (12/2 has 18), total 76, uploaders by latest name and code (stroke order)", a.all === 76 && a.days.length === 6 && a.days.find((x: any) => x.date === "2026-12-02")?.count === 18 &&
+  JSON.stringify(a.uploaders.map((u: any) => [u.name, u.code, u.count])) === JSON.stringify([["王小明", "V012", 71], ["林阿美", "9E8D", 5]]), { days: a.days, up: a.uploaders });
+check("R35 admin list reads the date and uploader summaries, not the upload records", allQueries.map(x => x.coll).sort().join() === "photoDays,photoUsers", allQueries.map(x => x.coll));
+check("R35 admin: uploaders are chosen by a key, never by LINE ID", a.uploaders.every((u: any) => /^[0-9a-f]{16}$/.test(u.key)) && !JSON.stringify(a).includes(V) && !JSON.stringify(a).includes(W));
+a = await allQ("?uploader=" + keyW);
+check("R35 admin: one uploader -> only that person's dates", JSON.stringify(a.days.map((x: any) => [x.date, x.count])) === JSON.stringify([["2026-12-02", 5]]) && a.all === 5, a.days);
+check("R35 admin: unknown or malformed uploader key -> no dates", (await allQ("?uploader=0123456789abcdef")).days.length === 0 && (await allQ("?uploader=" + encodeURIComponent("X1\"><"))).days.length === 0);
+d = await (await call("GET", "/api/admin/photos/day?date=2026-12-02", { Cookie: ckC })).json() as any;
+check("R35 admin files of one date: 18, everyone's, Drive links, no folder IDs or LINE ids", d.items.length === 18 && d.items.every((i: any) => i.fileUrl?.startsWith("https://drive.google.com/file/d/drv-") && !("folderId" in i)) &&
+  !JSON.stringify(d).includes(V) && !JSON.stringify(d).includes(W), d.items.length);
+d = await (await call("GET", "/api/admin/photos/day?date=2026-12-02&uploader=" + keyW, { Cookie: ckC })).json() as any;
+check("R35 admin files of one date for one uploader", d.items.length === 5 && d.items.every((i: any) => i.uploaderCode === "9E8D" && i.uploaderName === "林阿美"), d.items.length);
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nALL CHECKS PASSED");

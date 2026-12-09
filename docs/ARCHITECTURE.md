@@ -1,6 +1,6 @@
 # 系統架構（ARCHITECTURE）
 
-- 更新日期：2026-12-09（R34）
+- 更新日期：2026-12-09（R35）
 
 ## 1. 架構
 
@@ -51,7 +51,7 @@ Cloudflare Worker  volunteer-flow-sync
 | `scheduling.ts` | 任務、班次、彈性時段、登記、候補、遞補、代排、出勤、封存 |
 | `announcements.ts`、`html.ts` | 公告與 HTML 白名單清理 |
 | `issues.ts` | 問題回報與次數限制 |
-| `drive.ts`、`photos.ts` | 雲端硬碟連線、照片上傳（先建日期資料夾）、清單（依日期分組）、誤傳刪除 |
+| `drive.ts`、`photos.ts` | 雲端硬碟連線、照片上傳（先建日期資料夾）、清單（日期摘要＋點開才讀那一天，R35）、誤傳刪除 |
 | `sheets.ts` | 試算表同步 |
 | `line-bot.ts` | LINE 機器人 webhook、指令解析（中文與英文別名）、群組綁定、Flex Message 卡片、管理員 /待辦 與 /查志工、超級管理員狀態面板（R26、R28）；查詢沿用 `scheduling.ts`、`announcements.ts`、`backup.ts` 的同一套計算 |
 | `backup.ts` | 系統紀錄試算表、JSON 備份（手動分批、每週排程）（R24） |
@@ -65,6 +65,7 @@ Cloudflare Worker  volunteer-flow-sync
 - **登入**：Worker 產生 state、nonce、PKCE，導向 LINE；callback 驗證後建立 Session（Firestore 只存雜湊），Cookie 為 `__Host-vfs_session`。角色每次請求重新從 Firestore 判斷。R32：邀請連結的隨機碼放在同一個簽章 Cookie 經過 LINE；callback 一次讀取門禁、此人的管理員／志工／申請文件與邀請，門禁關閉且不是成員又沒有可用邀請時不建立 Session；綁定或使用邀請與建立 Session 在同一次寫入（`invites.ts` 的 decideLogin）。
 - **登記**：Firestore transaction 讀取班次、任務、登記與志工文件，檢查後一起寫入；衝突自動重試最多 4 次。彈性時段另讀取同任務所有時段檢查合計名額。
 - **照片上傳**：瀏覽器以 8 MiB 分段送到 Worker，Worker 用超級管理員的 OAuth 轉送到 Drive Resumable Upload；上傳工作階段網址加密存在 Firestore，不給瀏覽器。中斷後瀏覽器以 localStorage 記住的 uploadId 續傳。
+- **照片清單**（R35，D-076）：上傳完成與刪除時，同一個 commit 以遞增更新三種摘要（每個日期、每位上傳者每個日期、每位上傳者）；清單只讀摘要，點開日期才讀那一天的上傳紀錄。摘要狀態文件不存在時，下一次打開清單由 photoUploads 重建。
 - **報表**：管理員按同步，Worker 讀取 Firestore，用同一個 Drive 授權寫入「報表」資料夾裡的試算表。
 - **備份**（R24）：Cloudflare 每週日凌晨 3 點（台灣時間）呼叫 Worker 的 `scheduled`，讀取各集合並存一個 JSON 檔到「系統紀錄與備份」資料夾；手動備份由網頁一頁一頁請 Worker 讀取，最後一次存檔。雲端硬碟主資料夾底下有「照片」「報表」「系統紀錄與備份」三個子資料夾（D-063）。
 
