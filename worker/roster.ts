@@ -3,6 +3,7 @@ import type { FirestoreContext } from "./firestore";
 import { FirestoreError, batchGet, commit, fromFields, getDocument, runQuery, toFields } from "./firestore";
 import { getFirestoreContext } from "./gcp";
 import { auditWrite, checkWrite, cleanText, docName, fail, getCaller, json, readJson } from "./access";
+import { keyHash, kvDelete, kvGetJson, kvPutJson } from "./kv";
 
 // R13 (2026-12-04): volunteer roster for admins — list all approved volunteers with service totals,
 // suspend / restore, and correct the real name. Any admin (admin or super_admin) may use it.
@@ -30,10 +31,40 @@ export async function serviceTotals(ctx: FirestoreContext): Promise<Map<string, 
   return totals;
 }
 
-async function listRoster(ctx: FirestoreContext, selfSub: string): Promise<Response> {
-  const [volunteers, totals] = await Promise.all([
+// R36 (D-077): the totals above read every present registration, a number that only grows. They are kept in Workers KV
+// for 10 minutes ("roster-totals:v1"; keyed by a hash of the LINE ID, never the ID itself) and cleared when an admin
+// marks attendance or cancels a sign-up (scheduling.ts). KV may take up to a minute to show the clearing in other
+// Cloudflare locations; without KV (or when its daily write limit is reached) the totals are read every time, as before.
+const TOTALS_KEY = "roster-totals:v1";
+const TOTALS_TTL_SECONDS = 600;
+type CachedTotals = Record<string, [number, number]>;
+const totalsKey = (sub: string) => keyHash("roster-sub:" + sub);
+
+export async function forgetServiceTotals(env: Env): Promise<void> {
+  await kvDelete(env, TOTALS_KEY);
+}
+
+async function rosterTotals(env: Env, ctx: FirestoreContext): Promise<(sub: string) => Promise<{ count: number; hours: number }>> {
+  const cached = await kvGetJson<CachedTotals>(env, TOTALS_KEY);
+  if (cached && typeof cached === "object") {
+    return async (sub) => {
+      const item = cached[await totalsKey(sub)];
+      return Array.isArray(item) && typeof item[0] === "number" && typeof item[1] === "number" ? { count: item[0], hours: item[1] } : { count: 0, hours: 0 };
+    };
+  }
+  const totals = await serviceTotals(ctx);
+  if (env.VFS_CACHE) {
+    const value: CachedTotals = {};
+    for (const [sub, item] of totals) value[await totalsKey(sub)] = [item.count, item.hours];
+    await kvPutJson(env, TOTALS_KEY, value, TOTALS_TTL_SECONDS);
+  }
+  return async (sub) => totals.get(sub) ?? { count: 0, hours: 0 };
+}
+
+async function listRoster(env: Env, ctx: FirestoreContext, selfSub: string): Promise<Response> {
+  const [volunteers, totalOf] = await Promise.all([
     runQuery(ctx, "volunteers", { limit: 5000 }),
-    serviceTotals(ctx),
+    rosterTotals(env, ctx),
   ]);
   // R18: users (LINE name, last login) and admins (to protect super admins) for every volunteer
   const paths = volunteers.flatMap((doc) => ["users/" + doc.id, "admins/" + doc.id]);
@@ -42,10 +73,11 @@ async function listRoster(ctx: FirestoreContext, selfSub: string): Promise<Respo
     const docs = await batchGet(ctx, paths.slice(i, i + 100));
     for (const [path, doc] of docs) if (doc.exists) users.set(path, fromFields(doc.fields));
   }
-  const items = volunteers.map((doc) => {
+  const totals = await Promise.all(volunteers.map((doc) => totalOf(doc.id)));
+  const items = volunteers.map((doc, index) => {
     const v = fromFields(doc.fields);
     const user = users.get("users/" + doc.id) ?? {};
-    const total = totals.get(doc.id) ?? { count: 0, hours: 0 };
+    const total = totals[index];
     return {
       id: doc.id,
       realName: str(v.realName),
@@ -160,7 +192,7 @@ export async function handleRosterRequest(request: Request, env: Env, url: URL):
     const caller = await getCaller(request, env, ctx);
     if (!caller) return fail("LOGIN_REQUIRED", 401);
     if (!caller.adminRole) return fail("FORBIDDEN", 403);
-    if (isList) return await listRoster(ctx, caller.userSub);
+    if (isList) return await listRoster(env, ctx, caller.userSub);
     const blocked = await checkWrite(request, env, url, caller);
     if (blocked) return blocked;
     const body = await readJson(request);

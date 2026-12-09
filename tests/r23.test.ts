@@ -272,7 +272,7 @@ check("task list: a small task carries all its shifts (complete), same as the sh
 check("task list: a bigger task carries its first 6 shifts, cancelled left out, not complete", t2.shiftPreview?.complete === false && t2.shiftPreview.items.length === 6 &&
   !t2.shiftPreview.items.some((s: any) => s.id === firstT2.id) && t2.shiftPreview.items.every((s: any, i: number, a: any[]) => i === 0 || Date.parse(a[i - 1].startAt) <= Date.parse(s.startAt)));
 await callJ(post(ADM, `/api/admin/tasks/${T1}`, { status: "closed" }));
-check("task list: archived task has no preview", (await callJ(get(ADM, "/api/admin/tasks"))).body.items.find((t: any) => t.id === T1).shiftPreview === null);
+check("task list: archived task has no preview (R36: listed with ?archived=1)", (await callJ(get(ADM, "/api/admin/tasks?archived=1"))).body.items.find((t: any) => t.id === T1).shiftPreview === null);
 await callJ(post(ADM, `/api/admin/tasks/${T1}`, { status: "published" }));
 
 const shiftsOf = async (s: string) => (await callJ(get(s, "/api/shifts"))).body.items;

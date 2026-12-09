@@ -5,6 +5,8 @@ import type { FsValue } from "./firestore";
 import { getFirestoreContext } from "./gcp";
 import { checkWrite, docName, fail, getCaller, json, randomId, readJson } from "./access";
 import { SETTINGS_PATH, gateClosedOf } from "./siteSettings";
+import { signValue, verifySigned } from "./session";
+import { allowAnonymous } from "./rateLimit";
 
 // R32 (2026-12-08, D-073): member gate and one-time invitation links.
 // - The gate (system/siteSettings memberGate, switched in worker/siteSettings.ts) is checked when someone logs in with
@@ -20,7 +22,9 @@ import { SETTINGS_PATH, gateClosedOf } from "./siteSettings";
 //   is used up. A bound invitation does not expire.
 // - Valid for 24, 48 or 72 hours, once, and can be withdrawn while unused or bound.
 
-export const INVITE_TOKEN = /^[A-Za-z0-9_-]{43}$/;
+/** R36 (D-077): 32 random characters + "." + 22-character signature (codes made before R36 no longer work) */
+export const INVITE_TOKEN = /^[A-Za-z0-9_-]{32}\.[A-Za-z0-9_-]{22}$/;
+const INVITE_PURPOSE = "invite";
 const HASH_ID = /^[0-9a-f]{64}$/;
 export const INVITE_HOURS = [24, 48, 72] as const;
 const NOTE_MAX = 30;
@@ -41,12 +45,17 @@ export async function inviteHash(token: string): Promise<string> {
   return hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)));
 }
 
-function newToken(): string {
-  const bytes = new Uint8Array(32);
+async function newToken(env: Env): Promise<string> {
+  const bytes = new Uint8Array(24);
   crypto.getRandomValues(bytes);
   let text = "";
   for (const byte of bytes) text += String.fromCharCode(byte);
-  return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return signValue(env, INVITE_PURPOSE, btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""));
+}
+
+/** R36: the code has the right form and was signed by this site (checked before anything is read). */
+export async function inviteTokenValid(env: Env, token: unknown): Promise<boolean> {
+  return typeof token === "string" && INVITE_TOKEN.test(token) && (await verifySigned(env, INVITE_PURPOSE, token)) !== null;
 }
 
 const ms = (value: unknown) => (typeof value === "string" ? Date.parse(value) : NaN);
@@ -255,7 +264,7 @@ function cleanLine(value: unknown, max: number): string | null {
   return Array.from(text).length <= max ? text : null;
 }
 
-async function createInvite(ctx: FirestoreContext, actor: string, superAdmin: boolean, body: Record<string, unknown>, now: Date): Promise<Response> {
+async function createInvite(env: Env, ctx: FirestoreContext, actor: string, superAdmin: boolean, body: Record<string, unknown>, now: Date): Promise<Response> {
   const role = body.role;
   if (role !== "admin" && role !== "volunteer") return fail("INVALID_INVITE", 400);
   if (role === "admin" && !superAdmin) return fail("INVITE_ADMIN_SUPER_ONLY", 403);
@@ -264,7 +273,7 @@ async function createInvite(ctx: FirestoreContext, actor: string, superAdmin: bo
   const note = cleanLine(body.note, NOTE_MAX);
   const title = role === "admin" ? cleanLine(body.title, TITLE_MAX) : "";
   if (note === null || title === null) return fail("INVALID_INVITE", 400);
-  const token = newToken();
+  const token = await newToken(env);
   const hash = await inviteHash(token);
   const expiresAt = new Date(now.getTime() + hours * 3600_000);
   const values = { role, title, note, status: "active", createdBy: actor, createdAt: now, expiresAt };
@@ -300,9 +309,11 @@ async function revokeInvite(ctx: FirestoreContext, actor: string, superAdmin: bo
 }
 
 /** Public: what an invitation link is for, without using it. Never says who made it or for whom. */
-async function checkInvite(ctx: FirestoreContext, body: Record<string, unknown>, now: Date): Promise<Response> {
+async function checkInvite(env: Env, body: Record<string, unknown>, now: Date): Promise<Response> {
   const token = body.token;
-  if (typeof token !== "string" || !INVITE_TOKEN.test(token)) return json({ status: "invalid" });
+  // R36: a made-up code is answered without reading the database
+  if (typeof token !== "string" || !(await inviteTokenValid(env, token))) return json({ status: "invalid" });
+  const ctx = await getFirestoreContext(env);
   const doc = await getDocument(ctx, "invites/" + (await inviteHash(token)));
   if (!doc.exists) return json({ status: "invalid" });
   const values = fromFields(doc.fields);
@@ -319,10 +330,12 @@ export async function handleInviteRequest(request: Request, env: Env, url: URL):
   if (path === "/api/invites/check") {
     if (request.method !== "POST") return fail("METHOD_NOT_ALLOWED", 405);
     if (request.headers.get("Origin") !== url.origin) return fail("ORIGIN_MISMATCH", 403);
+    // R36: works without logging in, so the number of checks is limited (rateLimit.ts)
+    if (!allowAnonymous(request, "invite")) return fail("TOO_MANY_REQUESTS", 429);
     try {
       const body = await readJson(request);
       if (!body) return fail("INVALID_JSON", 400);
-      return await checkInvite(await getFirestoreContext(env), body, new Date());
+      return await checkInvite(env, body, new Date());
     } catch {
       return fail("INVITE_INTERNAL_ERROR", 500);
     }
@@ -345,7 +358,7 @@ export async function handleInviteRequest(request: Request, env: Env, url: URL):
     if (revokeMatch) return await revokeInvite(ctx, caller.userSub, superAdmin, revokeMatch[1], now);
     const body = await readJson(request);
     if (!body) return fail("INVALID_JSON", 400);
-    return await createInvite(ctx, caller.userSub, superAdmin, body, now);
+    return await createInvite(env, ctx, caller.userSub, superAdmin, body, now);
   } catch {
     return fail("INVITE_INTERNAL_ERROR", 500);
   }

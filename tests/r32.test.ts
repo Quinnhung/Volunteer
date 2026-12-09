@@ -160,7 +160,7 @@ check("creating needs CSRF and the right Origin", (await call("POST", "/api/admi
 const t0 = Date.now();
 const iv = await J(post(ADM, "/api/admin/invites", { role: "volunteer", hours: 48, note: "  王小明  " }));
 const TOKEN_V = iv.body.token as string;
-check("admin creates a volunteer invitation: 201, token shown once (43 characters)", iv.status === 201 && /^[A-Za-z0-9_-]{43}$/.test(TOKEN_V) && iv.body.note === "王小明", iv.body);
+check("admin creates a volunteer invitation: 201, token shown once (R36: 32 characters + signature)", iv.status === 201 && /^[A-Za-z0-9_-]{32}\.[A-Za-z0-9_-]{22}$/.test(TOKEN_V) && iv.body.note === "王小明", iv.body);
 check("stored under the SHA-256 of the token; the token itself is nowhere in the database", iv.body.id === sha(TOKEN_V) && store.has("invites/" + sha(TOKEN_V)) &&
   !JSON.stringify([...store.entries()]).includes(TOKEN_V));
 check("valid for 48 hours, status active, made by the admin", Math.abs(Date.parse(val("invites/" + sha(TOKEN_V), "expiresAt")) - (t0 + 48 * 3600e3)) < 60e3 &&

@@ -159,6 +159,9 @@ export const ERROR_TEXT: Record<string, string> = {
   INVALID_ISSUE_MESSAGE: "請描述遇到的問題（5～2000 字）",
   INVALID_ISSUE_CONTACT: "聯絡方式請在 100 字以內，不能換行",
   TOO_MANY_REPORTS: "送出次數太多，請過一段時間再試",
+  // R36
+  TOO_MANY_REQUESTS: "操作次數太多，請過幾分鐘再試",
+  DB_QUOTA_EXCEEDED: "今天的資料庫使用量已達免費方案上限，暫時無法讀取資料，約台灣時間下午 3～4 點後恢復。",
   ISSUE_REPORT_CHANGED: "這筆回報剛被更新，請重新整理",
   ISSUE_INTERNAL_ERROR: "系統暫時無法處理，請稍後再試",
   ANNOUNCEMENT_CHANGED: "公告已被其他管理員變更，請重新整理",

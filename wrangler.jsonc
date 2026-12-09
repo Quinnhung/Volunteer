@@ -12,6 +12,7 @@
   },
   "keep_vars": true,
   // R23: Workers KV for short-lived Google access tokens and public data (home page announcements, site settings).
+  // R36: also 志工名冊's 出席／時數 totals for 10 minutes (keyed by hashes, not LINE IDs; worker/kv.ts lists every key).
   // Never used for places, schedules or permissions. The namespace "volunteer-flow-sync-cache" was created in the
   // Cloudflare dashboard; this ID is not a secret (it gives no access on its own).
   "kv_namespaces": [

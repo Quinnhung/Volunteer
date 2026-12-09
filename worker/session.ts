@@ -51,20 +51,45 @@ export async function verifyCsrf(
   supplied: string | null,
 ): Promise<boolean> {
   if (!supplied) return false;
-  const expected = await csrfTokenFor(env, sessionHash);
-  const [expectedHash, suppliedHash] = await Promise.all([
-    crypto.subtle.digest("SHA-256", encoder.encode(expected)),
-    crypto.subtle.digest("SHA-256", encoder.encode(supplied)),
+  return sameText(await csrfTokenFor(env, sessionHash), supplied);
+}
+
+/** R36: two texts are equal (compared through their hashes, so the time taken does not depend on where they differ) */
+async function sameText(left: string, right: string): Promise<boolean> {
+  const [a, b] = await Promise.all([
+    crypto.subtle.digest("SHA-256", encoder.encode(left)),
+    crypto.subtle.digest("SHA-256", encoder.encode(right)),
   ]);
-  const left = new Uint8Array(expectedHash);
-  const right = new Uint8Array(suppliedHash);
+  const x = new Uint8Array(a);
+  const y = new Uint8Array(b);
   let difference = 0;
-  for (let i = 0; i < left.length; i += 1) difference |= left[i] ^ right[i];
+  for (let i = 0; i < x.length; i += 1) difference |= x[i] ^ y[i];
   return difference === 0;
 }
 
-export function sessionCookie(sessionId: string): string {
-  return SESSION_COOKIE + "=" + sessionId +
+/**
+ * R36 (D-077): "<value>.<signature>", the signature being the first 16 bytes of HMAC(purpose + ":" + value) with
+ * SESSION_HASH_SECRET. Used for the login cookie and invitation codes, so a made-up or altered value is turned away
+ * before any database read (every read counts against the free plan's daily limit).
+ */
+export async function signValue(env: Env, purpose: string, value: string): Promise<string> {
+  return value + "." + base64UrlEncode((await hmac(env, purpose + ":" + value)).slice(0, 16));
+}
+
+/** The value inside a signed text, or null when the signature does not match. */
+export async function verifySigned(env: Env, purpose: string, signed: string): Promise<string | null> {
+  const dot = signed.lastIndexOf(".");
+  if (dot <= 0) return null;
+  const value = signed.slice(0, dot);
+  return (await sameText(await signValue(env, purpose, value), signed)) ? value : null;
+}
+
+/** R36: cookie value = 43-character session ID + "." + 22-character signature */
+export const SESSION_VALUE = /^[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{22}$/;
+const SESSION_PURPOSE = "session-cookie";
+
+export function sessionCookie(cookieValue: string): string {
+  return SESSION_COOKIE + "=" + cookieValue +
     "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=" + SESSION_ABSOLUTE_SECONDS;
 }
 
@@ -72,14 +97,16 @@ export function clearSessionCookie(): string {
   return SESSION_COOKIE + "=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0";
 }
 
-function sessionIdFromRequest(request: Request): string | null {
+/** R36: the session ID from a correctly signed cookie; a cookie from before R36 (no signature) is not accepted. */
+async function sessionIdFromRequest(request: Request, env: Env): Promise<string | null> {
   const cookie = (request.headers.get("Cookie") ?? "")
     .split(";")
     .map((part) => part.trim())
     .find((part) => part.startsWith(SESSION_COOKIE + "="));
   if (!cookie) return null;
   const value = cookie.slice(SESSION_COOKIE.length + 1);
-  return /^[A-Za-z0-9_-]{43}$/.test(value) ? value : null;
+  if (!SESSION_VALUE.test(value)) return null;
+  return verifySigned(env, SESSION_PURPOSE, value);
 }
 
 function documentName(ctx: FirestoreContext, path: string): string {
@@ -90,11 +117,12 @@ export async function createSessionWrites(
   env: Env,
   ctx: FirestoreContext,
   userSub: string,
-): Promise<{ sessionId: string; sessionHash: string; write: Record<string, unknown> }> {
+): Promise<{ cookieValue: string; sessionHash: string; write: Record<string, unknown> }> {
   const random = new Uint8Array(32);
   crypto.getRandomValues(random);
   const sessionId = base64UrlEncode(random);
   const sessionHash = await hashSessionId(env, sessionId);
+  const cookieValue = await signValue(env, SESSION_PURPOSE, sessionId);
   const now = new Date();
   const write: Record<string, unknown> = {
     update: {
@@ -108,7 +136,7 @@ export async function createSessionWrites(
     },
     currentDocument: { exists: false },
   };
-  return { sessionId, sessionHash, write };
+  return { cookieValue, sessionHash, write };
 }
 
 export async function readSession(
@@ -116,7 +144,8 @@ export async function readSession(
   env: Env,
   ctx: FirestoreContext,
 ): Promise<{ userSub: string; sessionHash: string } | null> {
-  const sessionId = sessionIdFromRequest(request);
+  // R36: an unsigned or wrongly signed cookie ends here, without reading the database
+  const sessionId = await sessionIdFromRequest(request, env);
   if (!sessionId) return null;
 
   const sessionHash = await hashSessionId(env, sessionId);

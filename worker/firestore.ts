@@ -66,6 +66,32 @@ export function fromFields(
   return result;
 }
 
+// R36 (D-077): the free plan's daily limits (50,000 reads, 20,000 writes) are reset at midnight Pacific time
+// (Taiwan 16:00, or 15:00 while the US is on summer time). When Firestore answers "quota exceeded" (HTTP 429,
+// RESOURCE_EXHAUSTED), the count below goes up; index.ts compares it before and after a request and then answers
+// 503 DB_QUOTA_EXCEEDED instead of a general error, so the page can say why and until when.
+export const QUOTA_TEXT = "今天的資料庫使用量已達免費方案上限，暫時無法讀取資料，約台灣時間下午 3～4 點後恢復。";
+let quotaHits = 0;
+export function firestoreQuotaHits(): number { return quotaHits; }
+function noteFailure(status: number, grpcStatus: string): void {
+  if (status === 429 || grpcStatus === "RESOURCE_EXHAUSTED") quotaHits += 1;
+}
+
+/** Next midnight in Los Angeles (when the free plan's daily Firestore limits start again). */
+export function nextQuotaReset(now: Date): Date {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", year: "numeric", month: "numeric", day: "numeric" })
+    .formatToParts(now);
+  const part = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+  const [year, month, day] = [part("year"), part("month"), part("day")];
+  const hour = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", hour: "numeric", hourCycle: "h23" });
+  // midnight is 07:00 UTC in summer time and 08:00 UTC in winter time
+  for (const utcHour of [7, 8]) {
+    const candidate = new Date(Date.UTC(year, month - 1, day + 1, utcHour));
+    if (Number(hour.format(candidate)) === 0) return candidate;
+  }
+  return new Date(Date.UTC(year, month - 1, day + 1, 8));
+}
+
 async function requestJson(
   ctx: FirestoreContext, stage: string, url: string, init: RequestInit,
 ): Promise<unknown> {
@@ -83,6 +109,7 @@ async function requestJson(
       if (typeof body.error?.status === "string") grpcStatus = body.error.status;
       if (typeof body.error?.message === "string") message = body.error.message;
     } catch { /* Response body is intentionally not exposed. */ }
+    noteFailure(response.status, grpcStatus);
     throw new FirestoreError(stage, response.status, grpcStatus, message);
   }
   if (response.status === 204) return null;
@@ -107,6 +134,7 @@ export async function getDocument(
       if (typeof body.error?.status === "string") grpcStatus = body.error.status;
       if (typeof body.error?.message === "string") message = body.error.message;
     } catch { /* Response body is intentionally not exposed. */ }
+    noteFailure(response.status, grpcStatus);
     throw new FirestoreError("getDocument", response.status, grpcStatus, message);
   }
   const data = await response.json() as { fields?: Record<string, FsValue>; updateTime?: string };
