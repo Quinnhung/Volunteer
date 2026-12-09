@@ -43,6 +43,8 @@ const DAY_MS = 24 * 3600_000;
 const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
 const MAX_SHIFTS_PER_DAY = 8;
 const MAX_MY_SHIFTS = 10;
+// R34 (D-075): the "到網站登記" buttons open "/#gaps" — the site's 任務清單 on 有缺額 (shifts that can be signed up for
+// now and still need people). The LINE command 可登記班次 keeps its name: what it lists can all be signed up for.
 /** R28: 缺額班次 and 可登記班次 look this many days ahead and list at most LIST_MAX shifts */
 export const LIST_DAYS = 14;
 export const LIST_MAX = 10;
@@ -211,7 +213,7 @@ function missingOf(shifts: LineShift[]): number { return shifts.reduce((sum, s) 
 export function weekMessage(shifts: LineShift[], fromMs: number, label: string, settings: SiteSettings, site: string): Flex {
   const color = colorOf(settings);
   const range = dayLabel(fromMs) + "～" + dayLabel(fromMs + 6 * DAY_MS);
-  const link = button("到網站登記", site + "/#open", color);
+  const link = button("到網站登記", site + "/#gaps", color);
   if (shifts.length === 0) {
     return flex(label + "：沒有排班", bubble(header(label, color, range), [span(label + "沒有排班。")], link));
   }
@@ -229,7 +231,7 @@ export function weekMessage(shifts: LineShift[], fromMs: number, label: string, 
 /** R28: 今日班表 / 明日班表 — one card for one day. */
 export function dayMessage(shifts: LineShift[], dayMs: number, label: string, settings: SiteSettings, site: string): Flex {
   const color = colorOf(settings);
-  const link = button("到網站登記", site + "/#open", color);
+  const link = button("到網站登記", site + "/#gaps", color);
   if (shifts.length === 0) return flex(label + " " + dayLabel(dayMs) + "：沒有排班", bubble(header(label, color, dayLabel(dayMs)), [span(label.slice(0, 2) + "沒有排班。")], link));
   const missing = missingOf(shifts);
   const alt = label + " " + dayLabel(dayMs) + "：" + shifts.length + " 個班次" + (missing ? "，還缺 " + missing + " 人" : "");
@@ -256,7 +258,7 @@ export function openMessage(items: ListShift[], settings: SiteSettings, site: st
   if (items.length > LIST_MAX) body.push(note("還有 " + (items.length - LIST_MAX) + " 個，請點下方按鈕到網站看全部"));
   const missing = items.reduce((sum, item) => sum + (item.remaining ?? 0), 0);
   const alt = items.length ? "缺額班次：未來 " + LIST_DAYS + " 天有 " + items.length + " 個班次還缺 " + missing + " 人" : "缺額班次：未來 " + LIST_DAYS + " 天沒有缺人的班次";
-  return flex(alt, bubble(header("缺額班次", color, "未來 " + LIST_DAYS + " 天"), body, button("到網站登記", site + "/#open", color)));
+  return flex(alt, bubble(header("缺額班次", color, "未來 " + LIST_DAYS + " 天"), body, button("到網站登記", site + "/#gaps", color)));
 }
 
 /** R28: 可登記班次 (one-to-one) — shifts in the next LIST_DAYS days that are open for sign-up and that this person has
@@ -276,7 +278,7 @@ export function shiftsMessage(items: ListShift[], settings: SiteSettings, site: 
   if (items.length > LIST_MAX) body.push(note("還有 " + (items.length - LIST_MAX) + " 個，請點下方按鈕到網站看全部"));
   body.push(note("登記請到網站操作。"));
   const alt = items.length ? "可登記班次：未來 " + LIST_DAYS + " 天有 " + items.length + " 個" : "可登記班次：未來 " + LIST_DAYS + " 天沒有可以登記的班次";
-  return flex(alt, bubble(header("可登記班次", color, "未來 " + LIST_DAYS + " 天"), body, button("到網站登記", site + "/#open", color)), quick);
+  return flex(alt, bubble(header("可登記班次", color, "未來 " + LIST_DAYS + " 天"), body, button("到網站登記", site + "/#gaps", color)), quick);
 }
 
 export function myMessage(items: LineMyShift[], name: string, settings: SiteSettings, site: string, quick: Array<[string, string]> = quickItems(false), nowMs = Date.now()): Flex {
@@ -298,7 +300,7 @@ export function myMessage(items: LineMyShift[], name: string, settings: SiteSett
   if (items.length > MAX_MY_SHIFTS) list.push(note("還有 " + (items.length - MAX_MY_SHIFTS) + " 個，請到網站查看"));
   const alt = "我的班表：" + (items.length ? items.length + " 個班次，最近 " + dayLabel(Date.parse(items[0].myStartAt ?? items[0].startAt)) : "目前沒有登記的班次");
   return flex(alt, bubble(header("我的班表", color, text(name, 30)), list,
-    buttons(color, [["到網站看我的班表", site + "/#mine"], ["找可登記的班次", site + "/#open"]])), quick);
+    buttons(color, [["到網站看我的班表", site + "/#mine"], ["找有缺額的班次", site + "/#gaps"]])), quick);
 }
 
 type Records = Awaited<ReturnType<typeof serviceRecords>>;
