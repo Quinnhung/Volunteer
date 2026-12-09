@@ -281,7 +281,7 @@ check("App: the notice comes from the server and the version is sent back", app.
 check("other screens use the menu names in use", [["src/DrivePanel.tsx", 'tabName("photos")'], ["src/VolunteerShifts.tsx", 'tabName("mine")'], ["src/VolunteerShifts.tsx", 'tabName("open")'],
   ["src/VolunteerRoster.tsx", 'tabName("reports")'], ["src/IssueReport.tsx", 'tabName("open")'], ["src/Reports.tsx", 'tabName("system")'], ["src/scheduleFormat.ts", "{tab:system}"]]
   .every(([file, text]) => read(file).includes(text)));
-const fixedNames = ["我的班表", "可登記班次", "上傳照片", "志工名冊", "報表", "系統設定"].map(n => "「" + n + "」");
+const fixedNames = ["我的班表", "可登記班次", "任務清單", "上傳照片", "志工名冊", "報表", "資料報表", "系統設定"].map(n => "「" + n + "」");
 check("no quoted fixed menu name left in screens", ["src/DrivePanel.tsx", "src/VolunteerShifts.tsx", "src/VolunteerRoster.tsx", "src/IssueReport.tsx", "src/Reports.tsx", "src/scheduleFormat.ts"]
   .every(file => fixedNames.every(n => !read(file).includes(n))));
 

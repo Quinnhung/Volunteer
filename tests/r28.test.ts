@@ -257,7 +257,7 @@ check("/明日班表 same card", m?.altText.startsWith("明日班表"));
 m = keep(await say(group(GROUP, LADMIN), "/缺額班次"));
 const openText = T(m);
 check("/缺額班次 -> shifts still needing people in the next 14 days, with how many", m?.altText.startsWith("缺額班次") && openText.includes("還缺 2 人") && openText.includes("環境教育") && openText.includes("還缺 3 人") &&
-  openText.includes("導覽") && openText.includes(ORIGIN + "/#open"), openText.slice(0, 1500));
+  openText.includes("導覽") && openText.includes(ORIGIN + "/#gaps"), openText.slice(0, 1500));
 check("/缺額班次 leaves out full, draft, closed, beyond-14-day and started shifts", !openText.includes("交通指揮") && !openText.includes("草稿任務") && !openText.includes("截止任務") && !openText.includes("遠期任務"));
 m = keep(await say(group(GROUP, LADMIN), "/open"));
 check("/open alias", m?.altText.startsWith("缺額班次"));
@@ -273,13 +273,13 @@ check("never in a group: /待辦, /查志工, personal commands, volunteers, oth
 // ---------- one-to-one: volunteer
 m = keep(await say(user(LVOL), "可登記班次"));
 const shiftText = T(m);
-check("可登記班次 -> open shifts in 14 days the person has not signed up for, waitlist option, button to #open", m?.altText.startsWith("可登記班次") &&
-  shiftText.includes("淨灘") && shiftText.includes("可登記（剩 2 位）") && shiftText.includes("交通指揮") && shiftText.includes("已額滿，可候補") && shiftText.includes(ORIGIN + "/#open"), shiftText.slice(0, 1500));
+check("可登記班次 -> open shifts in 14 days the person has not signed up for, waitlist option, button to #gaps (R34)", m?.altText.startsWith("可登記班次") &&
+  shiftText.includes("淨灘") && shiftText.includes("可登記（剩 2 位）") && shiftText.includes("交通指揮") && shiftText.includes("已額滿，可候補") && shiftText.includes(ORIGIN + "/#gaps"), shiftText.slice(0, 1500));
 check("可登記班次 leaves out own sign-ups, draft, closed and beyond 14 days", !shiftText.includes("環境教育") && !shiftText.includes("草稿任務") && !shiftText.includes("截止任務") && !shiftText.includes("遠期任務"));
 check("/SHIFTS alias", (await say(user(LVOL), "/SHIFTS"))?.altText.startsWith("可登記班次"));
 m = keep(await say(user(LVOL), "我的班表"));
-check("我的班表: cancel deadline shown, or 'past the deadline' within 24 h; buttons to #mine and #open", T(m).includes("已過取消期限") && T(m).includes("可取消到") &&
-  T(m).includes(ORIGIN + "/#mine") && T(m).includes(ORIGIN + "/#open") && m.quickReply.items[0].action.text === "我的班表", T(m).slice(0, 1500));
+check("我的班表: cancel deadline shown, or 'past the deadline' within 24 h; buttons to #mine and #gaps (R34)", T(m).includes("已過取消期限") && T(m).includes("可取消到") &&
+  T(m).includes(ORIGIN + "/#mine") && T(m).includes(ORIGIN + "/#gaps") && m.quickReply.items[0].action.text === "我的班表", T(m).slice(0, 1500));
 check("/my alias; volunteer quick replies have no admin items", (await say(user(LVOL), "/my"))?.altText.startsWith("我的班表") && !T(last().messages[0].quickReply).includes("待辦") &&
   T(last().messages[0].quickReply).includes("可登記班次") && T(last().messages[0].quickReply).includes("上傳照片"));
 m = keep(await say(user(LVOL), "我的時數"));

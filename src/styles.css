@@ -803,3 +803,14 @@ textarea.input { min-height: 84px; resize: vertical; }
   .invite-actions { grid-column: 2; grid-row: 1; }
   .invite-row > .chip { grid-column: 1; justify-self: start; }
 }
+
+/* ---------------------------------------------------------------- R34: 任務清單 — 有缺額／依日期／依任務 */
+.segmented-3 button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; }
+.segmented-count { min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--brand-soft); color: var(--brand-ink); font-size: 12px; line-height: 20px; text-align: center; }
+.segmented-on .segmented-count { background: rgba(255, 255, 255, 0.28); color: #fff; }
+.chip-pair { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.empty .link-button { padding: 0 2px; font-size: inherit; vertical-align: baseline; }
+@media (max-width: 640px) {
+  .segmented-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); justify-self: stretch; }
+  .segmented-3 button { padding: 0 6px; }
+}

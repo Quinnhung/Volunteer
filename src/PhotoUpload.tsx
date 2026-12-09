@@ -50,6 +50,16 @@ export const PARALLEL = 3;
 const BATCH_DETAIL_OPEN = 3;
 type WakeLockLike = { released: boolean; release: () => Promise<void> };
 const canDrop = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+
+/**
+ * R34 (D-075): each read of the upload lists reads every upload record, so they are read again once a batch has
+ * finished (nothing waiting or uploading) and at least one file finished since the last read — not after every file
+ * (50 photos used to mean 50 reads of the whole list).
+ */
+export function shouldRefreshList(busy: boolean, doneCount: number, doneAtLastRead: number): boolean {
+  return !busy && doneCount > doneAtLastRead;
+}
+
 /** R29: the next file to start, or null: photos in the order chosen, a video only when no other video is uploading. */
 export function nextTask<T extends { key: string; name: string; state: string }>(tasks: T[], running: Set<string>, max = PARALLEL): T | null {
   const busy = tasks.filter(task => running.has(task.key));
@@ -84,7 +94,7 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
     setMine({ all: data.all, uploaderCode: data.uploaderCode, driveConnected: data.driveConnected });
   }, []);
 
-  // a finished upload refreshes the lists
+  // finished uploads refresh the lists — R34: once the batch has finished, see shouldRefreshList
   const doneCount = photoTasks.filter(task => task.state === "完成").length;
 
   function changePhotoFiles(event: ChangeEvent<HTMLInputElement>) {
@@ -242,6 +252,14 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
   const photoBusy = photoTasks.some(task => task.state === WAITING || task.state === "上傳中");
   const driveOff = mine !== null && !mine.driveConnected;
 
+  // R34: the lists below are read again once per batch, not after every finished file
+  const [listVersion, setListVersion] = useState(0);
+  const refreshedDone = useRef(0);
+  useEffect(() => {
+    if (shouldRefreshList(photoBusy, doneCount, refreshedDone.current)) setListVersion(version => version + 1);
+    if (!photoBusy) refreshedDone.current = doneCount;
+  }, [photoBusy, doneCount]);
+
   // R29: keep the screen on while uploading (phones stop the page when the screen turns off). Not every browser
   // allows it (LINE's built-in browser may not); then nothing happens. The lock ends when the page is hidden, so it
   // is asked for again when the page comes back.
@@ -359,7 +377,7 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
 
       <section className="task-group">
         <h3>我上傳的檔案</h3>
-        <UploadList admin={false} refreshKey={doneCount + deletedCount} onLoaded={onMine} csrfToken={csrfToken} onDeleted={() => setDeletedCount(n => n + 1)} />
+        <UploadList admin={false} refreshKey={listVersion + deletedCount} onLoaded={onMine} csrfToken={csrfToken} onDeleted={() => setDeletedCount(n => n + 1)} />
       </section>
 
       {isAdmin ? (
@@ -367,7 +385,7 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
           <h3>全部上傳紀錄（管理員）</h3>
           {showAll ? (
             <>
-              <UploadList admin refreshKey={doneCount + deletedCount} csrfToken={csrfToken} onDeleted={() => setDeletedCount(n => n + 1)} />
+              <UploadList admin refreshKey={listVersion + deletedCount} csrfToken={csrfToken} onDeleted={() => setDeletedCount(n => n + 1)} />
               <p className="hint">檔案存放在超級管理員的雲端硬碟；其他管理員要開啟，需由超級管理員共用資料夾。</p>
             </>
           ) : (

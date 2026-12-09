@@ -31,9 +31,11 @@ export type FieldDef = {
   hint?: string;
 };
 
+// R34 (D-075): every default menu name is four characters; 可登記班次 → 任務清單 (not every shift there can be signed up
+// for), 報表 → 資料報表. A name changed in 網站設定 still wins over these.
 const TAB_DEFAULTS: Record<TabKey, string> = {
-  mine: "我的班表", open: "可登記班次", photos: "上傳照片", apply: "志工申請", tasks: "任務管理",
-  roster: "志工名冊", news: "公告管理", reports: "報表", system: "系統設定", site: "網站設定",
+  mine: "我的班表", open: "任務清單", photos: "上傳照片", apply: "志工申請", tasks: "任務管理",
+  roster: "志工名冊", news: "公告管理", reports: "資料報表", system: "系統設定", site: "網站設定",
 };
 const GROUP_DEFAULTS: Record<GroupKey, string> = { volunteer: "志工操作", admin: "管理員", super: "超級管理員" };
 const cap = (key: string) => key[0].toUpperCase() + key.slice(1);

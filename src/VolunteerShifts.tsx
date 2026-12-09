@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Feedback, StatusChip, useFeedback } from "./Feedback";
 import { durationText, errorOf, errorText, formatDate, formatDateTime, formatTime, postJson, shiftTimeText, startChoices, taipeiParts } from "./scheduleFormat";
 import { tabName } from "./siteState";
@@ -40,14 +40,40 @@ type Shift = {
   myStartAt?: string | null;
 };
 
-// R19 (2026-12-05): "可登記班次" can be shown as cards grouped by task (as before) or as a list sorted by date
-// (one row per shift, a heading for each day), with a date range filter. The choice is remembered on this device.
-// R20: "我的班表" gets the same (its own remembered choice); flexible slots let volunteers pick and change their start time.
-type Layout = "cards" | "list";
-const layoutKey = (view: "mine" | "open") => view === "open" ? "vfs-open-layout" : "vfs-mine-layout";
-function savedLayout(view: "mine" | "open"): Layout {
-  try { return localStorage.getItem(layoutKey(view)) === "list" ? "list" : "cards"; } catch { return "cards"; }
+// R19 (2026-12-05): the open shifts could be shown as cards grouped by task or as a list sorted by date, with a date
+// range filter. R34 (2026-12, beta feedback, D-075): on a phone the two looked alike, and finding a shift that still
+// needs people meant scrolling through everything. The page (now 任務清單) has three ways to look at it instead:
+//   有缺額 — shifts that can be signed up for right now and still need people, soonest first (the default);
+//   依日期 — every shift by date (the old list);  依任務 — grouped by task (the old cards).
+// The choice is remembered on this device; the LINE buttons open "/#gaps", which always shows 有缺額.
+// 我的班表 is always by date (its cards/list choice is gone). Flexible slots let volunteers pick and change their start time.
+export type OpenMode = "gaps" | "date" | "task";
+const MODE_KEY = "vfs-open-mode";
+const MODES: Array<{ key: OpenMode; label: string }> = [{ key: "gaps", label: "有缺額" }, { key: "date", label: "依日期" }, { key: "task", label: "依任務" }];
+/** R34: shifts starting within this many days that still need people are marked 急需 */
+export const URGENT_DAYS = 3;
+const DAY_MS = 24 * 3600_000;
+export function savedMode(hash: string): OpenMode {
+  if (hash === "#gaps") return "gaps";
+  try {
+    const kept = localStorage.getItem(MODE_KEY);
+    return kept === "date" || kept === "task" ? kept : "gaps";
+  } catch { return "gaps"; }
 }
+type GapFields = { status: string; signupState: string; myStatus: string | null; remaining: number | null; startAt: string };
+/**
+ * R34: a shift this volunteer can sign up for right now (not only join the waitlist): open for sign-up, not cancelled,
+ * not their own, and places left. For a flexible slot `remaining` is already the smaller of the slot and the task total;
+ * null means no limit.
+ */
+export function hasGap(item: GapFields): boolean {
+  return item.status !== "cancelled" && item.signupState === "open" && item.myStatus === null && (item.remaining === null || item.remaining > 0);
+}
+/** R34: still needs people and starts within URGENT_DAYS */
+export function isUrgent(item: GapFields, nowMs: number): boolean {
+  return item.remaining !== null && item.remaining > 0 && Date.parse(item.startAt) - nowMs <= URGENT_DAYS * DAY_MS;
+}
+const byStart = (a: { startAt: string }, b: { startAt: string }) => Date.parse(a.startAt) - Date.parse(b.startAt);
 const CHANGE_HOURS_MS = 24 * 3600_000;
 
 /** "09:00–12:00", "08:30 起，約 1～3 小時"; flexible slot: "08:30～12:00 自選開始" */
@@ -58,7 +84,7 @@ function timeOnly(shift: Shift): string {
 }
 const isFlexible = (shift: Shift) => shift.kind === "flexible";
 
-// R23: 我的班表 and 可登記班次 share this one list (kept while the page is open, see dataCache.ts)
+// R23: 我的班表 and 任務清單 (R34; was 可登記班次) share this one list (kept while the page is open, see dataCache.ts)
 const SHIFTS_URL = "/api/shifts";
 type ShiftList = { items: Shift[] };
 
@@ -80,13 +106,13 @@ export function withUpdatedShift(list: ShiftList, updated: Shift): ShiftList {
 }
 const hoursOf = (shift: Shift) => shift.durationMaxHours ? `${shift.durationHours}～${shift.durationMaxHours}` : String(shift.durationHours);
 
-/** view "mine" = shifts I am signed up for; view "open" = every shift volunteers can see, grouped by task. */
+/** view "mine" = shifts I am signed up for, by date; view "open" (任務清單) = every shift volunteers can see, in one of the three modes. */
 export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string; view: "mine" | "open" }) {
   const shiftsData = useData<ShiftList>(SHIFTS_URL);
   const items = shiftsData.data?.items ?? [];
   const records = useData<Records>(view === "mine" ? "/api/shifts/records" : null, 60_000).data ?? null;
   const [busyId, setBusyId] = useState("");
-  const [layout, setLayout] = useState<Layout>(() => savedLayout(view));
+  const [mode, setMode] = useState<OpenMode>(() => savedMode(window.location.hash));
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   // R20: start time picked for a flexible slot (before signing up, or when changing it)
@@ -243,15 +269,15 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
     return item.remaining > 0 ? `剩 ${item.remaining}${isFlexible(item) ? "" : `／${item.capacity}`} 位` : `額滿${isFlexible(item) ? "" : `（${item.capacity} 位）`}`;
   }
 
-  function card(item: Shift, showTask: boolean) {
+  /** 依任務: one card per shift under its task heading */
+  function card(item: Shift) {
     return (
       <article className="card shift-card" key={item.id}>
         <div className="card-head">
-          <strong>{showTask ? item.taskTitle : shiftTimeText(item)}</strong>
+          <strong>{shiftTimeText(item)}</strong>
           {statusChip(item)}
         </div>
         <dl className="facts">
-          {showTask ? <><dt>時間</dt><dd>{shiftTimeText(item)}</dd></> : null}
           {isFlexible(item) && item.myStatus ? <><dt>我的開始</dt><dd>{myStart(item)}</dd></> : null}
           {item.location ? <><dt>地點</dt><dd>{item.location}</dd></> : null}
           {item.note ? <><dt>說明</dt><dd>{item.note}</dd></> : null}
@@ -266,19 +292,34 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
     );
   }
 
-  function row(item: Shift) {
+  /** R34: on 有缺額 the row shows how many people are still needed (and 急需) instead of the status */
+  function gapChips(item: Shift) {
+    return (
+      <span className="chip-pair">
+        {isUrgent(item, nowMs) ? <StatusChip tone="red">急需</StatusChip> : null}
+        {item.remaining === null ? <StatusChip tone="green">名額充足</StatusChip> : <StatusChip tone="amber">還缺 {item.remaining} 人</StatusChip>}
+      </span>
+    );
+  }
+
+  function row(item: Shift, gapView = false) {
+    // R34: the cancel deadline and the sign-up deadline (shown on the cards before) are in the row now, because
+    // 我的班表 is always a list
+    const deadline = item.myStatus === "active" && item.status !== "cancelled" && nowMs <= Date.parse(item.cancelDeadline)
+      ? `可取消至 ${formatDateTime(item.cancelDeadline)}`
+      : !item.myStatus && item.signupState === "open" && item.signupClosesAt ? `登記截止 ${formatDateTime(item.signupClosesAt)}` : "";
     return (
       <article className={"shift-row" + (item.status === "cancelled" ? " card-muted" : "")} key={item.id}>
         <div className="shift-row-main">
           <span className="shift-row-time">{timeOnly(item)}</span>
-          <strong className="shift-row-title">{item.taskTitle}</strong>
+          <strong className="shift-row-title">{item.taskTitle}{isFlexible(item) ? <span className="tag tag-inline">彈性時段</span> : null}</strong>
           <span className="shift-row-meta">
-            {[item.location, isFlexible(item) ? `值勤 ${hoursOf(item)} 小時` : "", shortPlaces(item), item.note].filter(Boolean).join("・")}
+            {[item.location, isFlexible(item) ? `值勤 ${hoursOf(item)} 小時` : "", gapView ? "" : shortPlaces(item), item.note, deadline].filter(Boolean).join("・")}
           </span>
           {isFlexible(item) && item.myStatus ? <span className="shift-row-mine">我的開始：{myStart(item)}</span> : null}
         </div>
         <div className="shift-row-side">
-          {statusChip(item)}
+          {gapView ? gapChips(item) : statusChip(item)}
           <div className="actions">{actions(item)}</div>
         </div>
         <Feedback state={fb.feedback} at={item.id} />
@@ -297,28 +338,35 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
   }
   const refreshing = <Refreshing on={shiftsData.refreshing} />;
 
-  function chooseLayout(value: Layout) {
-    setLayout(value);
-    try { localStorage.setItem(layoutKey(view), value); } catch { /* not remembered */ }
+  function chooseMode(value: OpenMode) {
+    setMode(value);
+    try { localStorage.setItem(MODE_KEY, value); } catch { /* not remembered */ }
   }
 
   const dateOf = (item: Shift) => taipeiParts(item.startAt).date;
   const inRange = (item: Shift) => (!dateFrom || dateOf(item) >= dateFrom) && (!dateTo || dateOf(item) <= dateTo);
   const filtering = !!dateFrom || !!dateTo;
-  const toolbar = (
-    <div className="filter-panel">
-      <div className="segmented" role="group" aria-label="顯示方式">
-        <button type="button" aria-pressed={layout === "cards"} className={layout === "cards" ? "segmented-on" : undefined} onClick={() => chooseLayout("cards")}>{view === "open" ? "卡片（依任務）" : "卡片"}</button>
-        <button type="button" aria-pressed={layout === "list"} className={layout === "list" ? "segmented-on" : undefined} onClick={() => chooseLayout("list")}>清單（依日期）</button>
-      </div>
-      <div className="filter-fields">
-        <label className="field field-inline">從<input className="input" type="date" value={dateFrom} onChange={event => setDateFrom(event.target.value)} /></label>
-        <label className="field field-inline">到<input className="input" type="date" min={dateFrom || undefined} value={dateTo} onChange={event => setDateTo(event.target.value)} /></label>
-        {filtering ? <button className="link-button link-small" type="button" onClick={() => { setDateFrom(""); setDateTo(""); }}>清除日期</button> : null}
-      </div>
+  const gaps = items.filter(hasGap).filter(inRange).sort(byStart);
+  const dateFilter = (
+    <div className="filter-fields">
+      <label className="field field-inline">從<input className="input" type="date" value={dateFrom} onChange={event => setDateFrom(event.target.value)} /></label>
+      <label className="field field-inline">到<input className="input" type="date" min={dateFrom || undefined} value={dateTo} onChange={event => setDateTo(event.target.value)} /></label>
+      {filtering ? <button className="link-button link-small" type="button" onClick={() => { setDateFrom(""); setDateTo(""); }}>清除日期</button> : null}
     </div>
   );
-  function dayList(list: Shift[], emptyText: string) {
+  const toolbar = view === "open" ? (
+    <div className="filter-panel">
+      <div className="segmented segmented-3" role="group" aria-label="顯示方式">
+        {MODES.map(option => (
+          <button key={option.key} type="button" aria-pressed={mode === option.key} className={mode === option.key ? "segmented-on" : undefined} onClick={() => chooseMode(option.key)}>
+            {option.label}{option.key === "gaps" ? <span className="segmented-count">{gaps.length}</span> : null}
+          </button>
+        ))}
+      </div>
+      {dateFilter}
+    </div>
+  ) : <div className="filter-panel">{dateFilter}</div>;
+  function dayList(list: Shift[], emptyText: ReactNode, gapView = false) {
     const days: Array<{ date: string; shifts: Shift[] }> = [];
     for (const item of list) {
       const date = dateOf(item);
@@ -328,7 +376,7 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
     return days.length === 0 ? <p className="empty">{emptyText}</p> : days.map(day => (
       <section className="day-group" key={day.date}>
         <h3 className="day-head">{formatDate(day.shifts[0].startAt)}</h3>
-        <div className="day-rows">{day.shifts.map(row)}</div>
+        <div className="day-rows">{day.shifts.map(item => row(item, gapView))}</div>
       </section>
     ));
   }
@@ -342,8 +390,7 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
         <p className="section-intro">您已登記或候補中的班次，依時間排列。彈性時段可以在開始前 24 小時以前修改自己的開始時間。</p>
         {refreshing}
         {mine.length > 0 ? toolbar : null}
-        {layout === "list" ? dayList(shown, emptyText)
-          : shown.length === 0 ? <p className="empty">{emptyText}</p> : <div className="cards">{shown.map(item => card(item, true))}</div>}
+        {dayList(shown, emptyText)}
         {records && records.items.length > 0 ? (
           <section className="task-group">
             <h3>服務紀錄</h3>
@@ -370,7 +417,21 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
     {refreshing}
   </>;
 
-  if (layout === "list") {
+  if (mode === "gaps") {
+    const gapEmpty = filtering ? "這段日期沒有缺額的班次" : (
+      <>目前沒有缺額的班次。額滿的班次可以到<button className="link-button" type="button" onClick={() => chooseMode("date")}>「依日期」</button>加入候補。</>
+    );
+    return (
+      <div className="stack">
+        {intro}
+        {toolbar}
+        {gaps.length > 0 ? <p className="hint">現在就能登記、還有名額的班次，依時間排列；{URGENT_DAYS} 天內開始的標「急需」。額滿可候補的班次在「依日期」。</p> : null}
+        {dayList(gaps, gapEmpty, true)}
+      </div>
+    );
+  }
+
+  if (mode === "date") {
     return (
       <div className="stack">
         {intro}
@@ -400,7 +461,7 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
             <p className="task-description">合計 {group.shifts[0].taskCapacity} 人次，目前剩 {group.shifts[0].taskRemaining ?? 0}；在時段內自選開始時間，值勤 {hoursOf(group.shifts[0])} 小時。</p>
           ) : null}
           {group.description ? <p className="task-description">{group.description}</p> : null}
-          <div className="cards">{group.shifts.map(item => card(item, false))}</div>
+          <div className="cards">{group.shifts.map(item => card(item))}</div>
         </section>
       ))}
     </div>

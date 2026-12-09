@@ -65,10 +65,14 @@ type MeResponse =
     };
 type SignedIn = Extract<MeResponse, { authenticated: true }>;
 
+/** R34: how old the task list behind the 任務管理 badge may get before it is loaded again (see useData) */
+const BADGE_MAX_AGE_MS = 5 * 60_000;
+
 // R22: menu names come from 網站設定 (tabName / groupName, defaults in src/siteConfig.ts)
 // R16: application review moved into the roster; admin accounts and Drive merged into one super-admin tab.
 // Old links (#review, #accounts, #drive) still open the right tab.
-const TAB_ALIAS: Record<string, TabKey> = { review: "roster", accounts: "system", drive: "system" };
+// R34: "#gaps" (the LINE buttons) opens 任務清單 on 有缺額 (VolunteerShifts reads the hash)
+const TAB_ALIAS: Record<string, TabKey> = { review: "roster", accounts: "system", drive: "system", gaps: "open" };
 
 // R15: menu groups (side menu on desktop; one scrolling strip on mobile). R16: grouped by who can use them.
 // R18: each group has its own colour (nav, panel background and heading), so it is clear which part of the
@@ -229,8 +233,10 @@ export default function App() {
   }, []);
   useEffect(() => { if (isAdmin) void refreshPending(); else setPendingCount(0); }, [isAdmin, refreshPending]);
   // R30: shifts whose attendance still needs marking, shown on the 任務管理 menu item; the same kept copy of the task
-  // list as the 任務管理 screen (loaded after sign-in), so marking attendance there changes this number too
-  const tasksSummary = useData<{ attention?: { pendingShifts?: number } }>(isAdmin ? "/api/admin/tasks" : null, 60_000);
+  // list as the 任務管理 screen (loaded after sign-in), so marking attendance there changes this number too.
+  // R34: this stays on every page, so on its own it reloads the task list only when the kept copy is over 5 minutes
+  // old (coming back from LINE used to reload it every time; the 任務管理 screen itself still uses its own age)
+  const tasksSummary = useData<{ attention?: { pendingShifts?: number } }>(isAdmin ? "/api/admin/tasks" : null, BADGE_MAX_AGE_MS);
   const attendanceCount = isAdmin ? tasksSummary.data?.attention?.pendingShifts ?? 0 : 0;
 
   // R17: unhandled problem reports, shown on the 系統設定 menu item (super admin only)
