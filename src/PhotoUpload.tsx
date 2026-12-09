@@ -18,6 +18,20 @@ type Mine = Pick<UploadListResponse, "all" | "uploaderCode" | "driveConnected">;
 
 // R25: types accepted by the server (it also checks the first bytes of each file). A file whose name has no
 // usable extension (some Android gallery or cloud apps) gets one from the type the phone reports.
+// R33: the upload ID is remembered so an interrupted upload can resume after a reload. Some browsers block site
+// storage (or throw when it is full); then uploads still work, they just cannot resume after leaving the page.
+export const resumeStore = {
+  get(key: string): string | undefined {
+    try { return localStorage.getItem(key) ?? undefined; } catch { return undefined; }
+  },
+  set(key: string, value: string): void {
+    try { localStorage.setItem(key, value); } catch { /* not remembered */ }
+  },
+  remove(key: string): void {
+    try { localStorage.removeItem(key); } catch { /* nothing to remove */ }
+  },
+};
+
 const PHOTO_EXT = [".jpg", ".jpeg", ".jfif", ".png", ".heic", ".heif"];
 const VIDEO_EXT = [".mp4", ".mov"];
 const EXT_BY_TYPE: Record<string, string> = { "image/jpeg": ".jpg", "image/pjpeg": ".jpg", "image/png": ".png", "image/heic": ".heic", "image/heif": ".heif", "video/mp4": ".mp4", "video/quicktime": ".mov" };
@@ -87,7 +101,7 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
       if (isPhotoName(name) && file.size > 31457280) { errors.push(file.name + "：照片超過 30 MiB"); continue; }
       const key = "vfs_upload:" + photoDate + "|" + file.name + "|" + file.size + "|" + file.lastModified;
       if (tasksRef.current.some(task => task.key === key && task.state !== "已取消") || next.some(task => task.key === key)) { errors.push(file.name + "：已在上傳清單中"); continue; }
-      next.push({ file, name, key, date: photoDate, id: localStorage.getItem(key) ?? undefined, sent: 0, state: WAITING });
+      next.push({ file, name, key, date: photoDate, id: resumeStore.get(key), sent: 0, state: WAITING });
     }
     setPhotoErrors(errors); setPhotoTasks(old => [...old, ...next]);
     // R25: start right away (choosing the files was the step people thought finished the upload)
@@ -122,7 +136,7 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
     setPhotoTasks(old => old.map(task => task.key === key ? { ...task, ...fields } : task));
   }
   async function runPhoto(task: PhotoTask) {
-    let id = task.id ?? localStorage.getItem(task.key) ?? undefined;
+    let id = task.id ?? resumeStore.get(task.key);
     let sent = task.sent;
     patchPhoto(task.key, { state: "上傳中", error: undefined });
     async function status(idValue: string) {
@@ -134,15 +148,15 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
     try {
       if (id) {
         const st = await status(id);
-        if (!st || ["expired", "cancelled", "failed"].includes(st.status)) { localStorage.removeItem(task.key); id = undefined; sent = 0; }
-        else if (st.status === "completed") { localStorage.removeItem(task.key); patchPhoto(task.key, { state: "完成", sent: task.file.size, id }); return; }
+        if (!st || ["expired", "cancelled", "failed"].includes(st.status)) { resumeStore.remove(task.key); id = undefined; sent = 0; }
+        else if (st.status === "completed") { resumeStore.remove(task.key); patchPhoto(task.key, { state: "完成", sent: task.file.size, id }); return; }
         else sent = st.uploadedBytes ?? 0;
       }
       if (!id) {
         const res = await fetch("/api/photos/uploads", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken }, body: JSON.stringify({ fileName: task.name, size: task.file.size, date: task.date }) });
         const data = await res.json() as { uploadId?: string; error?: string };
         if (!res.ok || !data.uploadId) throw new Error(data.error ?? "UPLOAD_CREATE_FAILED");
-        id = data.uploadId; localStorage.setItem(task.key, id);
+        id = data.uploadId; resumeStore.set(task.key, id);
       }
       while (sent < task.file.size) {
         const part = task.file.slice(sent, Math.min(sent + 8388608, task.file.size));
@@ -151,12 +165,12 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
           try {
             const res = await fetch("/api/photos/uploads/" + id + "?offset=" + sent, { method: "PUT", credentials: "same-origin", headers: { "X-CSRF-Token": csrfToken }, body: part });
             const data = await res.json() as { status?: string; uploadedBytes?: number; error?: string };
-            if (res.ok && data.status === "completed") { localStorage.removeItem(task.key); patchPhoto(task.key, { state: "完成", sent: task.file.size, id }); return; }
+            if (res.ok && data.status === "completed") { resumeStore.remove(task.key); patchPhoto(task.key, { state: "完成", sent: task.file.size, id }); return; }
             if (res.ok && data.status === "active") { sent = data.uploadedBytes ?? sent + part.size; ok = true; }
             else if (res.status === 409 && data.error === "OFFSET_MISMATCH") { sent = data.uploadedBytes ?? sent; ok = true; }
             else if (res.status >= 500 || data.error === "DRIVE_UPLOAD_FAILED") {
               const st = await status(id);
-              if (st?.status === "completed") { localStorage.removeItem(task.key); patchPhoto(task.key, { state: "完成", sent: task.file.size, id }); return; }
+              if (st?.status === "completed") { resumeStore.remove(task.key); patchPhoto(task.key, { state: "完成", sent: task.file.size, id }); return; }
               if (st?.status === "active") sent = st.uploadedBytes ?? sent;
               else throw new Error(data.error ?? "UPLOAD_FAILED");
               await new Promise(resolve => setTimeout(resolve, [1000, 2000, 4000, 8000, 16000][retry]));
@@ -165,14 +179,14 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
             if (retry === 4) { patchPhoto(task.key, { state: "已暫停", sent, id, error: err instanceof Error ? err.message : "NETWORK_ERROR" }); return; }
             await new Promise(resolve => setTimeout(resolve, [1000, 2000, 4000, 8000, 16000][retry]));
             const st = await status(id).catch(() => null);
-            if (st?.status === "completed") { localStorage.removeItem(task.key); patchPhoto(task.key, { state: "完成", sent: task.file.size, id }); return; }
+            if (st?.status === "completed") { resumeStore.remove(task.key); patchPhoto(task.key, { state: "完成", sent: task.file.size, id }); return; }
             if (st?.status === "active") sent = st.uploadedBytes ?? sent;
           }
         }
         if (!ok) { patchPhoto(task.key, { state: "已暫停", sent, id }); return; }
         patchPhoto(task.key, { sent, id, state: "上傳中" });
       }
-      localStorage.removeItem(task.key); patchPhoto(task.key, { state: "完成", sent: task.file.size, id });
+      resumeStore.remove(task.key); patchPhoto(task.key, { state: "完成", sent: task.file.size, id });
     } catch (err) { patchPhoto(task.key, { state: "失敗", error: err instanceof Error ? err.message : "UPLOAD_FAILED", id, sent }); }
   }
   /** R29: makes the date folder before files of that date start, so parallel uploads do not each try to make it. */
@@ -222,7 +236,7 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
       const res = await fetch("/api/photos/uploads/" + task.id, { method: "DELETE", credentials: "same-origin", headers: { "X-CSRF-Token": csrfToken } });
       if (!res.ok && res.status !== 404) { patchPhoto(task.key, { error: (await res.json() as { error?: string }).error ?? "CANCEL_FAILED" }); return; }
     }
-    localStorage.removeItem(task.key); patchPhoto(task.key, { state: "已取消" });
+    resumeStore.remove(task.key); patchPhoto(task.key, { state: "已取消" });
   }
 
   const photoBusy = photoTasks.some(task => task.state === WAITING || task.state === "上傳中");

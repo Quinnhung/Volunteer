@@ -90,8 +90,9 @@ for (const method of ["POST", "GET"]) {
   check(`R05 bootstrap ${method} (valid token+origin+session) -> 404`, b.status === 404, { status: b.status, body: await b.clone().text() });
 }
 check("R05 bootstrap attempts wrote nothing", JSON.stringify([...store.keys()].sort()) === storeKeysBefore && !store.has("system/bootstrap") && ![...store.keys()].some(k => k.startsWith("admins/") || k.startsWith("auditLogs/")));
+// R33 (D-074): the other Phase 0 test endpoints were removed too: 404 even with the old switch and token
 const hOk = await req("GET", "/api/dev/firestore/health", { Authorization: "Bearer " + DEV });
-check("R05 other dev endpoint still works with token", hOk.status === 200 && (await hOk.json() as any).ok === true);
+check("R33 former dev endpoint -> 404 even with token", hOk.status === 404);
 check("R05 dev gate unchanged (wrong token -> 404)", (await req("GET", "/api/dev/firestore/health", { Authorization: "Bearer nope" })).status === 404);
 check("R05 dev gate unchanged (flag off -> 404)", (await worker.fetch(new Request(ORIGIN + "/api/dev/firestore/health", { headers: { Authorization: "Bearer " + DEV } }), { ...env, DEV_ENDPOINTS_ENABLED: "false" })).status === 404);
 

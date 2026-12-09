@@ -35,6 +35,16 @@ const ISO_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\
 const ID_PATTERN = /^[A-Za-z0-9]{20}$/;
 const SUB_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 const TASK_STATUSES = ["draft", "published", "closed"] as const;
+/**
+ * R33 (D-074): open tasks (draft, published) and archived ones are read with separate queries. Before, one query read
+ * every task with a limit of 500 and no order, so a long history of archived tasks could silently push open tasks out
+ * of 任務管理 and the LINE /待辦 counts. Both are single-field conditions (no composite index).
+ */
+const OPEN_TASKS_MAX = 500;
+const CLOSED_TASKS_MAX = 2000;
+function openTasksQuery(select?: string[]) {
+  return { filters: [{ field: "status", op: "IN" as const, value: ["draft", "published"] }], ...(select ? { select } : {}), limit: OPEN_TASKS_MAX };
+}
 const SHIFT_STATUSES = ["open", "closed", "cancelled"] as const;
 
 type Values = Record<string, string | number | boolean | null>;
@@ -435,7 +445,7 @@ export async function myShiftsForLine(ctx: FirestoreContext, sub: string): Promi
  * tasks that are not archived (待確認出勤), and shifts that have not ended with people waiting (候補), how many of those
  * have a free place to promote someone into. */
 export async function adminTodoForLine(ctx: FirestoreContext): Promise<{ pendingAttendance: number; waitlistShifts: number; waitlistWithRoom: number }> {
-  const tasks = await runQuery(ctx, "tasks", { select: ["status", "kind", "totalCapacity"], limit: 500 });
+  const tasks = await runQuery(ctx, "tasks", openTasksQuery(["status", "kind", "totalCapacity"]));
   const openIds = tasks.filter((task) => ID_PATTERN.test(task.id) && fromFields(task.fields).status !== "closed").map((task) => task.id);
   if (openIds.length === 0) return { pendingAttendance: 0, waitlistShifts: 0, waitlistWithRoom: 0 };
   const [shiftDocs, regDocs] = await Promise.all([
@@ -697,7 +707,11 @@ function countPending(facts: Map<string, TaskFacts>, regs: Array<{ fields: Recor
 }
 
 async function listTasks(ctx: FirestoreContext): Promise<Response> {
-  const tasks = await runQuery(ctx, "tasks", { limit: 500 });
+  const [openTasks, closedTasks] = await Promise.all([
+    runQuery(ctx, "tasks", openTasksQuery()),
+    runQuery(ctx, "tasks", { filters: [{ field: "status", op: "EQUAL", value: "closed" }], limit: CLOSED_TASKS_MAX }),
+  ]);
+  const tasks = [...openTasks, ...closedTasks];
   const now = new Date();
   const nowMs = now.getTime();
   const taskValues = new Map(tasks.map((task) => [task.id, fromFields(task.fields)]));
