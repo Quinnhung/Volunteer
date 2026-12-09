@@ -142,7 +142,8 @@ function shift(taskId: string, startMs: number, hours: number, extra: Record<str
 function reg(taskId: string, shiftId: string, who: string, status = "active", attendance: string | null = null) {
   set("registrations/" + shiftId + "__" + who, { taskId, shiftId, volunteerSub: who, realName: "x", status, source: "volunteer", attendance });
 }
-const list = async () => (await J(get(ADM, "/api/admin/tasks"))).body.items as any[];
+// R36: archived tasks come from ?archived=1; the two lists together are what the page shows under 全部
+const list = async () => [...(await J(get(ADM, "/api/admin/tasks"))).body.items, ...(await J(get(ADM, "/api/admin/tasks?archived=1"))).body.items] as any[];
 const find = (items: any[], id: string) => items.find(i => i.id === id);
 
 // A: ended 3 days ago, two shifts, one attendance unconfirmed, one present, one absent, one cancelled registration

@@ -1,6 +1,6 @@
 import type { Env } from "./env";
 import type { FirestoreContext } from "./firestore";
-import { batchGet, commit, fromFields, getDocument, runQuery, toFields } from "./firestore";
+import { QUOTA_TEXT, batchGet, commit, firestoreQuotaHits, fromFields, getDocument, runQuery, toFields } from "./firestore";
 import { getFirestoreContext } from "./gcp";
 import { auditWrite, checkWrite, docName, fail, getCaller, json, uploaderCode } from "./access";
 import { CANCEL_HOURS, adminTodoForLine, myShiftsForLine, serviceRecords, shiftsForLine, volunteerShiftData, volunteerShiftItems } from "./scheduling";
@@ -9,6 +9,7 @@ import { announcementsForLine } from "./announcements";
 import { STATUS_PATH, needsAttention } from "./backup";
 import { publicSettings } from "./siteSettings";
 import type { SiteSettings, ThemeId } from "../src/siteConfig";
+import { defaultSettings } from "../src/siteConfig";
 
 // R26 (2026-12-08, D-066): LINE bot on a LINE Official Account in the same provider as LINE Login, so a LINE user
 // ID in a webhook is the same as the LINE sub the site stores. Replies only (Reply API: no monthly message quota);
@@ -572,6 +573,7 @@ async function scheduleReply(env: Env, ctx: FirestoreContext, token: string, cmd
 
 /** Handles one event; returns what was done (for the status record and the tests), never throws. */
 export async function handleEvent(env: Env, ctx: FirestoreContext, event: LineEvent, site: string): Promise<string> {
+  const quotaBefore = firestoreQuotaHits();
   try {
     if (event.mode && event.mode !== "active") return "standby";
     const source = event.source ?? {};
@@ -641,6 +643,16 @@ export async function handleEvent(env: Env, ctx: FirestoreContext, event: LineEv
     }
     return "ignored"; // multi-person chats ("room") and other event types
   } catch {
+    // R36: Firestore's daily free limit is used up — a one-to-one chat is told why (groups get no answer, as before)
+    if (firestoreQuotaHits() !== quotaBefore && event.source?.type === "user" && event.replyToken) {
+      try {
+        // colours and names from the cached settings; the defaults when those need the database too
+        const settings = await publicSettings(env, false).catch(() => defaultSettings());
+        return (await reply(env, event.replyToken, [noticeMessage("暫時無法查詢", QUOTA_TEXT, settings)])) ? "quota_notice" : "reply_failed";
+      } catch {
+        return "error";
+      }
+    }
     return "error";
   }
 }

@@ -14,6 +14,11 @@ import { addDays, errorOf, errorText, formatDate, formatTime, postJson, taipeiPa
 import { fetchData, peekData, useData } from "./dataCache";
 
 const TASKS_URL = "/api/admin/tasks";
+/** R36 (D-077): archived tasks are loaded only when a filter shows them */
+const CLOSED_URL = "/api/admin/tasks?archived=1";
+const ARCHIVED_MAX_AGE_MS = 10 * 60_000;
+/** filters that show archived tasks */
+export const needsArchived = (filter: StatusFilter) => filter === "closed" || filter === "all";
 export type TasksResponse = { items: Task[]; attention?: Attention };
 
 /** R30: when a shift ends (flexible slots: the slot's end; otherwise start + longest length) */
@@ -60,7 +65,7 @@ function taskFormProblem(form: TaskForm): string {
   if (form.maxHours < form.minHours) return "值勤時數的上限不能小於下限";
   return "";
 }
-type StatusFilter = "open" | "running" | "ended" | "closed" | "all";
+export type StatusFilter = "open" | "running" | "ended" | "closed" | "all";
 type FormKind = "add" | "copy" | "edit" | "promo";
 type OpenForm = { taskId: string; kind: FormKind } | null;
 
@@ -114,10 +119,19 @@ function periodText(task: Task): string {
 export default function AdminTasks({ csrfToken, superAdmin = false }: { csrfToken: string; superAdmin?: boolean }) {
   // R23: the task list is kept while the page is open (dataCache.ts), so coming back to this tab shows it at once
   const tasksData = useData<TasksResponse>(TASKS_URL);
-  const tasks = tasksData.data?.items ?? [];
-  const tasksLoading = tasksData.loading;
-  const [shiftsRefreshing, setShiftsRefreshing] = useState<Record<string, boolean>>({});
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("open");
+  // R36: archived tasks once 已關閉封存 or 全部 is chosen (then kept like the main list)
+  const [wantArchived, setWantArchived] = useState(() => !!peekData(CLOSED_URL));
+  useEffect(() => { if (needsArchived(statusFilter)) setWantArchived(true); }, [statusFilter]);
+  // archived tasks rarely change (archiving and reopening here refresh the list): read again after 10 minutes at most
+  const closedData = useData<TasksResponse>(wantArchived ? CLOSED_URL : null, ARCHIVED_MAX_AGE_MS);
+  const archivedLoaded = !!closedData.data;
+  const openItems = tasksData.data?.items ?? [];
+  const openIds = new Set(openItems.map(task => task.id));
+  // while both lists reload after archiving, a task may briefly be in both: the main list wins
+  const tasks = [...openItems, ...(closedData.data?.items ?? []).filter(task => !openIds.has(task.id))];
+  const tasksLoading = tasksData.loading || (needsArchived(statusFilter) && closedData.loading);
+  const [shiftsRefreshing, setShiftsRefreshing] = useState<Record<string, boolean>>({});
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [query, setQuery] = useState("");
@@ -139,13 +153,15 @@ export default function AdminTasks({ csrfToken, superAdmin = false }: { csrfToke
 
   const loadTasks = useCallback(async () => {
     try {
-      await fetchData(TASKS_URL);
+      // archiving or reopening moves a task between the two lists, so the archived one is refreshed too once loaded
+      await Promise.all([fetchData(TASKS_URL), peekData(CLOSED_URL) ? fetchData(CLOSED_URL) : Promise.resolve()]);
     } catch (caught) {
       fb.error("list", errorOf(caught));
     }
     // fb only sets a message
   }, []);
   useEffect(() => { if (tasksData.error && !tasksData.data) fb.error("list", errorText(tasksData.error)); }, [tasksData.error]);
+  useEffect(() => { if (closedData.error && !closedData.data) fb.error("list", errorText(closedData.error)); }, [closedData.error]);
 
   const loadShifts = useCallback(async (taskId: string): Promise<AdminShift[]> => {
     setShiftsRefreshing(old => ({ ...old, [taskId]: true }));
@@ -526,7 +542,8 @@ export default function AdminTasks({ csrfToken, superAdmin = false }: { csrfToke
         <div className="filter-row" role="group" aria-label="任務狀態">
           {STATUS_FILTERS.map(([value, label]) => (
             <button key={value} type="button" className={"btn btn-small" + (statusFilter === value ? " btn-selected" : "")} onClick={() => setStatusFilter(value)}>
-              {label}（{filtered(value).length}）
+              {/* R36: archived tasks are not loaded yet, so their count is unknown */}
+              {needsArchived(value) && !archivedLoaded ? label : `${label}（${filtered(value).length}）`}
             </button>
           ))}
         </div>
@@ -543,7 +560,7 @@ export default function AdminTasks({ csrfToken, superAdmin = false }: { csrfToke
         </div>
       </div>
 
-      <Refreshing on={tasksData.refreshing} />
+      <Refreshing on={tasksData.refreshing || closedData.refreshing} />
       <Feedback state={fb.feedback} at="list" />
       {tasksLoading ? <p className="hint">載入中…</p> : shown.length === 0 ? <p className="empty">{tasks.length === 0 ? "還沒有任務" : "沒有符合篩選的任務"}</p> : shown.map(task => {
         const isOpen = !!expanded[task.id];

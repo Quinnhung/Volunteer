@@ -11,10 +11,10 @@ import { handleSheetsRequest } from "./sheets";
 import { handleBackupRequest, runAutoBackup } from "./backup";
 import { handleSiteSettingsRequest } from "./siteSettings";
 import { handleLineBotRequest } from "./line-bot";
-import { INVITE_TOKEN, decideLogin, handleInviteRequest, inviteHash, loginPaths } from "./invites";
+import { INVITE_TOKEN, decideLogin, handleInviteRequest, inviteHash, inviteTokenValid, loginPaths } from "./invites";
 import { handleLogout, handleMe } from "./auth-api";
 import { getFirestoreContext } from "./gcp";
-import { FirestoreError, batchGet, commit, toFields } from "./firestore";
+import { FirestoreError, QUOTA_TEXT, batchGet, commit, firestoreQuotaHits, nextQuotaReset, toFields } from "./firestore";
 import { createSessionWrites, isSessionConfigured, sessionCookie } from "./session";
 import { errorCodeOf, logEntry } from "./requestLog";
 
@@ -345,7 +345,9 @@ async function completeLineLogin(request: Request, env: Env): Promise<Response> 
         ? claims.picture
         : "";
       const userPath = "users/" + userSub;
-      const hash = savedState.invite ? await inviteHash(savedState.invite) : null;
+      // R36: an invitation code without a valid signature is "invalid" at once (its document is not read)
+      const inviteOk = savedState.invite ? await inviteTokenValid(env, savedState.invite) : false;
+      const hash = inviteOk ? await inviteHash(savedState.invite!) : null;
       // R32 (D-073): member gate and invitation. A second try re-reads everything when another login used the same
       // invitation (or changed this person's records) at the same moment.
       for (let attempt = 0; ; attempt += 1) {
@@ -353,6 +355,7 @@ async function completeLineLogin(request: Request, env: Env): Promise<Response> 
         const existingUser = userDocs.get(userPath);
         const now = new Date();
         const decision = decideLogin(ctx, userDocs, userSub, hash, now);
+        if (savedState.invite && !inviteOk && decision.joined === null) decision.joined = "invalid";
         if (!decision.allowed) {
           // the gate is closed and this LINE account is not a member and has no usable invitation: nothing is stored
           return new Response(null, {
@@ -400,7 +403,7 @@ async function completeLineLogin(request: Request, env: Env): Promise<Response> 
           Location: "/" + (decision.joined ? "?joined=" + decision.joined : ""),
           "Cache-Control": "no-store",
         });
-        headers.append("Set-Cookie", sessionCookie(session.sessionId));
+        headers.append("Set-Cookie", sessionCookie(session.cookieValue));
         headers.append("Set-Cookie", clearStateCookie());
         return new Response(null, { status: 302, headers });
       }
@@ -410,6 +413,19 @@ async function completeLineLogin(request: Request, env: Env): Promise<Response> 
   } catch {
     return htmlPage("登入服務暫時無法使用", "連線處理發生錯誤，請稍後重新嘗試。", 502);
   }
+}
+
+/** R36 (D-077): Firestore's daily free limit is used up. 503 with Retry-After = seconds until the limits start again. */
+function quotaResponse(url: URL): Response {
+  const now = new Date();
+  const reset = nextQuotaReset(now);
+  const retryAfter = String(Math.max(60, Math.ceil((reset.getTime() - now.getTime()) / 1000)));
+  if (url.pathname === "/api/auth/line/callback") {
+    const page = htmlPage("登入服務暫時無法使用", QUOTA_TEXT, 503);
+    page.headers.set("Retry-After", retryAfter);
+    return page;
+  }
+  return json({ error: "DB_QUOTA_EXCEEDED", retryAt: reset.toISOString() }, 503, { "Retry-After": retryAfter });
 }
 
 /** R24: the part of Cloudflare's scheduled-event context this Worker uses. */
@@ -424,8 +440,11 @@ export default {
   async fetch(request: Request, env: Env, ctx?: ScheduledContext): Promise<Response> {
     const url = new URL(request.url);
     const started = Date.now();
+    const quotaBefore = firestoreQuotaHits();
     try {
-      const response = await route(request, env, url, ctx);
+      let response = await route(request, env, url, ctx);
+      // R36: a server error caused by Firestore's daily free limit gets its own answer
+      if (response.status >= 500 && firestoreQuotaHits() !== quotaBefore) response = quotaResponse(url);
       if (url.pathname.startsWith("/api/")) {
         const error = await errorCodeOf(response);
         console.log(JSON.stringify(logEntry(request.method, url.pathname, response.status, Date.now() - started, error)));
@@ -433,6 +452,10 @@ export default {
       return response;
     } catch {
       // The error itself is not logged: its message can contain Firestore paths with LINE sub values.
+      if (firestoreQuotaHits() !== quotaBefore) {
+        console.error(JSON.stringify(logEntry(request.method, url.pathname, 503, Date.now() - started, "DB_QUOTA_EXCEEDED")));
+        return quotaResponse(url);
+      }
       console.error(JSON.stringify(logEntry(request.method, url.pathname, 500, Date.now() - started, "UNCAUGHT")));
       return json({ error: "INTERNAL_ERROR" }, 500);
     }

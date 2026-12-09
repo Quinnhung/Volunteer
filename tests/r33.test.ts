@@ -156,7 +156,10 @@ set("registrations/zzzzzzzzzzzzzzzzzzs2_" + V2, { shiftId: "zzzzzzzzzzzzzzzzzzs2
 const list = await J(get(ADM, "/api/admin/tasks"));
 const ids = new Set((list.body.items ?? []).map((t: any) => t.id));
 check("task list: all 3 open tasks are listed although 600 archived tasks come first", list.status === 200 && OPEN.every(id => ids.has(id)), { status: list.status, count: ids.size });
-check("task list: archived tasks are still listed too (603 in all)", ids.size === 603);
+// R36 (D-077): archived tasks moved to ?archived=1 (asked for by the 已關閉封存 / 全部 filters only)
+const archivedList = await J(get(ADM, "/api/admin/tasks?archived=1"));
+check("task list: open tasks by default (3); archived ones with ?archived=1 (600), 603 in all", ids.size === 3 &&
+  archivedList.status === 200 && archivedList.body.items.length === 600 && archivedList.body.attention === undefined, { open: ids.size, archived: archivedList.body.items?.length });
 check("task list: the open task's started shift is counted as 待確認出勤", (list.body.items.find((t: any) => t.id === OPEN[0])?.pendingAttendance ?? 0) === 1 && list.body.attention?.pendingShifts === 1, list.body.attention);
 const ctx = await getFirestoreContext(env);
 const todo = await adminTodoForLine(ctx);
@@ -173,7 +176,7 @@ await adminTodoForLine(ctx);
 (globalThis as any).fetch = realFetch;
 const taskQueries = queries.filter(q => q.from[0].collectionId === "tasks");
 const describe = (q: any) => q.where?.fieldFilter ? q.where.fieldFilter.field.fieldPath + " " + q.where.fieldFilter.op : "NONE";
-check("every task query has a status condition (no unfiltered read)", taskQueries.length === 3 && taskQueries.every(q => describe(q).startsWith("status ")), taskQueries.map(describe));
+check("every task query has a status condition; the default list no longer reads archived tasks (R36)", taskQueries.length === 2 && taskQueries.every(q => describe(q) === "status IN"), taskQueries.map(describe));
 check("open tasks: status IN [draft, published]", taskQueries.filter(q => q.where.fieldFilter.op === "IN").length === 2 &&
   taskQueries.filter(q => q.where.fieldFilter.op === "IN").every(q => JSON.stringify(q.where.fieldFilter.value.arrayValue.values.map((v: any) => v.stringValue)) === JSON.stringify(["draft", "published"])));
 check("task list: a non-admin still gets 403", (await J(get(V1, "/api/admin/tasks"))).status === 403);

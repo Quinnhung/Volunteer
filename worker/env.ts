@@ -2,6 +2,8 @@
 export interface KVStore {
   get(key: string): Promise<string | null>;
   put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+  /** R36 (optional so older test stand-ins still fit) */
+  delete?(key: string): Promise<void>;
 }
 
 export interface Env {

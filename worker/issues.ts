@@ -2,6 +2,7 @@ import type { Env } from "./env";
 import type { FirestoreContext } from "./firestore";
 import { FirestoreError, commit, fromFields, getDocument, runQuery, toFields } from "./firestore";
 import { getFirestoreContext } from "./gcp";
+import { allowAnonymous } from "./rateLimit";
 import { auditWrite, checkWrite, cleanText, docName, fail, getCaller, json, randomId, readJson } from "./access";
 
 // R17 (2026-12-04): "問題回報" — anyone (logged in or not) can send a problem report from the page footer.
@@ -36,6 +37,8 @@ function counterWrite(ctx: FirestoreContext, path: string, doc: { exists: boolea
 
 async function submit(request: Request, env: Env, url: URL): Promise<Response> {
   if (request.headers.get("Origin") !== url.origin) return fail("ORIGIN_MISMATCH", 403);
+  // R36: a first, approximate limit kept in memory, so a flood is stopped before the counters below are read
+  if (!allowAnonymous(request, "issue")) return fail("TOO_MANY_REPORTS", 429);
   const body = await readJson(request);
   if (!body) return fail("INVALID_JSON", 400);
   // bots fill every field; people never see this one

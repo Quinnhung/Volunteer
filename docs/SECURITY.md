@@ -1,6 +1,6 @@
 # 安全與權限規範（SECURITY）
 
-- 更新日期：2026-12-09（R35）
+- 更新日期：2026-12-09（R36）
 - 本文件寫的是目前實作的安全規則。新功能必須符合本文件；要改規則時先在 [DECISIONS](DECISIONS.md) 記錄。
 
 ## 1. 原則
@@ -22,7 +22,7 @@
 - LINE Login Channel 必須是 Published，否則只有 Channel 管理者與測試者能登入。
 - 登入沒有密碼可猜，callback 必須同時通過簽章 Cookie、PKCE 與 ID Token 驗證才寫入資料庫，因此不另做登入速率限制（D-023）。
 - 新成員門禁（R32，D-073）：關閉時，ID Token 驗證完成後、寫入任何資料前，從 Firestore 讀取門禁與此人的管理員、志工、申請文件（不用快取）；不是成員又沒有可用邀請的人導回 `/?login=closed`，不建立 Session、不寫 users 或任何紀錄。
-- 邀請連結隨機碼從 `/api/auth/line/start?invite=` 帶入，與 state、nonce 一起放在上述簽章 Cookie 裡經過 LINE，callback 時才算出雜湊查邀請；格式不符的隨機碼直接忽略（當成一般登入）。
+- 邀請連結隨機碼從 `/api/auth/line/start?invite=` 帶入，與 state、nonce 一起放在上述簽章 Cookie 裡經過 LINE，callback 時才算出雜湊查邀請；格式不符的隨機碼直接忽略（當成一般登入）。R36：格式正確但簽章不符的邀請碼不查資料庫，直接告訴首頁「無效」（D-077）。
 
 ## 3. 角色與權限
 
@@ -45,6 +45,7 @@
 
 - Cookie `__Host-vfs_session`：HttpOnly、Secure、SameSite=Lax、Path=/，不設 Domain。
 - Session ID 為 32 bytes 密碼學安全亂數；Firestore 只存 HMAC 雜湊，不存原始值。
+- R36（D-077）：Cookie 值為「Session ID＋.＋簽章」，簽章為 `HMAC-SHA256(SESSION_HASH_SECRET, "session-cookie:"+ID)` 前 16 bytes（以雜湊後比較，不洩漏比對時間）。沒有簽章或簽章不符的 Cookie 當作未登入，不讀資料庫；R36 以前的 Cookie 一律失效。
 - 絕對期限 30 天、閒置 14 天；登出以 revokedAt 撤銷。
 - 角色不存在 Session，每次請求重新查 Firestore。
 - 所有寫入型 API 檢查 Origin 與 CSRF Token；CSRF Token 由 `SESSION_HASH_SECRET` 以不同用途標籤衍生。
@@ -55,14 +56,14 @@
 - 前端不直接讀寫 Firestore；Security Rules 全部拒絕。Worker 服務帳號只有 `roles/datastore.user`，金鑰只在 Cloudflare Secret。
 - 不接受前端指定的 role、isAdmin、approved、registeredCount 等敏感值。
 - ID 與查詢參數以格式白名單檢查，不合格的值直接忽略或拒絕；列表 API 有筆數上限（上傳清單每次讀一個日期，最多 1,000 筆；日期格式不符回 400 INVALID_DATE）。
-- 錯誤回應只回大寫錯誤代碼（例如 SHIFT_FULL），不回資料庫路徑、Token 或內部設定；未預期的例外回 `500 INTERNAL_ERROR`。
+- 錯誤回應只回大寫錯誤代碼（例如 SHIFT_FULL），不回資料庫路徑、Token 或內部設定；未預期的例外回 `500 INTERNAL_ERROR`。Firestore 每日免費額度用完時回 `503 DB_QUOTA_EXCEEDED`（只附重置時間，R36）。
 - 名額相關寫入一律在 transaction 中完成；管理員修改以 Firestore `updateTime` 作為前置條件。
 - LINE sub 與真實姓名只提供給有權限的管理員介面；問題回報者與照片上傳者的 LINE sub 不回傳前端。
 - 不需登入的 API 只有四個：
   - `GET /api/public/announcements`：只回已發布且對外公開的公告（最多 10 則，不含管理欄位）。
   - `GET /api/public/site`：只回網站設定中顯示用的文字與配色（預設值已補上），以及新成員門禁是否關閉（R32，首頁要顯示對應文字），不含修改人、時間、個資告知或任何其他設定值。聯絡方式本來就是公開資料，設定頁提醒只填可以公開的內容（D-058）。
-  - `POST /api/invites/check`（R32）：檢查 Origin；只回邀請連結的狀態（可用、已綁定、已使用、已撤銷、已過期、無效）、角色與到期時間，不回對象、產生者或 LINE 識別碼，也不會用掉連結。隨機碼有 256 位元，無法猜測，不另做次數限制。
-  - `POST /api/issue-reports`：檢查 Origin、隱藏誘捕欄位、長度與類型白名單；同一網路位址每小時最多 5 筆、全站每天最多 200 筆；網路位址只以 HMAC 雜湊存在計數文件。
+  - `POST /api/invites/check`（R32）：檢查 Origin；只回邀請連結的狀態（可用、已綁定、已使用、已撤銷、已過期、無效）、角色與到期時間，不回對象、產生者或 LINE 識別碼，也不會用掉連結。R36（D-077）：邀請碼加簽章，假的不讀資料庫直接回「無效」；同一網路位址 10 分鐘最多 30 次、每份 Worker 全部 300 次，超過回 429 TOO_MANY_REQUESTS（記憶體計數，不存網路位址）。
+  - `POST /api/issue-reports`：檢查 Origin、隱藏誘捕欄位、長度與類型白名單；同一網路位址每小時最多 5 筆、全站每天最多 200 筆；網路位址只以 HMAC 雜湊存在計數文件。R36：讀計數文件前先在記憶體擋下灌量（同一位址 10 分鐘 10 次、每份 Worker 全部 60 次），不存網路位址（D-077）。
 - `GET /api/health`、`/api/auth/line/config` 只回傳服務名稱與是否已設定，不含任何設定值。
 - Phase 0 的測試端點 `/api/dev/*` 與設定檢查端點 `/api/auth/line/diagnostics` 已在 R33 移除（D-074），一律回一般 404。
 - 公告與個資告知的 HTML 以白名單清理（只留基本排版標籤與 http／https／mailto 連結，移除其他屬性與 script、style、iframe 等），存檔與讀取時各清理一次（D-044、D-059）。
@@ -117,7 +118,7 @@
 
 ## 9a. Workers KV 快取
 
-- KV（綁定 `VFS_CACHE`）只放：Firestore 與 Google Drive 的存取權杖（比實際到期早約 10 分鐘失效）、公開的網站設定與對外公告（D-062）。不放 refresh token、Session、權限、姓名、LINE sub、名額或班表。
+- KV（綁定 `VFS_CACHE`）只放：Firestore 與 Google Drive 的存取權杖（比實際到期早約 10 分鐘失效）、公開的網站設定與對外公告（D-062），以及志工名冊的出席次數與時數（10 分鐘，以 LINE sub 的 SHA-256 前 16 碼對應，R36，D-077）。不放 refresh token、Session、權限、姓名、LINE sub、名額或班表。
 - 權杖存在 KV，Cloudflare 帳號的成員看得到；權杖 1 小時內失效。Cloudflare 帳號成員要盡量少，成員異動時可在 KV 刪除 `gtoken:`、`drive-token:` 開頭的鍵（下次請求會重新取得）。
 - 權杖不出現在 API 回應、Worker 記錄或錯誤訊息（r23 模擬測試檢查）。
 - KV 讀寫失敗時改回直接查 Firestore 或向 Google 取得，不影響權限檢查。

@@ -182,7 +182,7 @@ check("近期缺人: next 7 days, sign-up open, not full (oldest first); flexibl
 check("近期缺人 leaves out full, sign-up closed / stopped / not yet open, beyond 7 days and draft shifts",
   ![sid("S2"), sid("S3"), sid("S4"), sid("S5"), sid("S6"), sid("S9"), sid("S8")].some(id => ids(a.short).includes(id)));
 const t1 = r.body.items.find((x: any) => x.id === tid(1)), t2 = r.body.items.find((x: any) => x.id === tid(2));
-check("task cards keep their 待確認出勤 N 人 (same rule)", t1.pendingAttendance === 1 && t2.pendingAttendance === 1 && r.body.items.find((x: any) => x.id === tid(4)).pendingAttendance === null);
+check("task cards keep their 待確認出勤 N 人 (same rule)", t1.pendingAttendance === 1 && t2.pendingAttendance === 1 && (await J(get(ADM, "/api/admin/tasks?archived=1"))).body.items.find((x: any) => x.id === tid(4)).pendingAttendance === null);
 check("shifts sent with the task list carry their own pending count", t2.shiftPreview.items.find((x: any) => x.id === sid("P3"))?.pendingAttendance === 1 &&
   t1.shiftPreview.items.every((x: any) => typeof x.pendingAttendance === "number"));
 check("no extra reads for 待處理 (task list stays well under the 50-request limit)", subTasks <= 8, subTasks);

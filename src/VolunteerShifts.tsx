@@ -104,13 +104,16 @@ export function withUpdatedShift(list: ShiftList, updated: Shift): ShiftList {
   });
   return { ...list, items: items.some(item => item.id === updated.id) ? items : [...items, updated] };
 }
+/** R36 (D-077): 服務紀錄 changes only when an admin marks attendance; it is read again after 10 minutes (or on reload),
+ * not each time the page comes back into view (it reads every shift the volunteer has served). */
+export const RECORDS_MAX_AGE_MS = 10 * 60_000;
 const hoursOf = (shift: Shift) => shift.durationMaxHours ? `${shift.durationHours}～${shift.durationMaxHours}` : String(shift.durationHours);
 
 /** view "mine" = shifts I am signed up for, by date; view "open" (任務清單) = every shift volunteers can see, in one of the three modes. */
 export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string; view: "mine" | "open" }) {
   const shiftsData = useData<ShiftList>(SHIFTS_URL);
   const items = shiftsData.data?.items ?? [];
-  const records = useData<Records>(view === "mine" ? "/api/shifts/records" : null, 60_000).data ?? null;
+  const records = useData<Records>(view === "mine" ? "/api/shifts/records" : null, RECORDS_MAX_AGE_MS).data ?? null;
   const [busyId, setBusyId] = useState("");
   const [mode, setMode] = useState<OpenMode>(() => savedMode(window.location.hash));
   const [dateFrom, setDateFrom] = useState("");

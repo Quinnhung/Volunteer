@@ -10,6 +10,8 @@ import type { Env } from "./env";
 //   drive-token:v1       Google Drive access token of the connected account   (expires ~10 min before Google's expiry)
 //   public:site:v1       display settings for /api/public/site                  (written on save; filled on a miss for 1 h)
 //   public:news:v1       public announcements for /api/public/announcements     (written on change; filled on a miss for 1 h)
+//   roster-totals:v1     R36: 志工名冊's 出席／時數 per volunteer, keyed by a hash of the LINE ID (filled on a miss for
+//                        10 min; removed when attendance is marked or a sign-up is cancelled by an admin)
 
 export const KV_MIN_TTL = 60; // Cloudflare's minimum expirationTtl
 
@@ -29,6 +31,17 @@ export async function kvPutJson(env: Env, key: string, value: unknown, ttlSecond
   try {
     const options = ttlSeconds === undefined ? undefined : { expirationTtl: Math.max(KV_MIN_TTL, Math.floor(ttlSeconds)) };
     await env.VFS_CACHE.put(key, JSON.stringify(value), options);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** R36: removes a cached value; a failure is ignored (the value then expires by its own time). */
+export async function kvDelete(env: Env, key: string): Promise<boolean> {
+  if (!env.VFS_CACHE || typeof env.VFS_CACHE.delete !== "function") return false;
+  try {
+    await env.VFS_CACHE.delete(key);
     return true;
   } catch {
     return false;

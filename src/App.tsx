@@ -15,7 +15,7 @@ import SiteSettingsPage from "./SiteSettings";
 import { InvitePanel, MemberGatePanel } from "./MemberAccess";
 import { BrandMark, LandingCard, SiteFooter } from "./SiteViews";
 import { RichBody } from "./AnnouncementViews";
-import { errorOf, formatDateTime } from "./scheduleFormat";
+import { errorOf, errorText, formatDateTime } from "./scheduleFormat";
 import { GATE_CLOSED_TEXT, mergeSettings } from "./siteConfig";
 import type { GroupKey, SiteSettings, TabKey } from "./siteConfig";
 import { applySite, currentSite, groupName, markSiteSaved, siteUrl, tabName } from "./siteState";
@@ -31,7 +31,7 @@ type LineLoginConfig = {
 };
 
 type ConnectionState = "checking" | "online" | "offline";
-type MeState = "checking" | "ready" | "error";
+type MeState = "checking" | "ready" | "error" | "quota";
 
 type ApplicationMe = {
   status: "none" | "pending" | "approved" | "rejected" | "revoked";
@@ -95,7 +95,8 @@ function rememberTarget() {
 // R32 (D-073): an invitation link opens "/?invite=<token>". The token is taken out of the address bar at once (so it is
 // not left in the history or shared by accident) and kept for this browser tab until the LINE login uses it.
 const INVITE_KEY = "vfs-invite";
-const INVITE_TOKEN = /^[A-Za-z0-9_-]{43}$/;
+// R36: same form as worker/invites.ts (32 characters + "." + 22-character signature); older links are shown as invalid
+const INVITE_TOKEN = /^[A-Za-z0-9_-]{32}\.[A-Za-z0-9_-]{22}$/;
 function forgetInvite() {
   try { sessionStorage.removeItem(INVITE_KEY); } catch { /* storage unavailable */ }
 }
@@ -209,6 +210,15 @@ export default function App() {
   const refreshMe = useCallback(async () => {
     try {
       const response = await fetch("/api/me", { credentials: "same-origin" });
+      // R36: Firestore's daily free limit is used up (worker/index.ts quotaResponse)
+      if (response.status === 503) {
+        const problem = await response.json().catch(() => null) as { error?: unknown } | null;
+        if (problem?.error === "DB_QUOTA_EXCEEDED") {
+          setAccount(null);
+          setMeState("quota");
+          return;
+        }
+      }
       if (!response.ok) throw new Error("Unable to read session");
       const result = (await response.json()) as MeResponse;
       setAccount(result);
@@ -292,6 +302,9 @@ export default function App() {
       if (INVITE_TOKEN.test(fromLink)) {
         token = fromLink;
         try { sessionStorage.setItem(INVITE_KEY, fromLink); } catch { /* storage unavailable */ }
+      } else {
+        // R36: a broken or pre-R36 link says so (nothing is asked from the server)
+        setInviteInfo({ status: "invalid" });
       }
     } else {
       try { token = sessionStorage.getItem(INVITE_KEY); } catch { /* storage unavailable */ }
@@ -659,6 +672,7 @@ export default function App() {
         status={
           <>
             {meState === "error" ? <p className="hint">暫時無法確認登入狀態，可以直接登入或稍後重新整理。</p> : null}
+            {meState === "quota" ? <p className="feedback feedback-error" role="status">{errorText("DB_QUOTA_EXCEEDED")}</p> : null}
             {loginClosed ? <p className="feedback feedback-error" role="alert">這個 LINE 帳號還不是本隊成員。{GATE_CLOSED_TEXT}</p> : null}
             {inviteInfo ? <p className={"feedback " + (inviteInfo.status === "valid" || inviteInfo.status === "bound" ? "feedback-ok invite-landing" : "feedback-error")} role="status">{inviteText(inviteInfo)}</p> : null}
           </>
