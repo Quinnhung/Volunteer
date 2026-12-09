@@ -1,6 +1,6 @@
 # 系統架構（ARCHITECTURE）
 
-- 更新日期：2026-12-09（R33）
+- 更新日期：2026-12-09（R34）
 
 ## 1. 架構
 
@@ -81,4 +81,4 @@ Cloudflare Worker  volunteer-flow-sync
 
 網站設定的欄位、字數上限、預設值與配色清單在 `src/siteConfig.ts`，網頁與 Worker 共用；網頁目前使用的設定在 `src/siteState.ts`（R22，D-058）。
 
-效能（R23，D-061、D-062）：存取權杖與公開資料（網站設定、對外公告）經 Workers KV（綁定 `VFS_CACHE`）快取，讀取順序為 Worker 記憶體 → KV → Firestore／Google，KV 失敗時直接查原來源；權限、名額、班表不快取。網頁端 `src/dataCache.ts` 把看過的資料留在當下網頁的記憶體，回到分頁立即顯示並在背景更新，登出或換人時清除。
+效能（R23，D-061、D-062）：存取權杖與公開資料（網站設定、對外公告）經 Workers KV（綁定 `VFS_CACHE`）快取，讀取順序為 Worker 記憶體 → KV → Firestore／Google，KV 失敗時直接查原來源；權限、名額、班表不快取。網頁端 `src/dataCache.ts` 把看過的資料留在當下網頁的記憶體，回到分頁立即顯示並在背景更新，登出或換人時清除；頁面從背景切回時，資料超過該畫面時效（至少 60 秒）才重新載入，選單「任務管理」的待確認數字最多 5 分鐘重新載入一次（R34，D-075）。
