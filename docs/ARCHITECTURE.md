@@ -1,6 +1,6 @@
 # 系統架構（ARCHITECTURE）
 
-- 更新日期：2026-12-08（R32）
+- 更新日期：2026-12-09（R33）
 
 ## 1. 架構
 
@@ -59,7 +59,6 @@ Cloudflare Worker  volunteer-flow-sync
 | `invites.ts` | 一次性邀請連結（產生、清單、撤銷、公開檢查）、登入時的門禁與邀請判斷、受邀志工送出申請時用掉邀請（R32，D-073） |
 | `kv.ts` | Workers KV 讀寫（失敗時當作沒有快取） |
 | `requestLog.ts` | 不含個資的請求記錄 |
-| `dev-poc.ts` | 受保護的測試端點（平時關閉） |
 
 ## 4. 主要流程
 
@@ -72,7 +71,8 @@ Cloudflare Worker  volunteer-flow-sync
 ## 5. 限制與設計考量
 
 - Workers 免費方案：每個請求最多 50 個子請求、10 ms CPU。登記類 API 每次只處理一人；任務列表用 `taskId IN`（每次 30 個）批次查詢；封存的任務把期間存在任務上，不再查班次。
-- Firestore 查詢只用單一欄位條件，不需要複合索引；篩選與排序在 Worker 內做。
+- Firestore 查詢只用單一欄位條件，不需要複合索引；篩選與排序在 Worker 內做。任務清單分開查未封存與已封存的任務（R33），已封存再多也不會擠掉進行中的任務。
+- 會隨資料量變慢的地方（志工名冊算總時數、每週自動備份、報表與系統紀錄同步）與暫不處理的理由見 DECISIONS D-074、ROADMAP 第 2 節。
 - 每週自動 JSON 備份（D-064）；資料量變大到一次排程超過 50 個子請求時改用手動備份，並評估付費方案。
 
 細節見 [DATA_MODEL](DATA_MODEL.md)、[SECURITY](SECURITY.md)；後台設定與變數見 [OPERATIONS](OPERATIONS.md)。
