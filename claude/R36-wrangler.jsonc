@@ -1,0 +1,41 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "volunteer-flow-sync",
+  "main": "./worker/index.ts",
+  "compatibility_date": "2026-12-02",
+  "upload_source_maps": true,
+  "assets": {
+    "not_found_handling": "single-page-application",
+    "run_worker_first": [
+      "/api/*"
+    ]
+  },
+  "keep_vars": true,
+  // R23: Workers KV for short-lived Google access tokens and public data (home page announcements, site settings).
+  // R36: also 志工名冊's 出席／時數 totals for 10 minutes (keyed by hashes, not LINE IDs; worker/kv.ts lists every key).
+  // Never used for places, schedules or permissions. The namespace "volunteer-flow-sync-cache" was created in the
+  // Cloudflare dashboard; this ID is not a secret (it gives no access on its own).
+  "kv_namespaces": [
+    { "binding": "VFS_CACHE", "id": "61f022f7c837467a8ebf0a1bfea73d03" }
+  ],
+  // R24: automatic JSON backup every Sunday 03:00 Taiwan time. Cron times are UTC: Saturday 19:00 UTC.
+  "triggers": {
+    "crons": ["0 19 * * 6"]
+  },
+  // R21: Workers Logs for the pilot. Cloudflare's invocation logs are off because they record full
+  // URLs (LINE sub values in admin paths, one-time login codes in callback query strings); the
+  // Worker writes its own line per API request instead (worker/requestLog.ts). Traces stay off
+  // because they would record Firestore and Google Drive request URLs.
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "redact_query_string": true,
+    "logs": {
+      "enabled": true,
+      "invocation_logs": false
+    },
+    "traces": {
+      "enabled": false
+    }
+  }
+}
