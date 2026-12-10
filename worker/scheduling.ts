@@ -172,6 +172,8 @@ function writeRegistration(ctx: FirestoreContext, id: string, values: Record<str
 // - every change to the sign-ups of a shift writes the shift document (sign-up counts, or updatedAt for a new start
 //   time), so a slot whose window changes compares the shift's update time with the one read before its sign-ups
 //   were checked (then 409 SHIFT_CHANGED after 3 tries).
+// R43 (D-084): marking attendance writes the shift too (updatedAt), so a shift moved to another year, which writes the
+// new year on its present sign-ups (presentYear), is checked the same way.
 type TaskGuard = { path: string; updateTime: string | undefined };
 const STALE_HEADER = "X-VFS-Stale";
 const STALE_ATTEMPTS = 3;
@@ -223,7 +225,7 @@ function regValues(reg: Values, overrides: Record<string, string | number | bool
     out[key] = REG_TIME_KEYS.has(key) && typeof value === "string" && value !== "" ? new Date(value) : value;
   }
   if (overrides.status !== undefined && overrides.status !== "active") {
-    Object.assign(out, { attendance: null, serviceHours: null, attendanceBy: null, attendanceAt: null });
+    Object.assign(out, { attendance: null, serviceHours: null, attendanceBy: null, attendanceAt: null, presentYear: null, presentKind: null });
   }
   return { ...out, ...overrides };
 }
@@ -1292,6 +1294,7 @@ async function createShiftOnce(ctx: FirestoreContext, who: Who, taskId: string, 
 async function updateSlot(
   ctx: FirestoreContext, who: Who, shiftId: string, body: Record<string, unknown>,
   before: { exists: boolean; fields: Record<string, FsValue> | undefined; updateTime?: string }, guard: TaskGuard | null,
+  yearMove: YearMove | null = null,
 ): Promise<Response> {
   const input = flexSlotInput(body, true);
   if (input instanceof Response) return input;
@@ -1355,6 +1358,7 @@ async function updateSlot(
       writes: [
         { update: { name: docName(ctx, path), fields: toFields(values) }, updateMask: { fieldPaths: Object.keys(values) }, currentDocument: { exists: true } },
         ...(guard ? [taskTouch(ctx, guard, now)] : []),
+        ...yearMoveWrites(ctx, yearMove), // R43 (the slot's update time is checked above: windowChange)
         audit(ctx, who.userSub, "shift_update", path, now),
       ],
       response: json({ id: shiftId }),
@@ -1380,6 +1384,7 @@ async function updateShiftOnce(ctx: FirestoreContext, who: Who, shiftId: string,
   // R39: a new start time stays in the year of the task's other shifts (fixed shifts and flexible slots)
   const newStart = body.startAt === undefined ? null : parseTime(body.startAt);
   let guard: TaskGuard | null = null;
+  let yearMove: YearMove | null = null;
   if (newStart && onHalfHour(newStart)) { // an invalid time is reported by the checks below
     const taskId = str(fromFields(before.fields).taskId);
     // R42: the task is read before the year check; the change is written only if it is still unchanged
@@ -1387,8 +1392,16 @@ async function updateShiftOnce(ctx: FirestoreContext, who: Who, shiftId: string,
     if (taskDoc.exists) guard = taskGuardOf(taskId, taskDoc);
     const yearError = await yearCheck(ctx, taskId, [newStart.getTime()], shiftId);
     if (yearError) return yearError;
+    // R43 (D-084): present sign-ups carry the shift's year (presentYear), so moving a shift to another year writes the
+    // new year on them too. They are read after the shift (`before`); marking attendance writes the shift, so a change
+    // in between gives a new update time below and everything is read again (runAgainIfStale).
+    const oldStart = timeMs(fromFields(before.fields).startAt);
+    if (oldStart !== null && taipeiYear(oldStart) !== taipeiYear(newStart.getTime())) {
+      const regs = await runQuery(ctx, "registrations", { filters: [{ field: "shiftId", op: "EQUAL", value: shiftId }], select: ["attendance"], limit: 1000 });
+      yearMove = { year: taipeiYear(newStart.getTime()), regIds: regs.filter((doc) => fromFields(doc.fields).attendance === "present").map((doc) => doc.id) };
+    }
   }
-  if (isFlexibleShift(fromFields(before.fields))) return await updateSlot(ctx, who, shiftId, body, before, guard);
+  if (isFlexibleShift(fromFields(before.fields))) return await updateSlot(ctx, who, shiftId, body, before, guard, yearMove);
   const input = shiftInput(body, true);
   if (input instanceof Response) return input;
   if (Object.keys(input).length === 0) return fail("NOTHING_TO_UPDATE", 400);
@@ -1397,6 +1410,7 @@ async function updateShiftOnce(ctx: FirestoreContext, who: Who, shiftId: string,
     const doc = docs.get(path);
     if (!doc?.exists) return fail("NOT_FOUND", 404);
     if (guard && docs.get(guard.path)?.updateTime !== guard.updateTime) return stale("TASK_CHANGED");
+    if (yearMove && doc.updateTime !== before.updateTime) return stale("SHIFT_CHANGED");
     const current = fromFields(doc.fields);
     const asDate = (value: unknown): Date | null => (timeMs(value) === null ? null : new Date(timeMs(value)!));
     const existing = durations(current);
@@ -1424,11 +1438,22 @@ async function updateShiftOnce(ctx: FirestoreContext, who: Who, shiftId: string,
       writes: [
         { update: { name: docName(ctx, path), fields: toFields(values) }, updateMask: { fieldPaths: Object.keys(values) }, currentDocument: { exists: true } },
         ...(guard ? [taskTouch(ctx, guard, now)] : []),
+        ...yearMoveWrites(ctx, yearMove),
         audit(ctx, who.userSub, "shift_update", path, now),
       ],
       response: json({ id: shiftId }),
     };
   });
+}
+
+/** R43: a shift moving to another year, with its present sign-ups (read after the shift) */
+type YearMove = { year: string; regIds: string[] };
+function yearMoveWrites(ctx: FirestoreContext, move: YearMove | null): Array<Record<string, unknown>> {
+  return (move?.regIds ?? []).map((id) => ({
+    update: { name: docName(ctx, "registrations/" + id), fields: toFields({ presentYear: move!.year }) },
+    updateMask: { fieldPaths: ["presentYear"] },
+    currentDocument: { exists: true },
+  }));
 }
 
 function taipeiDate(ms: number): string {
@@ -1856,18 +1881,26 @@ async function markAttendance(ctx: FirestoreContext, who: Who, shiftId: string, 
     const regDoc = docs.get(paths[1]);
     const reg = regDoc?.exists ? fromFields(regDoc.fields) : null;
     if (!reg || reg.status !== "active") return fail("NOT_REGISTERED", 409);
-    const event = kindOf(fromFields(docs.get(taskPath)?.fields).kind) === "event";
+    const kind = kindOf(fromFields(docs.get(taskPath)?.fields).kind);
+    const event = kind === "event";
     const serviceHours = attendance === "present" && !event ? hours ?? defaultServiceHours(shift, reg) : null;
+    // R43 (D-084): a present sign-up carries the year of its shift (Taiwan time) and the task's type, so 志工名冊 reads
+    // only this year's present sign-ups (roster.ts) instead of every present sign-up, the year's shifts and their tasks
+    const present = attendance === "present";
+    const presentYear = present ? taipeiYear(timeMs(shift.startAt) ?? now.getTime()) : null;
     return {
       writes: [
         {
           update: {
             name: docName(ctx, "registrations/" + rid),
-            fields: toFields({ attendance, serviceHours, attendanceBy: attendance === null ? null : who.userSub, attendanceAt: attendance === null ? null : now, updatedAt: now }),
+            fields: toFields({ attendance, serviceHours, attendanceBy: attendance === null ? null : who.userSub, attendanceAt: attendance === null ? null : now, updatedAt: now,
+              presentYear, presentKind: present ? kind : null }),
           },
-          updateMask: { fieldPaths: ["attendance", "serviceHours", "attendanceBy", "attendanceAt", "updatedAt"] },
+          updateMask: { fieldPaths: ["attendance", "serviceHours", "attendanceBy", "attendanceAt", "updatedAt", "presentYear", "presentKind"] },
           currentDocument: { exists: true },
         },
+        // R43: attendance also writes the shift, so moving the shift to another year at the same moment notices it
+        { update: { name: docName(ctx, paths[0]), fields: toFields({ updatedAt: now }) }, updateMask: { fieldPaths: ["updatedAt"] }, currentDocument: { exists: true } },
         audit(ctx, who.userSub, "attendance_mark", "registrations/" + rid, now),
       ],
       response: json({ attendance, serviceHours }),

@@ -1,6 +1,6 @@
 # Firestore 資料模型（DATA_MODEL）
 
-- 更新日期：2026-12-10（R42）
+- 更新日期：2026-12-10（R43）
 - 本文件寫的是目前實際使用的集合與欄位。變更經過見 [DECISIONS](DECISIONS.md)。
 
 ## 1. 設計原則
@@ -160,7 +160,7 @@ super_admin 只能在 Firebase 主控台建立或調整。admin 由 super_admin 
 | location | string | 班次地點（可空） |
 | note | string | 班次說明（可空） |
 | createdBy | string | 建立者 LINE sub |
-| createdAt / updatedAt | timestamp | 建立與更新時間；登記、取消、遞補、代排與改開始時間都會一起寫入（R42 起改開始時間也寫，管理員改彈性時段的時間時用來判斷登記是否剛變過，D-083） |
+| createdAt / updatedAt | timestamp | 建立與更新時間；登記、取消、遞補、代排與改開始時間都會一起寫入（R42 起改開始時間也寫，管理員改彈性時段的時間時用來判斷登記是否剛變過，D-083；R43 起標出勤也寫，班次改到別的年度時用來判斷出勤是否剛變過，D-084） |
 
 | imported | boolean | 補登建立的班次為 true（R39；ID 由任務、日期、開始時間計算） |
 
@@ -187,9 +187,11 @@ super_admin 只能在 Firebase 主控台建立或調整。admin 由 super_admin 
 | attendance | string / null | present / absent；null 或沒有欄位表示未確認 |
 | serviceHours | number / null | 只有 present 才有值，1～8 整數小時（舊資料可能是小數）。R41：增能課程任務的這一欄是**訓練時數**（統計時和服務時數分開）；活動任務的出席一律為 null（不記時數，D-082） |
 | attendanceBy / attendanceAt | string / timestamp | 標記出勤的管理員與時間 |
+| presentYear | string / null | R43：出席時記下班次開始時間的台灣年度（例如 "2026"），志工名冊只查今年的出席（D-084）。不是出席就是 null；R43 之前的出席由志工名冊補上（班次已不存在的補空字串，不會被計入）；班次改到別的年度時一起改 |
+| presentKind | string / null | R43：出席時記下任務類型（fixed／flexible／training／event），志工名冊依此分開統計（D-082、D-084）；任務類型建立後不能改 |
 | updatedAt | timestamp | 更新時間 |
 
-出勤只能在班次開始後標記；登記被取消或改為候補時，attendance、serviceHours、attendanceBy、attendanceAt 一起清為 null。
+出勤只能在班次開始後標記；登記被取消或改為候補時，attendance、serviceHours、attendanceBy、attendanceAt、presentYear、presentKind 一起清為 null。presentYear 只是查詢用的索引：志工名冊仍會確認「正式登記且出席」才計入。
 
 彈性時段任務的已登記人次＝該任務所有未取消時段的 registeredCount 加總，不另存計數；登記、遞補、代排時在同一個交易讀取該任務所有時段來檢查合計名額（D-052）。
 
@@ -341,6 +343,15 @@ Drive 上傳工作階段網址視為敏感資料，只在 Worker 使用，不回
 | 欄位 | 型別 | 說明 |
 |---|---|---|
 | updatedAt | timestamp | 最後一次改編號的時間（不存人或編號） |
+
+### 3.13i system/rosterIndex（R43）
+
+R43 之前標的出席沒有 presentYear、presentKind。志工名冊重算時若這份文件不存在，就先替它們補上（每次最多 400 筆），全部補完時在同一次寫入裡建立這份文件，之後只查今年的出席（D-084）。從沒有這兩個欄位的備份還原後，刪除這份文件即可讓名冊重新補上。
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| version | number | 1 |
+| doneAt | timestamp | 補完的時間 |
 
 ### 3.13d batchJobs/{name}（R37）
 
@@ -498,7 +509,7 @@ Channel secret 與 access token 不在這裡（只在 Cloudflare 祕密）。這
 所有查詢只用單一欄位條件或不加條件，排序與篩選在 Worker 內完成；Firestore 自動建立的單欄位索引即可，不需要複合索引。
 
 - shifts：endAt（大於等於現在）、taskId（含 `taskId IN`，每次最多 30 個任務）
-- registrations：volunteerSub、shiftId、taskId（含 IN）、attendance（= present）；R36：volunteerSub＋shiftId IN（每次 30 個班次，我的班表與 LINE 我的班表；等號與 IN 可合併單欄位索引，萬一要求複合索引就改回只用 volunteerSub 再篩選）
+- registrations：volunteerSub、shiftId、taskId（含 IN）、attendance（= present，R43 起只在補 presentYear 時用）、presentYear（= 今年，R43 志工名冊）；R36：volunteerSub＋shiftId IN（每次 30 個班次，我的班表與 LINE 我的班表；等號與 IN 可合併單欄位索引，萬一要求複合索引就改回只用 volunteerSub 再篩選）
 - tasks：status IN（draft、published）；status＝closed 只在任務管理選「已關閉封存」或「全部」時讀（R36）
 - volunteers：status、volunteerCode（檢查重複）
 - announcements：status（= published）
@@ -507,11 +518,11 @@ Channel secret 與 access token 不在這裡（只在 Cloudflare 祕密）。這
 - issueReports：不加條件
 - privacyNotices：不加條件（最多 100 筆，在 Worker 內依序號排序）
 - invites：不加條件（R32）；受邀志工送出申請時由 users 的 inviteHash 直接讀邀請文件，不用查詢
-- 志工名冊會讀整個 tasks、shifts、registrations、volunteers 集合（R40 起出席統計只讀今年的班次；R41 再以批次讀取那些班次的任務，取得任務類型）；照片摘要重建時讀整個 photoUploads 與三種摘要集合（只在 photoStats/summary 不存在時）
+- 志工名冊讀整個 volunteers 集合；出席統計 R43 起只查 presentYear＝今年的登記（不再讀班次與任務；R40～R42 是讀所有出席登記、今年的班次與它們的任務）；照片摘要重建時讀整個 photoUploads 與三種摘要集合（只在 photoStats/summary 不存在時）
 - R37 分批讀取（D-078，`runQueryPage`：依一個欄位排序再加 `__name__` 同方向排序，游標為「欄位值＋文件」，同一時間的很多筆不會漏或重複；單欄位索引即可）：
   - 備份與系統紀錄試算表：各集合依 `__name__` 每頁 500 筆；auditLogs 依 createdAt（大於等於 12 個月前）由新到舊、每頁 500 筆
   - 報表同步：shifts 依 startAt 每頁 60 筆，再以 registrations 的 shiftId IN（每次 30 個班次）讀它們的登記；photoUploads 依 uploadedAt 每頁 500 筆；tasks、volunteers 在開始時讀一次（只讀需要的欄位）；LINE 名稱以 users 批次讀取（每次 300 個）
-- R40 年度封存（D-081；都是單一欄位的範圍條件，單欄位索引即可）：shifts 依 startAt 在那一年的範圍、每頁 300 筆；shifts 的 taskId IN（檢查跨年）；registrations 的 shiftId IN；photoUploads、photoDays、photoUserDays 依 date（文字）在那一年的範圍；auditLogs 依 createdAt 在那一年的範圍；刪除時同樣的條件每次 450 筆。志工名冊的出席／時數改為只讀今年：shifts 的 startAt 在今年範圍（只讀 taskId）＋ attendance＝present 的登記。資料報表的年度列表：archiveYears 不加條件（只讀筆數欄位），以及 shifts 依 startAt 最早的一筆（判斷可封存的年份）
+- R40 年度封存（D-081；都是單一欄位的範圍條件，單欄位索引即可）：shifts 依 startAt 在那一年的範圍、每頁 300 筆；shifts 的 taskId IN（檢查跨年）；registrations 的 shiftId IN；photoUploads、photoDays、photoUserDays 依 date（文字）在那一年的範圍；auditLogs 依 createdAt 在那一年的範圍；刪除時同樣的條件每次 450 筆。志工名冊的出席／時數改為只讀今年：shifts 的 startAt 在今年範圍（只讀 taskId）＋ attendance＝present 的登記（R43 改為 presentYear＝今年，見上）。資料報表的年度列表：archiveYears 不加條件（只讀筆數欄位），以及 shifts 依 startAt 最早的一筆（判斷可封存的年份）
 
 日後若需要多欄位條件或排序，再依 Firestore 錯誤訊息建立複合索引。照片清單已改為讀摘要與單一日期（R35）；報表同步、備份、系統紀錄改為分批（R37）；名冊等其他整個集合的讀取見 ROADMAP 第 2 節。
 
@@ -523,6 +534,7 @@ Channel secret 與 access token 不在這裡（只在 Cloudflare 祕密）。這
 - 代排：與登記相同的名額檢查，記錄來源與管理員。
 - 彈性時段：登記、遞補、代排在同一個交易讀取該任務所有時段，合計名額與時段上限都要有空位。
 - 管理員的修改（審核、名冊、註銷、問題回報）以 Firestore `updateTime` 作為前置條件，避免同時操作互相覆寫。
+- 班次改到別的年度（R43）：先讀班次、再讀這班的出席登記，交易裡班次的更新時間不同就整個重讀（標出勤會寫班次），沒變才把班次與這些登記的 presentYear 一起寫入（D-084）。
 - 邀請連結（R32）：登入時綁定或使用邀請、授予管理員，與建立登入狀態在同一次寫入，邀請文件以 `updateTime` 為前置條件；兩人同時用同一個連結時只有一人成功，另一人重新讀取後再判斷一次。受邀志工送出申請時，申請、志工、邀請改為已使用與操作紀錄在同一次寫入。
 
 ## 6. 保存與刪除
@@ -543,6 +555,6 @@ R23 起 Worker 用 Cloudflare Workers KV（命名空間 `volunteer-flow-sync-cac
 | `drive-token:v1` | Google Drive 的存取權杖與到期時間 | 同上 |
 | `public:site:v1` | `/api/public/site` 的顯示設定（已補上預設值） | 網站設定儲存時寫入、不到期；沒有時補一小時 |
 | `public:news:v1` | `/api/public/announcements` 的對外公告清單 | 公告有變動時寫入、不到期；沒有時補一小時 |
-| `roster-totals:v2` | 志工名冊每位志工今年的出席統計：`{ "LINE sub 的 SHA-256 前 16 碼": [值勤次數, 服務時數, 增能課程次數, 訓練時數, 活動次數] }`，不含 LINE sub 與姓名（R36，D-077；R41 依類型改為 5 個數字並換鍵名，舊的 `roster-totals:v1` 不再讀，到期自然消失，D-082） | 10 分鐘；管理員標出勤或取消登記時刪除 |
+| `roster-totals:v2` | 志工名冊每位志工今年的出席統計：`{ "LINE sub 的 SHA-256 前 16 碼": [值勤次數, 服務時數, 增能課程次數, 訓練時數, 活動次數] }`，不含 LINE sub 與姓名（R36，D-077；R41 依類型改為 5 個數字並換鍵名，舊的 `roster-totals:v1` 不再讀，到期自然消失，D-082） | 10 分鐘；管理員標出勤或取消登記時刪除（R43 起重算只查今年的出席，D-084） |
 | `backup:v1:{工作}:{序號}:{亂數}` | 分批備份的一段（備份檔中間的原始文字，UTF-8 位元組；含個人資料），最後一步依序接成一個檔案上傳（R37，D-078） | 2 小時 |
 | `archive:v1:{工作}:{序號}:{亂數}` | 年度封存檔的一段（同上，含個人資料；R40，D-081） | 8 小時 |

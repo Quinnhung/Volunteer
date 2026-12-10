@@ -1,5 +1,5 @@
 import type { Env } from "./env";
-import type { FirestoreContext } from "./firestore";
+import type { FirestoreContext, FsValue } from "./firestore";
 import { FirestoreError, batchGet, commit, fromFields, getDocument, runQuery, toFields } from "./firestore";
 import { getFirestoreContext } from "./gcp";
 import { auditWrite, checkWrite, cleanText, docName, fail, getCaller, json, readJson } from "./access";
@@ -24,9 +24,89 @@ export function taipeiYearRange(nowMs = Date.now()): { year: string; from: Date;
   return { year: String(y), from: new Date(Date.UTC(y, 0, 1) - TAIPEI_MS), to: new Date(Date.UTC(y + 1, 0, 1) - TAIPEI_MS) };
 }
 /** R40 (D-081): 出席／時數 of this year only (shifts starting this year, Taiwan time); earlier years are in 歷年服務紀錄.
- * R41 (D-082): added up by the task's type — 值勤 (count, service hours), 增能課程 (count, training hours), 活動 (count). */
+ * R41 (D-082): added up by the task's type — 值勤 (count, service hours), 增能課程 (count, training hours), 活動 (count).
+ * R43 (D-084): a present sign-up carries its shift's year (presentYear, Taiwan time) and the task's type (presentKind),
+ * written when attendance is marked (scheduling.ts) or recorded by 補登 (backfill.ts), so only this year's present
+ * sign-ups are read. Before R43 every present sign-up of all years, the year's shifts and their tasks were read, and
+ * that grows with each year's records. Sign-ups marked before R43 get the two fields once (stampPresentYears); until
+ * that is done the totals are worked out the old way. */
 export async function serviceTotals(ctx: FirestoreContext): Promise<Map<string, KindTotals>> {
+  const { year } = taipeiYearRange();
+  const [marker, regs] = await Promise.all([getDocument(ctx, PRESENT_INDEX_PATH), presentOfYear(ctx, year)]);
+  if (marker.exists && Number(fromFields(marker.fields).version) >= PRESENT_INDEX_VERSION) return addUp(regs);
+  let stamped = false;
+  try { stamped = await stampPresentYears(ctx); } catch { /* tried again on the next uncached 志工名冊 */ }
+  return stamped ? addUp(await presentOfYear(ctx, year)) : legacyServiceTotals(ctx, year);
+}
+
+/** R43: set when every present sign-up carries presentYear and presentKind */
+export const PRESENT_INDEX_PATH = "system/rosterIndex";
+const PRESENT_INDEX_VERSION = 1;
+/** at most this many older sign-ups get the two fields per 志工名冊 load (stays well within one commit and the subrequest limit) */
+export const STAMP_MAX = 400;
+
+function presentOfYear(ctx: FirestoreContext, year: string) {
+  return runQuery(ctx, "registrations", {
+    filters: [{ field: "presentYear", op: "EQUAL", value: year }],
+    select: ["status", "attendance", "volunteerSub", "serviceHours", "presentKind"], limit: 20000,
+  });
+}
+function addUp(regs: Array<{ fields: Record<string, FsValue> | undefined }>): Map<string, KindTotals> {
+  const totals = new Map<string, KindTotals>();
+  for (const reg of regs) {
+    const values = fromFields(reg.fields);
+    // the year field is only an index: the sign-up still has to be active and present
+    if (values.status !== "active" || values.attendance !== "present") continue;
+    const sub = str(values.volunteerSub);
+    totals.set(sub, addPresent(totals.get(sub) ?? emptyTotals(), kindOf(values.presentKind), typeof values.serviceHours === "number" ? values.serviceHours : 0));
+  }
+  return totals;
+}
+
+/**
+ * R43: gives present sign-ups marked before R43 their shift's year and task type (up to STAMP_MAX per call; one
+ * commit). Returns true once none is left, in the same commit that writes system/rosterIndex. A sign-up whose shift
+ * no longer exists gets an empty year, so it is never counted (as before). The values only depend on the shift's start
+ * and the task's type, so writing them again is harmless; a sign-up deleted meanwhile fails the commit (tried again).
+ */
+export async function stampPresentYears(ctx: FirestoreContext): Promise<boolean> {
+  const regs = await runQuery(ctx, "registrations", {
+    filters: [{ field: "attendance", op: "EQUAL", value: "present" }], select: ["shiftId", "presentYear", "presentKind"], limit: 20000,
+  });
+  const missing = regs.filter((reg) => { const v = fromFields(reg.fields); return typeof v.presentYear !== "string" || typeof v.presentKind !== "string"; });
+  const batch = missing.slice(0, STAMP_MAX);
+  const shiftIds = [...new Set(batch.map((reg) => str(fromFields(reg.fields).shiftId)).filter(Boolean))];
+  const shifts = new Map<string, Record<string, unknown>>();
+  for (let i = 0; i < shiftIds.length; i += 100) {
+    const docs = await batchGet(ctx, shiftIds.slice(i, i + 100).map((id) => "shifts/" + id));
+    for (const [path, doc] of docs) if (doc.exists) shifts.set(path.slice("shifts/".length), fromFields(doc.fields));
+  }
+  const taskIds = [...new Set([...shifts.values()].map((shift) => str(shift.taskId)).filter(Boolean))];
+  const kinds = new Map<string, ReturnType<typeof kindOf>>();
+  for (let i = 0; i < taskIds.length; i += 100) {
+    const docs = await batchGet(ctx, taskIds.slice(i, i + 100).map((id) => "tasks/" + id));
+    for (const id of taskIds.slice(i, i + 100)) kinds.set(id, kindOf(fromFields(docs.get("tasks/" + id)?.fields).kind));
+  }
+  const writes: Array<Record<string, unknown>> = batch.map((reg) => {
+    const shift = shifts.get(str(fromFields(reg.fields).shiftId));
+    const startMs = shift ? Date.parse(str(shift.startAt)) : NaN;
+    const presentYear = Number.isNaN(startMs) ? "" : taipeiYearRange(startMs).year;
+    return {
+      update: { name: docName(ctx, "registrations/" + reg.id), fields: toFields({ presentYear, presentKind: kinds.get(str(shift?.taskId)) ?? "fixed" }) },
+      updateMask: { fieldPaths: ["presentYear", "presentKind"] },
+      currentDocument: { exists: true },
+    };
+  });
+  const done = missing.length <= STAMP_MAX;
+  if (done) writes.push({ update: { name: docName(ctx, PRESENT_INDEX_PATH), fields: toFields({ version: PRESENT_INDEX_VERSION, doneAt: new Date() }) } });
+  if (writes.length) await commit(ctx, writes);
+  return done;
+}
+
+/** The totals as worked out before R43 (only while older sign-ups are still being given their year). */
+async function legacyServiceTotals(ctx: FirestoreContext, year: string): Promise<Map<string, KindTotals>> {
   const range = taipeiYearRange();
+  if (range.year !== year) return new Map(); // the year turned while this request ran
   const [regs, shifts] = await Promise.all([
     runQuery(ctx, "registrations", { filters: [{ field: "attendance", op: "EQUAL", value: "present" }], select: ["status", "volunteerSub", "serviceHours", "shiftId"], limit: 20000 }),
     runQuery(ctx, "shifts", { filters: [{ field: "startAt", op: "GREATER_THAN_OR_EQUAL", value: range.from }, { field: "startAt", op: "LESS_THAN", value: range.to }], select: ["taskId"], limit: 20000 }),
@@ -56,7 +136,7 @@ export async function serviceTotals(ctx: FirestoreContext): Promise<Map<string, 
   return totals;
 }
 
-// R36 (D-077): the totals above read every present registration, a number that only grows. They are kept in Workers KV
+// R36 (D-077): the totals above read every present registration, a number that only grows (R43: only this year's). They are kept in Workers KV
 // for 10 minutes (keyed by a hash of the LINE ID, never the ID itself) and cleared when an admin marks attendance or
 // cancels a sign-up (scheduling.ts). KV may take up to a minute to show the clearing in other Cloudflare locations;
 // without KV (or when its daily write limit is reached) the totals are read every time, as before.

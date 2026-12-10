@@ -333,8 +333,10 @@ const cached = kv.get("roster-totals:v2");
 const yearOf = (ms: number) => new Date(ms + 8 * 3600e3).getUTCFullYear();
 const P = Array.from({ length: 50 }, (_, k) => NOW - (k + 2) * DAY).filter((at) => yearOf(at) === yearOf(NOW)).length;
 const D = yearOf(NOW - 3 * HOUR) === yearOf(NOW) ? 1 : 0;
+// R43 (D-084): these sign-ups were written without presentYear (as before R43), so this first load also gives them their
+// year: 3 registration queries (this year's, every present one, this year's again); later loads need one
 check("roster: this year's totals from present registrations (50 × 2 h), then kept in KV for 10 minutes", ro.status === 200 && v1Row(ro).presentCount === P &&
-  v1Row(ro).serviceHours === 2 * P && ro.regs === 1 && cached?.ttl === 600 && ro.body.year === String(yearOf(NOW)), { row: v1Row(ro), ttl: cached?.ttl, P });
+  v1Row(ro).serviceHours === 2 * P && ro.regs === 3 && cached?.ttl === 600 && ro.body.year === String(yearOf(NOW)), { row: v1Row(ro), ttl: cached?.ttl, P });
 check("roster cache holds hashes, not LINE IDs", !!cached && !cached.value.includes(V1) && !cached.value.includes("U1111") && Object.keys(JSON.parse(cached.value)).every(k => /^[0-9a-f]{16}$/.test(k)), cached?.value.slice(0, 80));
 const firstReads = ro.reads;
 ro = await roster();

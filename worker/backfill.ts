@@ -5,6 +5,7 @@ import { getFirestoreContext } from "./gcp";
 import { auditWrite, checkWrite, cleanText, docName, fail, getCaller, json, readJson } from "./access";
 import { forgetServiceTotals } from "./roster";
 import { MAX_HOURS, REQUEST_PEOPLE, REQUEST_SHIFTS, parseDate, startMs, taskKey, yearOf } from "../src/backfill";
+import { kindOf } from "../src/taskKinds";
 
 // R39 (2026-12-10, D-080): 補登服務紀錄 — past service pasted from a spreadsheet (one row per person per shift; the page
 // checks and groups it with src/backfill.ts). Off unless a super admin turns it on in 系統設定; while on, admins see the
@@ -186,6 +187,8 @@ async function addRows(env: Env, ctx: FirestoreContext, who: string, body: Recor
             shiftId: entry.shiftId, taskId: entry.taskId, volunteerSub: sub, realName, status: "active", source: "import",
             registeredAt: startAt, waitlistedAt: null, cancelledAt: null, managedBy: who, updatedAt: now,
             attendance: "present", serviceHours: hours, attendanceBy: who, attendanceAt: now,
+            // R43 (D-084): the year of the shift (the date is Taiwan time) and the task's type, for 志工名冊 (roster.ts)
+            presentYear: yearOf(entry.date), presentKind: kindOf(fromFields(docs.get("tasks/" + entry.taskId)?.fields).kind),
           }),
         },
         currentDocument: { exists: false },

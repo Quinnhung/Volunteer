@@ -208,7 +208,10 @@ check("check runs inside the transaction (task and all slots read there)", sched
 const card = readFile(joinPath(root, "src", "AdminShiftCard.tsx"), "utf8");
 const markAll = card.slice(card.indexOf("function markAllPresent"), card.indexOf("function markAllPresent") + 1500);
 // R30: refresh() reloads the roster and the task list (待處理, menu number)
-check("mark all present: reloads the list in finally and says how many were marked", /finally \{\s*try \{ await refresh\(\); \}/.test(markAll) && /async function refresh\(\) \{\s*await afterChange\(\);\s*if \(rosterOpen\) await loadRoster\(\);/.test(card) && markAll.includes("已標記 ${done} 位出席") && markAll.includes("沒有標記成功"));
+// R43: attendanceDone() reloads the roster and changes the task screen's numbers in place (refresh() without it)
+check("mark all present: reloads the list in finally and says how many were marked", /finally \{\s*try \{ await attendanceDone\(before\); \}/.test(markAll) &&
+  /async function attendanceDone\(before: number\) \{\s*if \(!afterAttendance\) \{ await refresh\(\); return; \}\s*const regs = await loadRegistrations\(\);/.test(card) &&
+  /async function refresh\(\) \{\s*await afterChange\(\);\s*if \(rosterOpen\) await loadRoster\(\);/.test(card) && markAll.includes("已標記 ${done} 位出席") && markAll.includes("沒有標記成功"));
 
 // ================================================================ 4. roster shows the current name
 await post(ADM, `/api/admin/volunteer-roster/${EXTRA[0]}/rename`, { realName: "陳大明" });

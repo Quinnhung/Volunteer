@@ -7,6 +7,7 @@ import type { useFeedback } from "./Feedback";
 import ShiftForm from "./ShiftForm";
 import type { ShiftLike, ShiftPayload } from "./ShiftForm";
 import { errorOf, formatDateTime, formatTime, getJson, postJson, shiftTimeText, startChoices } from "./scheduleFormat";
+import { unconfirmed as countUnconfirmed } from "./attendanceUpdate";
 
 export type AdminShift = ShiftLike & {
   id: string; registeredCount: number; waitlistCount: number; status: "open" | "closed" | "cancelled";
@@ -43,12 +44,15 @@ const HOUR_CHOICES = Array.from({ length: 8 }, (_, i) => i + 1);
 const hourChoices = (current: number | null) => current !== null && !HOUR_CHOICES.includes(current) ? [...HOUR_CHOICES, current].sort((a, b) => a - b) : HOUR_CHOICES;
 
 /** One shift for admins: roster (attendance, waitlist, assigning), stop / reopen, edit, cancel and delete. */
-export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterChange, flexible, heading, tags, rosterOnly }: {
+export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterChange, afterAttendance, flexible, heading, tags, rosterOnly }: {
   taskId: string;
   shift: AdminShift;
   ctl: Ctl;
   defaultDate: string;
   afterChange: () => Promise<void>;
+  /** R43 (D-084): after marking attendance, the shift's unconfirmed people before and after (the task screen changes its
+   * kept numbers in place instead of reading the whole task list; without it afterChange runs as before) */
+  afterAttendance?: (shiftId: string, before: number, after: number) => Promise<void>;
   /** R20: this shift is a slot of a flexible task */
   flexible?: { minHours: number; maxHours: number };
   /** R30 (待處理 block): task name above the time, extra labels, and only the roster button (edit and copy stay in the task) */
@@ -67,13 +71,14 @@ export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterC
   const [editing, setEditing] = useState(false);
   const [copying, setCopying] = useState(false);
 
-  async function loadRoster() {
-    const [regs, vols] = await Promise.all([
-      getJson<{ items: Registration[]; shift: RosterShift }>(`/api/admin/shifts/${shift.id}/registrations`),
-      getJson<{ items: Volunteer[] }>("/api/admin/volunteers"),
-    ]);
+  async function loadRegistrations() {
+    const regs = await getJson<{ items: Registration[]; shift: RosterShift }>(`/api/admin/shifts/${shift.id}/registrations`);
     setRoster(regs.items);
     setRosterShift(regs.shift);
+    return regs;
+  }
+  async function loadRoster() {
+    const [, vols] = await Promise.all([loadRegistrations(), getJson<{ items: Volunteer[] }>("/api/admin/volunteers")]);
     setVolunteers(vols.items);
   }
 
@@ -87,6 +92,13 @@ export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterC
   async function refresh() {
     await afterChange();
     if (rosterOpen) await loadRoster();
+  }
+  // R43 (D-084): after attendance only this roster is read again (not the volunteer list, which it does not change),
+  // and the task screen updates its numbers from it (attendanceUpdate.ts)
+  async function attendanceDone(before: number) {
+    if (!afterAttendance) { await refresh(); return; }
+    const regs = await loadRegistrations();
+    await afterAttendance(shift.id, before, countUnconfirmed(regs.items, regs.shift.started));
   }
 
   function changeStatus(status: AdminShift["status"]) {
@@ -127,11 +139,12 @@ export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterC
   }
 
   function mark(reg: Registration, attendance: "present" | "absent" | null, hours?: number) {
+    const before = countUnconfirmed(roster, rosterShift.started);
     void run(`reg-${shift.id}-${reg.volunteerId}`, async () => {
       await postJson(`/api/admin/shifts/${shift.id}/registrations/${encodeURIComponent(reg.volunteerId)}/attendance`, csrfToken,
         attendance === "present" ? { attendance, hours: hours ?? null } : { attendance });
       // R30: the 待處理 block, the task list and the number on the menu change with it
-      await refresh();
+      await attendanceDone(before);
       return attendance === "present" ? "已標記出席" : attendance === "absent" ? "已標記缺席" : "已改回未確認";
     });
   }
@@ -141,6 +154,7 @@ export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterC
     if (pending.length === 0) { fb.error("roster-" + shift.id, "沒有未確認的人"); return; }
     const hoursNote = isEvent ? "活動不記時數" : flexible ? "每人套用自己的預設時數" : `時數 ${rosterShift.defaultHours} 小時`;
     if (!window.confirm(`將 ${pending.length} 位未確認的人全部標記出席（${hoursNote}）？`)) return;
+    const before = countUnconfirmed(roster, rosterShift.started);
     void run("roster-" + shift.id, async () => {
       // R25: one request per person; if one fails, stop, reload the list either way and say how far it got
       let done = 0;
@@ -153,7 +167,7 @@ export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterC
         const who = pending[done]?.realName || "（未填姓名）";
         throw new Error(`已標記 ${done} 位出席；${who} 沒有標記成功（${errorOf(caught)}）。名單已重新整理，請再按一次「未確認者全部標出席」。`);
       } finally {
-        try { await refresh(); } catch { /* the message above still says what happened */ }
+        try { await attendanceDone(before); } catch { /* the message above still says what happened */ }
       }
       return `已將 ${pending.length} 位標記出席`;
     });
