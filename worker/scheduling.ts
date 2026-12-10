@@ -344,7 +344,7 @@ async function myRegistrationsOn(ctx: FirestoreContext, sub: string, shiftIds: s
   }
 }
 
-/** R28: the list behind 我的班表 and 可登記班次 (also used by the LINE bot). Without `sub`, nobody's own sign-ups are read. */
+/** R28: the list behind 我的班表 and 任務清單 (also used by the LINE bot). Without `sub`, nobody's own sign-ups are read. */
 export async function volunteerShiftItems(ctx: FirestoreContext, sub: string | null) {
   const now = new Date();
   const shifts = await runQuery(ctx, "shifts", { filters: [{ field: "endAt", op: "GREATER_THAN_OR_EQUAL", value: now }], orderBy: "endAt", limit: 300 });

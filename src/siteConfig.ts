@@ -41,6 +41,13 @@ const GROUP_DEFAULTS: Record<GroupKey, string> = { volunteer: "志工操作", ad
 const cap = (key: string) => key[0].toUpperCase() + key.slice(1);
 export const tabField = (key: TabKey) => "tab" + cap(key);
 export const groupField = (key: GroupKey) => "group" + cap(key);
+/** R38 (D-079): a tab's default name (what the LINE bot always understands, e.g. from a rich menu). */
+export const defaultTabName = (key: TabKey) => TAB_DEFAULTS[key];
+/** R38 (D-079): a tab's name as the site shows it (網站設定 wins over the default); the LINE bot's cards use it too. */
+export function tabNameIn(settings: SiteSettings, key: TabKey): string {
+  const value = settings[tabField(key)];
+  return typeof value === "string" && value.trim() ? value.trim() : TAB_DEFAULTS[key];
+}
 
 // Lengths are chosen for a 360 px phone: names in the header and menu stay on one line (the header shortens a long
 // site name with "…"), the home page card wraps.
