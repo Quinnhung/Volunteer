@@ -26,11 +26,13 @@ const DONE_MS = 6000;
 
 const when = (shift: AttentionShift) => `${formatDate(shift.startAt)} ${formatTime(shift.startAt)}`;
 
-export default function TaskAttention({ attention, ctl, afterChange }: {
+export default function TaskAttention({ attention, ctl, afterChange, afterAttendance }: {
   attention: Attention | undefined;
   ctl: Ctl;
   /** reloads the task list (and the task's shifts when they are on screen) */
   afterChange: (taskId: string) => Promise<void>;
+  /** R43: after marking attendance — changes the kept numbers in place (attendanceUpdate.ts) */
+  afterAttendance?: (taskId: string, shiftId: string, before: number, after: number) => Promise<void>;
 }) {
   const [closed, setClosed] = useState<Record<Group, boolean>>({ pending: false, today: false, short: true });
   const [done, setDone] = useState<AttentionShift[]>([]);
@@ -61,6 +63,7 @@ export default function TaskAttention({ attention, ctl, afterChange }: {
       heading={<><strong>{shift.taskTitle}</strong>{shift.taskKind === "training" ? <span className="tag">增能課程</span> : shift.taskKind === "event" ? <span className="tag">活動</span> : null}{shift.taskStatus === "draft" ? <span className="tag">草稿</span> : null}</>}
       tags={tags}
       afterChange={() => { touched.current.add(shift.id); return afterChange(shift.taskId); }}
+      afterAttendance={afterAttendance ? (shiftId, before, after) => { touched.current.add(shift.id); return afterAttendance(shift.taskId, shiftId, before, after); } : undefined}
     />
   );
   const head = (group: Group, title: string, summary: string, tone: "amber" | "blue" | "gray") => (

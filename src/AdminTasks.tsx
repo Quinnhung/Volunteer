@@ -13,7 +13,8 @@ import TaskAttention from "./TaskAttention";
 import { BackfillTool } from "./BackfillPanel";
 import type { Attention } from "./TaskAttention";
 import { addDays, errorOf, errorText, formatDate, formatTime, postJson, taipeiParts, todayTaipei } from "./scheduleFormat";
-import { fetchData, peekData, useData } from "./dataCache";
+import { fetchData, peekData, updateData, useData } from "./dataCache";
+import { withPendingChange, withShiftPending } from "./attendanceUpdate";
 
 const TASKS_URL = "/api/admin/tasks";
 /** R36 (D-077): archived tasks are loaded only when a filter shows them */
@@ -202,6 +203,19 @@ export default function AdminTasks({ csrfToken, superAdmin = false }: { csrfToke
   // R30: a change in 待處理 also refreshes that task's shifts when they are on screen
   const afterAttentionChange = async (taskId: string) => {
     await Promise.all([loadTasks(), loadedShifts.current.has(taskId) ? loadShifts(taskId).then(() => undefined) : Promise.resolve()]);
+  };
+  // R43 (D-084): marking attendance changes the kept task list, 待處理 and the task's shifts in place instead of
+  // reading them all again; the task list is read again only when the change cannot be made here
+  const afterAttendance = async (taskId: string, shiftId: string, before: number, after: number) => {
+    updateData<{ items: AdminShift[] }>(`/api/admin/tasks/${taskId}/shifts`, old => ({ ...old, items: withShiftPending(old.items, shiftId, after) }));
+    setShiftsByTask(old => old[taskId] ? { ...old, [taskId]: withShiftPending(old[taskId], shiftId, after) } : old);
+    let reread = false;
+    updateData<TasksResponse>(TASKS_URL, old => {
+      const next = withPendingChange(old, { taskId, shiftId, before, after });
+      if (!next) reread = true;
+      return next ?? old;
+    });
+    if (reread) await loadTasks();
   };
 
   // R30: after a task is opened, scroll to the shift that needs attention (once its shift list is final)
@@ -488,7 +502,7 @@ export default function AdminTasks({ csrfToken, superAdmin = false }: { csrfToke
   return (
     <div className="stack">
       <BackfillTool csrfToken={csrfToken} onAdded={() => void loadTasks()} />
-      <TaskAttention attention={tasksData.data?.attention} ctl={ctl} afterChange={afterAttentionChange} />
+      <TaskAttention attention={tasksData.data?.attention} ctl={ctl} afterChange={afterAttentionChange} afterAttendance={afterAttendance} />
       <div className="toolbar">
         <p className="section-intro">先建立任務（固定班次、彈性時段、增能課程或活動），再新增班次或時段（可一次建立多個日期）；按「發布」後志工才看得到。按「展開」可看名單、標出勤、代排、編輯與複製。</p>
         <div className="actions">
@@ -612,7 +626,7 @@ export default function AdminTasks({ csrfToken, superAdmin = false }: { csrfToke
               <div className="task-shifts">
                 <Refreshing on={!!all && !!shiftsRefreshing[task.id]} />
                 {!all ? <p className="hint">載入班次中…</p> : upcoming.length === 0 ? <p className="hint">沒有即將到來或待確認出勤的班次</p> : upcoming.map(shift => (
-                  <AdminShiftCard key={shift.id} taskId={task.id} shift={shift} ctl={ctl} defaultDate={lastShiftDate(task.id)} afterChange={afterShiftChange(task.id)} flexible={flexibleOf(task)} />
+                  <AdminShiftCard key={shift.id} taskId={task.id} shift={shift} ctl={ctl} defaultDate={lastShiftDate(task.id)} afterChange={afterShiftChange(task.id)} afterAttendance={(shiftId, before, after) => afterAttendance(task.id, shiftId, before, after)} flexible={flexibleOf(task)} />
                 ))}
                 {past.length > 0 ? (
                   <button className="link-button" type="button" aria-expanded={pastOpen} onClick={() => setShowPast(old => ({ ...old, [task.id]: !pastOpen }))}>
@@ -620,7 +634,7 @@ export default function AdminTasks({ csrfToken, superAdmin = false }: { csrfToke
                   </button>
                 ) : null}
                 {pastOpen ? past.map(shift => (
-                  <AdminShiftCard key={shift.id} taskId={task.id} shift={shift} ctl={ctl} defaultDate={lastShiftDate(task.id)} afterChange={afterShiftChange(task.id)} flexible={flexibleOf(task)} />
+                  <AdminShiftCard key={shift.id} taskId={task.id} shift={shift} ctl={ctl} defaultDate={lastShiftDate(task.id)} afterChange={afterShiftChange(task.id)} afterAttendance={(shiftId, before, after) => afterAttendance(task.id, shiftId, before, after)} flexible={flexibleOf(task)} />
                 )) : null}
               </div>
             ) : null}

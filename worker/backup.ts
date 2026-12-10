@@ -596,13 +596,15 @@ const FIELD_LABELS: Record<string, string> = {
   reporterName: "回報者", reporterSub: "回報者帳號", handledAt: "處理時間", handledBy: "處理者", seq: "序號",
   html: "全文", version: "版本", grantedAt: "授權時間", grantedBy: "授權者", revokedAt: "停用／註銷時間", revokedBy: "停用／註銷者",
   action: "動作", actorSub: "操作人", target: "對象", targetSub: "對象帳號",
+  presentYear: "出席年度", presentKind: "出席時的任務類型", shiftsChangedAt: "班次變更時間",
 };
 const FIRST_FIELDS = ["status", "realName", "displayName", "volunteerCode", "title", "role", "startAt", "date", "createdAt"];
 
 function settingLabel(key: string): string {
   if (/^(tab|group)[A-Z]/.test(key)) return "功能表名稱（預設「" + (fieldOf(key)?.def ?? key) + "」）";
   const labels: Record<string, string> = { theme: "主題色", privacyVersion: "個資告知版本", privacyHtml: "個資告知全文", privacySeq: "個資告知序號",
-    updatedAt: "更新時間", updatedBy: "修改者", completedAt: "第一位超級管理員建立時間", completedBySub: "建立者" };
+    updatedAt: "更新時間", updatedBy: "修改者", completedAt: "第一位超級管理員建立時間", completedBySub: "建立者",
+    doneAt: "完成時間" };
   return labels[key] ?? fieldOf(key)?.label ?? key;
 }
 function targetText(target: string, targetSub: string, people: People, names: Map<string, string>, targetName = ""): string {
