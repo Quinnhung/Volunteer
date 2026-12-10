@@ -157,7 +157,8 @@ b = await J(post(ADM, `/api/admin/tasks/${T}/shifts/batch`, { ...base, signupOpe
 check("batch: shared sign-up opening time saved on every shift", b.status === 201 && shiftsOf().filter(([, d]) => d.fields.signupOpensAt?.timestampValue === "2026-12-10T12:00:00.000Z").length === 2, b);
 check("batch: opening time after a shift start / not on the hour -> rejected, nothing created", await bad({ ...base, signupOpensAt: "2026-12-23T09:00:00+08:00", startAts: ["2026-12-24T08:30:00+08:00", "2026-12-23T08:30:00+08:00"] }) === "INVALID_SIGNUP_WINDOW" &&
   await bad({ ...base, signupOpensAt: "2026-12-10T20:30:00+08:00", startAts: ["2026-12-24T08:30:00+08:00"] }) === "INVALID_SIGNUPOPENSAT" && shiftsOf().length === before + 2);
-check("batch: exactly 60 allowed", (await post(ADM, `/api/admin/tasks/${T}/shifts/batch`, { ...base, startAts: Array.from({ length: 60 }, (_, i) => new Date(Date.UTC(2027, 1, 1) + i * 86400000).toISOString()) })).status === 201 && shiftsOf().length === before + 62);
+// R39: every 30 minutes on 12/24～12/25, so the task stays in one year (D-080)
+check("batch: exactly 60 allowed", (await post(ADM, `/api/admin/tasks/${T}/shifts/batch`, { ...base, startAts: Array.from({ length: 60 }, (_, i) => new Date(Date.UTC(2026, 11, 24) + i * 1800000).toISOString()) })).status === 201 && shiftsOf().length === before + 62);
 check("volunteers see the new shifts after publishing", (await J(get(V2, "/api/shifts"))).body.items.filter((i: any) => i.taskId === T || i.task?.id === T).length >= 10 ||
   (await J(get(V2, "/api/shifts"))).body.items.length >= 10);
 

@@ -818,3 +818,9 @@ textarea.input { min-height: 84px; resize: vertical; }
 /* ---------------------------------------------------------------- R35: photo lists by date (files read when a date opens) */
 .upload-day-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 4px 8px 22px; }
 .upload-day-row td { background: #fff; }
+
+/* R39: 補登服務紀錄 (任務管理, while turned on in 系統設定) */
+.backfill-paste { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; white-space: pre; overflow-x: auto; }
+.backfill-table td:nth-child(2), .backfill-table td:nth-child(3) { white-space: normal; overflow-wrap: anywhere; min-width: 10em; }
+.backfill-table tr.backfill-error td:nth-child(3) { color: #9b2c22; }
+.backfill-people summary { cursor: pointer; color: var(--brand-ink); font-weight: 600; padding: 4px 0; }

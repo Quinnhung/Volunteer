@@ -1171,6 +1171,8 @@ async function createShift(ctx: FirestoreContext, who: Who, taskId: string, body
     if (slot instanceof Response) return slot;
     const slotError = checkSlot(slot.startAt!, slot.endAt!, num(taskValues.minHours) || 1, slot.signupOpensAt ?? null, slot.signupClosesAt ?? null);
     if (slotError) return slotError;
+    const yearError = await yearCheck(ctx, taskId, [slot.startAt!.getTime()]);
+    if (yearError) return yearError;
     const full = await slotRoom(ctx, taskId, 1);
     if (full) return full;
     const id = randomId();
@@ -1199,6 +1201,8 @@ async function createShift(ctx: FirestoreContext, who: Who, taskId: string, body
   };
   const timeError = checkTimes(times);
   if (timeError) return timeError;
+  const yearError = await yearCheck(ctx, taskId, [times.startAt.getTime()]);
+  if (yearError) return yearError;
   const id = randomId();
   const now = new Date();
   await commit(ctx, [
@@ -1289,6 +1293,12 @@ async function updateSlot(ctx: FirestoreContext, who: Who, shiftId: string, body
 async function updateShift(ctx: FirestoreContext, who: Who, shiftId: string, body: Record<string, unknown>): Promise<Response> {
   const before = await getDocument(ctx, "shifts/" + shiftId);
   if (!before.exists) return fail("NOT_FOUND", 404);
+  // R39: a new start time stays in the year of the task's other shifts (fixed shifts and flexible slots)
+  const newStart = body.startAt === undefined ? null : parseTime(body.startAt);
+  if (newStart && onHalfHour(newStart)) { // an invalid time is reported by the checks below
+    const yearError = await yearCheck(ctx, str(fromFields(before.fields).taskId), [newStart.getTime()], shiftId);
+    if (yearError) return yearError;
+  }
   if (isFlexibleShift(fromFields(before.fields))) return await updateSlot(ctx, who, shiftId, body);
   const input = shiftInput(body, true);
   if (input instanceof Response) return input;
@@ -1334,6 +1344,23 @@ function taipeiDate(ms: number): string {
   return new Date(ms + TAIPEI_OFFSET_MS).toISOString().slice(0, 10);
 }
 
+// R39 (2026-12-10, D-080): every shift of a task starts in the same year (Taiwan time, by start time; a shift that runs
+// past midnight into 1 January belongs to the year it starts in), so a year can be archived task by task (R40).
+const taipeiYear = (ms: number) => taipeiDate(ms).slice(0, 4);
+/** null when the new start times and the task's other shifts (also cancelled ones) are all in one year. */
+async function yearCheck(ctx: FirestoreContext, taskId: string, starts: number[], exceptShiftId = ""): Promise<Response | null> {
+  const years = new Set(starts.map(taipeiYear));
+  if (years.size > 1) return fail("TASK_YEAR_MIXED", 409, { years: [...years].sort() });
+  if (years.size === 0) return null;
+  const others = await runQuery(ctx, "shifts", { filters: [{ field: "taskId", op: "EQUAL", value: taskId }], select: ["startAt"], limit: 1000 });
+  for (const doc of others) {
+    if (doc.id === exceptShiftId) continue;
+    const ms = timeMs(fromFields(doc.fields).startAt);
+    if (ms !== null && !years.has(taipeiYear(ms))) return fail("TASK_YEAR_MIXED", 409, { year: taipeiYear(ms) });
+  }
+  return null;
+}
+
 /** Copies a task and its non-cancelled shifts as a new draft, moving all shifts so the earliest falls on startDate. */
 // R18 (2026-12-04): create many similar shifts at once (same time length, places and notes; different dates and start
 // times), e.g. every working day 12/02～12/11 at 08:30 and 15:00. Also used by "複製班次". One commit, so either all
@@ -1364,6 +1391,8 @@ async function createShiftBatch(ctx: FirestoreContext, who: Who, taskId: string,
     const timeError = checkTimes({ startAt, durationHours: common.durationHours!, durationMaxHours, signupOpensAt, signupClosesAt: null });
     if (timeError) return timeError;
   }
+  const yearError = await yearCheck(ctx, taskId, times.map((t) => t.getTime()));
+  if (yearError) return yearError;
   const now = new Date();
   const writes: Array<Record<string, unknown>> = times.sort((a, b) => a.getTime() - b.getTime()).map((startAt) => ({
     update: {
@@ -1404,6 +1433,8 @@ async function createSlotBatch(ctx: FirestoreContext, who: Who, taskId: string, 
     if (slotError) return slotError;
     parsed.push({ startAt: one.startAt, endAt: one.endAt });
   }
+  const yearError = await yearCheck(ctx, taskId, parsed.map((slot) => slot.startAt.getTime()));
+  if (yearError) return yearError;
   const full = await slotRoom(ctx, taskId, parsed.length);
   if (full) return full;
   const now = new Date();
@@ -1441,6 +1472,9 @@ async function copyTask(ctx: FirestoreContext, who: Who, taskId: string, body: R
     if (startDate < taipeiDate(now.getTime())) return fail("START_DATE_IN_PAST", 400);
     const earliest = Math.min(...shifts.map((shift) => timeMs(shift.startAt)!));
     offset = Date.parse(startDate + "T00:00:00Z") - Date.parse(taipeiDate(earliest) + "T00:00:00Z");
+    // R39: the copied shifts must all land in one year
+    const years = new Set(shifts.map((shift) => taipeiYear(timeMs(shift.startAt)! + offset)));
+    if (years.size > 1) return fail("TASK_YEAR_MIXED", 409, { years: [...years].sort() });
   }
   const newTaskId = randomId();
   const move = (value: unknown): Date | null => (timeMs(value) === null ? null : new Date(timeMs(value)! + offset));
