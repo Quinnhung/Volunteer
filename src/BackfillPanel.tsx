@@ -107,7 +107,7 @@ export function BackfillTool({ csrfToken, onAdded }: { csrfToken: string; onAdde
     if (!rows) return;
     const requests = requestsOf(groupShifts(rows));
     const totals = totalsOf(rows);
-    if (!window.confirm("確定要補登 " + totals.ok + " 人次、" + totals.hours + " 小時（" + totals.tasks + " 個任務、" + totals.shifts + " 個班次）？\n\n補登的任務會直接放在「已關閉封存」，出席與時數會算進志工的服務紀錄。")) return;
+    if (!window.confirm("確定要補登 " + totals.ok + " 人次、" + totals.hours + " 小時（" + totals.tasks + " 個任務、" + totals.shifts + " 個班次）？\n\n補登的任務會和一般已結束的任務一樣列在「" + tabName("tasks") + "」，出席與時數會算進志工的服務紀錄。")) return;
     setBusy(true);
     fb.clear();
     const sum = { added: 0, hours: 0, tasksCreated: 0, shiftsCreated: 0, skipped: [] as Array<{ title: string; date: string; time: string; sub: string; reason: string }> };
@@ -144,7 +144,7 @@ export function BackfillTool({ csrfToken, onAdded }: { csrfToken: string; onAdde
       {open ? (
         <div className="stack">
           <p className="hint">從試算表一次貼上過去的服務紀錄：一列是一個人參加一個班次。欄位依序為 {BACKFILL_COLUMNS.join("、")}（志工編號和姓名填一個即可，兩個都填時以編號為準）。
-            同一年、同一個活動名稱會成為一個任務，同一天同一開始時間是一個班次；補登的任務直接放在「已關閉封存」。一次最多 {MAX_ROWS} 列，同一筆貼兩次不會重複。</p>
+            同一年、同一個活動名稱會成為一個任務，同一天同一開始時間是一個班次；補登的任務和一般已結束的任務一樣（志工看不到、不能登記），出席已標好。一次最多 {MAX_ROWS} 列，同一筆貼兩次不會重複。</p>
           <div className="actions"><button className="btn btn-small" type="button" onClick={downloadTemplate}>下載範本（CSV）</button></div>
           <label className="field">
             <span>貼上試算表內容</span>
@@ -189,7 +189,7 @@ export function BackfillTool({ csrfToken, onAdded }: { csrfToken: string; onAdde
           {result ? (
             <div className="stack" role="status">
               <p className="section-intro">補登完成：{result.added} 人次、{result.hours} 小時；新增 {result.tasksCreated} 個任務、{result.shiftsCreated} 個班次。
-                可在「{tabName("tasks")}」選「已關閉封存」查看，志工在「{tabName("mine")}」的服務紀錄會看到。</p>
+                可在「{tabName("tasks")}」選「已結束」查看；志工在「{tabName("mine")}」的服務紀錄最多 10 分鐘內會看到（重新整理就立即看到）。</p>
               {result.skipped.length ? (
                 <div className="table-wrap"><table className="data-table">
                   <thead><tr><th>班次</th><th>志工</th><th>原因</th></tr></thead>
