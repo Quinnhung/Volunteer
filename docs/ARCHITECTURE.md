@@ -1,6 +1,6 @@
 # 系統架構（ARCHITECTURE）
 
-- 更新日期：2026-12-10（R42）
+- 更新日期：2026-12-10（R43）
 
 ## 1. 架構
 
@@ -47,7 +47,7 @@ Cloudflare Worker  volunteer-flow-sync
 | `access.ts` | 取得登入者角色、Origin／CSRF 檢查、共用 auditLogs 寫入 |
 | `applications.ts` | 志工申請與審核 |
 | `admins.ts` | 管理員指定、停用、職稱 |
-| `roster.ts` | 志工名冊、志工編號、註銷志工資格；出席／時數只算今年（R40，`taipeiYearRange`）；R41 依任務類型分開（值勤、增能課程、活動），暫存在 KV `roster-totals:v2` |
+| `roster.ts` | 志工名冊、志工編號、註銷志工資格；出席／時數只算今年（R40，`taipeiYearRange`）；R41 依任務類型分開（值勤、增能課程、活動），暫存在 KV `roster-totals:v2`；R43 只查登記的 `presentYear`＝今年，R43 之前的出席由 `stampPresentYears` 補上（`system/rosterIndex`，D-084） |
 | `scheduling.ts` | 任務、班次、彈性時段、登記、候補、遞補、代排、出勤、封存；服務紀錄分今年與還沒封存的年份、歷年服務紀錄（serviceHistory）的讀取（R40） |
 | `announcements.ts`、`html.ts` | 公告與 HTML 白名單清理 |
 | `issues.ts` | 問題回報與次數限制 |
@@ -77,6 +77,7 @@ Cloudflare Worker  volunteer-flow-sync
 - **備份**（R24，R37 分批）：每一步讀最多 2 頁（500 筆一頁），把檔案中間那一段文字存在 KV（2 小時）；最後一步依序接起來（不解析）上傳成一個 JSON 檔到「系統紀錄與備份」資料夾。自動備份由 Cloudflare 每週日 03:00～03:58（台灣時間）每 2 分鐘呼叫 `scheduled`（`runAutoBackupStep`）一次，每次一步；手動備份由網頁呼叫 step 與 finish。系統紀錄試算表同樣分批附加。雲端硬碟主資料夾底下有「照片」「報表」「系統紀錄與備份」三個子資料夾（D-063），R40 起第一次年度封存時再建「年度封存」。
 - **年度封存**（R40，D-081）：第一段每一步讀那一年的一部分（班次依 startAt 範圍每頁 300 筆、任務批次讀取、跨年檢查用 taskId IN、登記用 shiftId IN、照片上傳依 date 範圍、操作紀錄依 createdAt 範圍），原始文件存成 KV 片段（8 小時），出席明細與待處理清單存在工作進度裡；有待處理事項就停下。之後一步把片段接成 JSON 上傳、一步建立試算表、一步寫服務紀錄與志工時數。確認後：先寫 `archiveYears/{年}`，每步 100 位志工合併到 `serviceHistory/{sub}`（同一年整年取代），再依登記、照片上傳、照片摘要、操作紀錄、班次、任務的順序每步刪除最多 450 筆，最後刪除 `photoStats/summary` 讓照片摘要重建。第二段不會過期，額度用完隔天繼續。
 - **同時修改的保護**（R42，D-083）：先檢查別的文件再寫入的地方，先讀一份「版本」文件，寫入時一起寫它並以讀取時的更新時間為前置條件（或在交易裡比對），不同就整個重讀重做（最多 3 次）：志工編號用 `system/volunteerCodeLock`（`roster.ts`）；新增班次、彈性時段與改開始時間用任務文件的 `shiftsChangedAt`（`scheduling.ts` 的 TaskGuard、runAgainIfStale）；管理員改彈性時段的時間時用時段文件本身（所有登記操作都寫時段）。
+- **出席年度**（R43，D-084）：標出席時在同一個交易寫登記的 `presentYear`（班次開始的台灣年度）與 `presentKind`（任務類型），並寫班次的 updatedAt；補登同樣寫入；班次改到別的年度時先讀班次、再讀出席登記，交易裡班次沒被改過才一起改登記的年度（標出勤會寫班次，所以同時發生時會重讀）。志工名冊只查今年的出席，再確認「正式登記且出席」才計入。
 
 ## 5. 限制與設計考量
 
@@ -87,7 +88,7 @@ Cloudflare Worker  volunteer-flow-sync
 
 細節見 [DATA_MODEL](DATA_MODEL.md)、[SECURITY](SECURITY.md)；後台設定與變數見 [OPERATIONS](OPERATIONS.md)。
 
-任務管理最上方的「待處理」區塊是 `src/TaskAttention.tsx`，資料來自任務列表 API 回應的 attention 欄位（`worker/scheduling.ts` 的 attentionOf，與任務列表同一次讀取），選單的待確認出勤數也用同一份網頁暫存資料（R30，D-071）。
+任務管理最上方的「待處理」區塊是 `src/TaskAttention.tsx`，資料來自任務列表 API 回應的 attention 欄位（`worker/scheduling.ts` 的 attentionOf，與任務列表同一次讀取），選單的待確認出勤數也用同一份網頁暫存資料（R30，D-071）。R43 起標出勤後只重讀那一班的名單，再由 `src/attendanceUpdate.ts` 改網頁暫存的任務清單、待處理與任務的班次清單（`dataCache.ts` 的 updateData，保留資料的時間不變）；需要伺服器組新的一列時才重讀整份清單（D-084）。
 
 網站設定的欄位、字數上限、預設值與配色清單在 `src/siteConfig.ts`，網頁與 Worker 共用；網頁目前使用的設定在 `src/siteState.ts`（R22，D-058）。
 
