@@ -122,7 +122,7 @@ super_admin 只能在 Firebase 主控台建立或調整。admin 由 super_admin 
 | description | string | 任務說明 |
 | location | string | 地點 |
 | status | string | draft / published / closed（畫面稱「已關閉封存」） |
-| kind | string | fixed（固定班次）/ flexible（彈性時段）；沒有欄位視為 fixed；建立後不能變更 |
+| kind | string | fixed（固定班次）/ flexible（彈性時段）/ training（增能課程，R41）/ event（活動，R41）；沒有欄位視為 fixed；建立後不能變更（`KIND_LOCKED`）。fixed、flexible 是值勤（服務時數）；training、event 的班次和固定班次一樣（固定的開始與結束時間），出席分別記訓練時數、只記次數（D-082） |
 | totalCapacity | number | 彈性時段：合計名額（總人次，1～5000） |
 | minHours / maxHours | number | 彈性時段：值勤時數區間，1～8 整數小時 |
 | publishedAt | timestamp | 發布時間 |
@@ -184,7 +184,7 @@ super_admin 只能在 Firebase 主控台建立或調整。admin 由 super_admin 
 | managedBy | string | 遞補、代排、取消或改開始時間的管理員 LINE sub（可選） |
 | overCapacity | boolean | 超級管理員在額滿時超額代排的登記為 true（可選；只供辨識與查詢，不影響計數；超額人數不另存，以 registeredCount 減名額計算，D-072） |
 | attendance | string / null | present / absent；null 或沒有欄位表示未確認 |
-| serviceHours | number / null | 只有 present 才有值，1～8 整數小時（舊資料可能是小數） |
+| serviceHours | number / null | 只有 present 才有值，1～8 整數小時（舊資料可能是小數）。R41：增能課程任務的這一欄是**訓練時數**（統計時和服務時數分開）；活動任務的出席一律為 null（不記時數，D-082） |
 | attendanceBy / attendanceAt | string / timestamp | 標記出勤的管理員與時間 |
 | updatedAt | timestamp | 更新時間 |
 
@@ -353,7 +353,7 @@ Drive 上傳工作階段網址視為敏感資料，只在 Worker 使用，不回
 
 | 欄位 | 型別 | 說明 |
 |---|---|---|
-| years | string | JSON 文字：`[{ "year": "2025", "count": 出席次數, "hours": 時數, "items": [["2025-12-31", "任務名稱", 時數], …] }, …]`，年份由新到舊、每年的明細由新到舊；只有出席的班次 |
+| years | string | JSON 文字：`[{ "year": "2025", "count": 出席次數, "hours": 時數, "items": [["2025-12-31", "任務名稱", 時數], …] }, …]`，年份由新到舊、每年的明細由新到舊；只有出席的班次。R41（D-082）：count、hours 只算值勤；另有 trainingCount、trainingHours（增能課程）、eventCount（活動），沒有時省略；明細的第 4 個值是類型 "training"／"event"（值勤省略），活動的時數為 0。R41 以前封存的年份沒有這些欄位，全部視為值勤 |
 | updatedAt | timestamp | 最後寫入時間 |
 
 - 同一年再寫一次會整年取代（封存中途重做不會重複）。
@@ -368,8 +368,9 @@ Drive 上傳工作階段網址視為敏感資料，只在 Worker 使用，不回
 |---|---|---|
 | year | string | 年份 |
 | status | string | archiving（刪除中）／done（完成） |
-| summary | string | JSON 文字：`{ year, counts, tasks: [{ title, location, first, last, shifts, people, times, hours, attendees: [[姓名, 次數, 時數], …] }], photoDays: [[日期, 檔案數, 資料夾網址], …] }` |
-| tasks / shifts / present / hours / people / photos / auditLogs | number | 筆數（列表用，不讀 summary） |
+| summary | string | JSON 文字：`{ year, counts, tasks: [{ title, kind, location, first, last, shifts, people, times, hours, attendees: [[姓名, 次數, 時數], …] }], photoDays: [[日期, 檔案數, 資料夾網址], …] }`；kind 是任務類型的中文（R41），增能課程的 hours 是訓練時數、活動為 0 |
+| tasks / shifts / present / hours / people / photos / auditLogs | number | 筆數（列表用，不讀 summary）。present 是所有類型的出席人次，hours 只算值勤的服務時數 |
+| trainingHours / events | number | R41：增能課程的訓練時數、活動的出席人次 |
 | jsonUrl / sheetUrl | string | 雲端硬碟「年度封存」裡的 JSON 檔與試算表 |
 | archivedAt / doneAt | timestamp | 確認封存、完成的時間 |
 
@@ -497,7 +498,7 @@ Channel secret 與 access token 不在這裡（只在 Cloudflare 祕密）。這
 - issueReports：不加條件
 - privacyNotices：不加條件（最多 100 筆，在 Worker 內依序號排序）
 - invites：不加條件（R32）；受邀志工送出申請時由 users 的 inviteHash 直接讀邀請文件，不用查詢
-- 志工名冊會讀整個 tasks、shifts、registrations、volunteers 集合；照片摘要重建時讀整個 photoUploads 與三種摘要集合（只在 photoStats/summary 不存在時）
+- 志工名冊會讀整個 tasks、shifts、registrations、volunteers 集合（R40 起出席統計只讀今年的班次；R41 再以批次讀取那些班次的任務，取得任務類型）；照片摘要重建時讀整個 photoUploads 與三種摘要集合（只在 photoStats/summary 不存在時）
 - R37 分批讀取（D-078，`runQueryPage`：依一個欄位排序再加 `__name__` 同方向排序，游標為「欄位值＋文件」，同一時間的很多筆不會漏或重複；單欄位索引即可）：
   - 備份與系統紀錄試算表：各集合依 `__name__` 每頁 500 筆；auditLogs 依 createdAt（大於等於 12 個月前）由新到舊、每頁 500 筆
   - 報表同步：shifts 依 startAt 每頁 60 筆，再以 registrations 的 shiftId IN（每次 30 個班次）讀它們的登記；photoUploads 依 uploadedAt 每頁 500 筆；tasks、volunteers 在開始時讀一次（只讀需要的欄位）；LINE 名稱以 users 批次讀取（每次 300 個）
@@ -533,6 +534,6 @@ R23 起 Worker 用 Cloudflare Workers KV（命名空間 `volunteer-flow-sync-cac
 | `drive-token:v1` | Google Drive 的存取權杖與到期時間 | 同上 |
 | `public:site:v1` | `/api/public/site` 的顯示設定（已補上預設值） | 網站設定儲存時寫入、不到期；沒有時補一小時 |
 | `public:news:v1` | `/api/public/announcements` 的對外公告清單 | 公告有變動時寫入、不到期；沒有時補一小時 |
-| `roster-totals:v1` | 志工名冊每位志工的出席次數與時數：`{ "LINE sub 的 SHA-256 前 16 碼": [次數, 時數] }`，不含 LINE sub 與姓名（R36，D-077） | 10 分鐘；管理員標出勤或取消登記時刪除 |
+| `roster-totals:v2` | 志工名冊每位志工今年的出席統計：`{ "LINE sub 的 SHA-256 前 16 碼": [值勤次數, 服務時數, 增能課程次數, 訓練時數, 活動次數] }`，不含 LINE sub 與姓名（R36，D-077；R41 依類型改為 5 個數字並換鍵名，舊的 `roster-totals:v1` 不再讀，到期自然消失，D-082） | 10 分鐘；管理員標出勤或取消登記時刪除 |
 | `backup:v1:{工作}:{序號}:{亂數}` | 分批備份的一段（備份檔中間的原始文字，UTF-8 位元組；含個人資料），最後一步依序接成一個檔案上傳（R37，D-078） | 2 小時 |
 | `archive:v1:{工作}:{序號}:{亂數}` | 年度封存檔的一段（同上，含個人資料；R40，D-081） | 8 小時 |

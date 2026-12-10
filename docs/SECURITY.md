@@ -1,6 +1,6 @@
 # 安全與權限規範（SECURITY）
 
-- 更新日期：2026-12-09（R36）
+- 更新日期：2026-12-10（R41）
 - 本文件寫的是目前實作的安全規則。新功能必須符合本文件；要改規則時先在 [DECISIONS](DECISIONS.md) 記錄。
 
 ## 1. 原則
@@ -120,7 +120,7 @@
 
 ## 9a. Workers KV 快取
 
-- KV（綁定 `VFS_CACHE`）只放：Firestore 與 Google Drive 的存取權杖（比實際到期早約 10 分鐘失效）、公開的網站設定與對外公告（D-062），以及志工名冊的出席次數與時數（10 分鐘，以 LINE sub 的 SHA-256 前 16 碼對應，R36，D-077）。不放 refresh token、Session、權限、名額或班表。
+- KV（綁定 `VFS_CACHE`）只放：Firestore 與 Google Drive 的存取權杖（比實際到期早約 10 分鐘失效）、公開的網站設定與對外公告（D-062），以及志工名冊的出席次數與時數（10 分鐘，以 LINE sub 的 SHA-256 前 16 碼對應，R36，D-077；R41 起鍵 `roster-totals:v2`，每人 5 個數字：值勤次數與服務時數、增能課程次數與訓練時數、活動次數，仍不含 LINE sub 與姓名，D-082）。不放 refresh token、Session、權限、名額或班表。
 - **例外：分批備份的暫存片段**（R37，D-078，鍵 `backup:v1:` 開頭）是備份檔的一段，**含個人資料**（姓名、LINE sub、登記、出勤、問題回報內容等，和備份檔相同），2 小時後自動刪除；備份完成後不再讀取。年度封存的暫存片段（R40，D-081，鍵 `archive:v1:` 開頭）同樣含個人資料，8 小時後自動刪除。Cloudflare 帳號成員在 KV 頁面看得到這些片段，所以 Cloudflare 帳號成員要和超級管理員一樣少。片段不出現在 API 回應或記錄；鍵名只有工作代號、序號與亂數。
 - 權杖存在 KV，Cloudflare 帳號的成員看得到；權杖 1 小時內失效。Cloudflare 帳號成員要盡量少，成員異動時可在 KV 刪除 `gtoken:`、`drive-token:` 開頭的鍵（下次請求會重新取得）。
 - 權杖不出現在 API 回應、Worker 記錄或錯誤訊息（r23 模擬測試檢查）。
@@ -161,6 +161,7 @@
 - 年度摘要（GET /api/admin/archive、/api/admin/archive/years/{年}）只限管理員；內容有出席者姓名與時數，不含 LINE sub。志工的歷年服務紀錄（GET /api/shifts/history）只回自己的一份；管理員看個別志工的（GET /api/admin/volunteers/{sub}/history）。
 - 封存檔（JSON 與試算表）在超級管理員的雲端硬碟「年度封存」資料夾，含個人資料（含 LINE sub），和備份檔一樣不要共用；試算表的文字以 `'` 開頭避免公式。照片檔案不刪除。
 - KV 暫存片段見第 9a 節；`batchJobs/annualArchive` 進行中時有姓名與出席明細，只在伺服器使用，API 只回筆數與待處理清單（任務名稱、日期，不含姓名）。
+- R41：`GET /api/admin/backup/status`（只限超級管理員）多回 driveStatus（雲端硬碟連線狀態的代碼）與 archive（等待中的年度封存：年份與「未完成／待確認」），只用來在折疊的標題旁提示；不含帳號、資料夾 ID 或姓名（D-082）。
 
 ## 9d. 新成員門禁與邀請連結（R32）
 
