@@ -328,12 +328,17 @@ const roster = async () => { const res2 = await J(get(ADM, "/api/admin/volunteer
 let ro = await roster();
 const v1Row = (x: any) => x.body.items.find((i: any) => i.id === V1);
 const cached = kv.get("roster-totals:v1");
-check("roster: totals computed from present registrations (50 × 2 h), then kept in KV for 10 minutes", ro.status === 200 && v1Row(ro).presentCount === 50 &&
-  v1Row(ro).serviceHours === 100 && ro.regs === 1 && cached?.ttl === 600, { row: v1Row(ro), ttl: cached?.ttl });
+// R40 (D-081): the roster counts this year only (Taiwan time). The 50 past shifts go back 51 days, so in January and
+// February some of them belong to last year; the expectation follows the calendar.
+const yearOf = (ms: number) => new Date(ms + 8 * 3600e3).getUTCFullYear();
+const P = Array.from({ length: 50 }, (_, k) => NOW - (k + 2) * DAY).filter((at) => yearOf(at) === yearOf(NOW)).length;
+const D = yearOf(NOW - 3 * HOUR) === yearOf(NOW) ? 1 : 0;
+check("roster: this year's totals from present registrations (50 × 2 h), then kept in KV for 10 minutes", ro.status === 200 && v1Row(ro).presentCount === P &&
+  v1Row(ro).serviceHours === 2 * P && ro.regs === 1 && cached?.ttl === 600 && ro.body.year === String(yearOf(NOW)), { row: v1Row(ro), ttl: cached?.ttl, P });
 check("roster cache holds hashes, not LINE IDs", !!cached && !cached.value.includes(V1) && !cached.value.includes("U1111") && Object.keys(JSON.parse(cached.value)).every(k => /^[0-9a-f]{16}$/.test(k)), cached?.value.slice(0, 80));
 const firstReads = ro.reads;
 ro = await roster();
-check("roster again: totals from KV (registrations not read), same numbers, fewer reads", ro.regs === 0 && v1Row(ro).presentCount === 50 && v1Row(ro).serviceHours === 100 && ro.reads < firstReads - 40, { first: firstReads, now: ro.reads });
+check("roster again: totals from KV (registrations not read), same numbers, fewer reads", ro.regs === 0 && v1Row(ro).presentCount === P && v1Row(ro).serviceHours === 2 * P && ro.reads < firstReads - 40, { first: firstReads, now: ro.reads });
 // an admin marks attendance -> the cache is cleared and the next roster shows it
 const done = sid("D00");
 set("shifts/" + done, { taskId: tid("NEXT"), status: "open", startAt: new Date(NOW - 3 * HOUR), endAt: new Date(NOW - HOUR), capacity: 5, registeredCount: 1, waitlistCount: 0, durationHours: 2 });
@@ -342,16 +347,16 @@ const deletesBefore = kvDeletes;
 r = await post(ADM, `/api/admin/shifts/${done}/registrations/${V1}/attendance`, { attendance: "present", hours: 2 });
 check("marking attendance clears the cached totals", r.status === 200 && kvDeletes === deletesBefore + 1 && !kv.has("roster-totals:v1"), { status: r.status });
 ro = await roster();
-check("roster after marking: 51 shifts, 102 hours (read again)", v1Row(ro).presentCount === 51 && v1Row(ro).serviceHours === 102 && ro.regs === 1, v1Row(ro));
+check("roster after marking: 51 shifts, 102 hours (read again)", v1Row(ro).presentCount === P + D && v1Row(ro).serviceHours === 2 * (P + D) && ro.regs === 1, v1Row(ro));
 r = await post(ADM, `/api/admin/shifts/${done}/registrations/${V1}/cancel`);
 check("an admin cancelling a sign-up clears the cached totals too", r.status === 200 && !kv.has("roster-totals:v1"), r.status);
-check("roster after the cancel: back to 50 shifts, 100 hours", v1Row(await roster()).presentCount === 50);
+check("roster after the cancel: back to 50 shifts, 100 hours", v1Row(await roster()).presentCount === P);
 const putsBefore = kvPuts;
 r = await post(ADM, `/api/admin/shifts/${done}/registrations/${V1}/attendance`, { attendance: "present" });
 check("a refused attendance change (no longer signed up) leaves the cache alone", r.status === 409 && kv.has("roster-totals:v1") && kvPuts === putsBefore, r.status);
 env.VFS_CACHE = undefined;
 ro = await roster();
-check("without KV: totals are read every time, as before", ro.status === 200 && v1Row(ro).presentCount === 50 && ro.regs === 1);
+check("without KV: totals are read every time, as before", ro.status === 200 && v1Row(ro).presentCount === P && ro.regs === 1);
 env.VFS_CACHE = kvStore;
 
 // ---------------------------------------------------------------- 7. Firestore daily limit used up

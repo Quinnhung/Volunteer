@@ -233,6 +233,19 @@ export const ERROR_TEXT: Record<string, string> = {
   BACKFILL_NOT_STARTED: "有還沒開始的班次，不能補登",
   BACKFILL_DUPLICATE: "同一個班次有重複的志工，請重新檢查後再匯入",
   INVALID_SWITCH: "設定不正確，請重新整理後再試",
+  // R40
+  ARCHIVE_YEAR_INVALID: "只能封存今年以前的年度",
+  ARCHIVE_ALREADY_DONE: "這一年已經封存過了",
+  ARCHIVE_IN_PROGRESS: "還有一個年度封存沒有完成，請先按「繼續封存」把它做完",
+  ARCHIVE_JOB_INVALID: "封存工作已失效（可能在別的分頁重新開始了），請重新整理",
+  ARCHIVE_EXPIRED: "封存檔產生太久了（或中途停太久），請重新按「產生封存檔」",
+  ARCHIVE_NOT_READY: "封存檔還沒產生完成",
+  ARCHIVE_STORAGE_UNAVAILABLE: "暫存空間（Workers KV）暫時無法使用，請稍後再試",
+  ARCHIVE_TEMP_MISSING: "暫存資料還沒準備好，請稍後再按一次",
+  ARCHIVE_TOO_LARGE: "這一年的資料量超過年度封存的上限，請聯絡開發者",
+  ARCHIVE_UPLOAD_FAILED: "封存檔上傳到雲端硬碟失敗，請稍後再試",
+  ARCHIVE_INTERNAL_ERROR: "系統暫時無法處理，請稍後再試；年度封存可以從停下的地方繼續",
+  ARCHIVE_STATE_MISSING: "這一年的封存在刪除途中中斷，而且進度紀錄不見了。請不要重新產生（歷年服務紀錄會不完整），請聯絡開發者",
 };
 
 export function errorText(code: string): string {

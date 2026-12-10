@@ -16,12 +16,24 @@ const CODE_PATTERN = /^[A-Z0-9-]{1,12}$/;
 function str(value: unknown): string { return typeof value === "string" ? value : ""; }
 
 /** Present-attendance totals per volunteer (count and hours). */
+const TAIPEI_MS = 8 * 3600_000;
+/** R40: the current year in Taiwan time, and when it starts and ends. */
+export function taipeiYearRange(nowMs = Date.now()): { year: string; from: Date; to: Date } {
+  const y = new Date(nowMs + TAIPEI_MS).getUTCFullYear();
+  return { year: String(y), from: new Date(Date.UTC(y, 0, 1) - TAIPEI_MS), to: new Date(Date.UTC(y + 1, 0, 1) - TAIPEI_MS) };
+}
+/** R40 (D-081): 出席／時數 of this year only (shifts starting this year, Taiwan time); earlier years are in 歷年服務紀錄. */
 export async function serviceTotals(ctx: FirestoreContext): Promise<Map<string, { count: number; hours: number }>> {
-  const regs = await runQuery(ctx, "registrations", { filters: [{ field: "attendance", op: "EQUAL", value: "present" }], limit: 20000 });
+  const range = taipeiYearRange();
+  const [regs, shifts] = await Promise.all([
+    runQuery(ctx, "registrations", { filters: [{ field: "attendance", op: "EQUAL", value: "present" }], select: ["status", "volunteerSub", "serviceHours", "shiftId"], limit: 20000 }),
+    runQuery(ctx, "shifts", { filters: [{ field: "startAt", op: "GREATER_THAN_OR_EQUAL", value: range.from }, { field: "startAt", op: "LESS_THAN", value: range.to }], select: ["taskId"], limit: 20000 }),
+  ]);
+  const thisYear = new Set(shifts.map((doc) => doc.id));
   const totals = new Map<string, { count: number; hours: number }>();
   for (const reg of regs) {
     const values = fromFields(reg.fields);
-    if (values.status !== "active") continue;
+    if (values.status !== "active" || !thisYear.has(str(values.shiftId))) continue;
     const sub = str(values.volunteerSub);
     const item = totals.get(sub) ?? { count: 0, hours: 0 };
     item.count += 1;
@@ -94,7 +106,7 @@ async function listRoster(env: Env, ctx: FirestoreContext, selfSub: string): Pro
     };
   });
   items.sort((a, b) => a.realName.localeCompare(b.realName, "zh-Hant"));
-  return json({ items });
+  return json({ items, year: taipeiYearRange().year });
 }
 
 // R18 (2026-12-04): "註銷志工資格" replaces suspend in the roster. The volunteer record is removed (the person is

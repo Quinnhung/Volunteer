@@ -1794,20 +1794,51 @@ export async function serviceRecords(ctx: FirestoreContext, sub: string) {
   }
   const missing = [...new Set(rows.map((row) => str(row.shift.taskId)).filter((id) => ID_PATTERN.test(id) && !regTasks.has("tasks/" + id)))];
   const tasks = missing.length ? new Map([...regTasks, ...await batchGet(ctx, missing.map((id) => "tasks/" + id))]) : regTasks;
-  let presentCount = 0;
-  let totalHours = 0;
-  const items = rows.map(({ reg, shift }) => {
+  // R40 (D-081): 「YYYY年服務紀錄」 counts this year (Taiwan time, by the shift's start) only; earlier years that are still
+  // online (not yet archived, e.g. in January) are returned as `pending` (shown as 「YYYY年（整理中）」).
+  const year = taipeiYear(nowMs);
+  const all = rows.map(({ reg, shift }) => {
     const present = reg.attendance === "present";
     const hours = present && typeof reg.serviceHours === "number" ? reg.serviceHours : null;
-    if (present) { presentCount += 1; totalHours += hours ?? 0; }
     return {
       shiftId: str(reg.shiftId), taskTitle: str(fromFields(tasks.get("tasks/" + str(shift.taskId))?.fields).title),
       startAt: shift.startAt ?? null, ...durations(shift),
       attendance: reg.attendance === "present" || reg.attendance === "absent" ? reg.attendance : null, serviceHours: hours,
+      year: taipeiYear(timeMs(shift.startAt) ?? 0),
     };
   });
-  items.sort((a, b) => (timeMs(b.startAt) ?? 0) - (timeMs(a.startAt) ?? 0));
-  return { items: items.slice(0, 200), presentCount, totalHours };
+  all.sort((a, b) => (timeMs(b.startAt) ?? 0) - (timeMs(a.startAt) ?? 0));
+  const totalsOf = (list: typeof all) => list.reduce((t, item) => item.attendance === "present" ? { count: t.count + 1, hours: t.hours + (item.serviceHours ?? 0) } : t, { count: 0, hours: 0 });
+  const current = all.filter((item) => item.year === year);
+  const thisYear = totalsOf(current);
+  const pending = [...new Set(all.map((item) => item.year).filter((y) => y < year))].sort().reverse().map((y) => {
+    const list = all.filter((item) => item.year === y && item.attendance === "present");
+    const t = totalsOf(list);
+    return { year: y, presentCount: t.count, totalHours: t.hours, items: list.slice(0, 500) };
+  });
+  return { year, items: current.slice(0, 200), presentCount: thisYear.count, totalHours: thisYear.hours, pending };
+}
+/** R40: the archived years of one volunteer (serviceHistory/{sub}, written by the annual archive), newest first. */
+export async function serviceHistoryOf(ctx: FirestoreContext, sub: string): Promise<ServiceYear[]> {
+  const doc = await getDocument(ctx, "serviceHistory/" + sub);
+  return parseHistory(fromFields(doc.fields).years);
+}
+export type ServiceYear = { year: string; count: number; hours: number; items: Array<[string, string, number]> };
+export function parseHistory(raw: unknown): ServiceYear[] {
+  if (typeof raw !== "string" || !raw) return [];
+  try {
+    const list = JSON.parse(raw) as unknown;
+    return Array.isArray(list) ? (list as ServiceYear[]).filter((y) => y && typeof y.year === "string").sort((a, b) => b.year.localeCompare(a.year)) : [];
+  } catch {
+    return [];
+  }
+}
+async function myHistory(ctx: FirestoreContext, who: Who): Promise<Response> {
+  return json({ years: await serviceHistoryOf(ctx, who.userSub) });
+}
+async function volunteerHistory(ctx: FirestoreContext, sub: string): Promise<Response> {
+  const [records, years] = await Promise.all([serviceRecords(ctx, sub), serviceHistoryOf(ctx, sub)]);
+  return json({ records, years });
 }
 async function myRecords(ctx: FirestoreContext, who: Who): Promise<Response> {
   return json(await serviceRecords(ctx, who.userSub));
@@ -1834,6 +1865,16 @@ export async function volunteerShiftData(ctx: FirestoreContext, sub: string) {
   const shiftDocs = regs.length ? await batchGet(ctx, [...new Set(regs.map((reg) => "shifts/" + str(reg.shiftId)))]) : new Map<string, Doc>();
   const nowMs = Date.now();
   const since = nowMs - HISTORY_DAYS * 24 * 3600_000;
+  // R40: this year's totals (LINE /查志工), the same rule as the roster's columns
+  const year = taipeiYear(nowMs);
+  let yearPresentCount = 0, yearServiceHours = 0;
+  for (const reg of regs) {
+    if (reg.status !== "active" || reg.attendance !== "present") continue;
+    const start = timeMs(fromFields(shiftDocs.get("shifts/" + str(reg.shiftId))?.fields).startAt);
+    if (start === null || taipeiYear(start) !== year) continue;
+    yearPresentCount += 1;
+    yearServiceHours += typeof reg.serviceHours === "number" ? reg.serviceHours : 0;
+  }
   const rows = regs.map((reg) => ({ reg, shift: fromFields(shiftDocs.get("shifts/" + str(reg.shiftId))?.fields) }))
     .filter(({ shift }) => shift.status !== "cancelled" && ID_PATTERN.test(str(shift.taskId)));
   const upcomingRows = rows.filter(({ shift }) => (timeMs(shift.endAt) ?? 0) > nowMs);
@@ -1857,7 +1898,8 @@ export async function volunteerShiftData(ctx: FirestoreContext, sub: string) {
     if (attendance === "present") { presentCount += 1; totalHours += hours ?? 0; }
     return { ...base(row), attendance, serviceHours: hours };
   }).sort((a, b) => (timeMs(b.startAt) ?? 0) - (timeMs(a.startAt) ?? 0));
-  return { upcoming, history: history.slice(0, HISTORY_MAX), historyCount: history.length, presentCount, totalHours, historyDays: HISTORY_DAYS, allPresentCount, allServiceHours };
+  return { upcoming, history: history.slice(0, HISTORY_MAX), historyCount: history.length, presentCount, totalHours, historyDays: HISTORY_DAYS, allPresentCount, allServiceHours,
+    year, yearPresentCount, yearServiceHours };
 }
 async function volunteerShifts(ctx: FirestoreContext, sub: string): Promise<Response> {
   return json(await volunteerShiftData(ctx, sub));
@@ -1942,7 +1984,7 @@ export async function handleSchedulingRequest(request: Request, env: Env, url: U
   const path = url.pathname;
   const isVolunteerPath = path === "/api/shifts" || path.startsWith("/api/shifts/");
   const isAdminPath = path === "/api/admin/tasks" || path.startsWith("/api/admin/tasks/") ||
-    path.startsWith("/api/admin/shifts/") || path === "/api/admin/volunteers" || /^\/api\/admin\/volunteers\/[^/]+\/shifts$/.test(path);
+    path.startsWith("/api/admin/shifts/") || path === "/api/admin/volunteers" || /^\/api\/admin\/volunteers\/[^/]+\/(shifts|history)$/.test(path);
   if (!isVolunteerPath && !isAdminPath) return null;
 
   const method = request.method;
@@ -1957,6 +1999,7 @@ export async function handleSchedulingRequest(request: Request, env: Env, url: U
   };
   on(/^\/api\/shifts$/, "GET", "volunteer_list");
   on(/^\/api\/shifts\/records$/, "GET", "my_records");
+  on(/^\/api\/shifts\/history$/, "GET", "my_history");
   on(/^\/api\/shifts\/([^/]+)\/register$/, "POST", "register");
   on(/^\/api\/shifts\/([^/]+)\/cancel$/, "POST", "cancel_own");
   on(/^\/api\/shifts\/([^/]+)\/start$/, "POST", "start_own");
@@ -1978,12 +2021,14 @@ export async function handleSchedulingRequest(request: Request, env: Env, url: U
   on(/^\/api\/admin\/shifts\/([^/]+)\/assign$/, "POST", "assign");
   on(/^\/api\/admin\/volunteers$/, "GET", "volunteers");
   on(/^\/api\/admin\/volunteers\/([^/]+)\/shifts$/, "GET", "volunteer_shifts");
+  on(/^\/api\/admin\/volunteers\/([^/]+)\/history$/, "GET", "volunteer_history");
   if (!route) return allowed.length ? fail("METHOD_NOT_ALLOWED", 405) : fail("NOT_FOUND", 404);
   const { kind, params } = route as Route;
   const withSub = kind === "reg_action" || kind === "attendance" || kind === "reg_start";
   // R27: the volunteer's shifts take a LINE sub, not a document ID
-  if (kind === "volunteer_shifts" && !SUB_PATTERN.test(params[0])) return fail("NOT_FOUND", 404);
-  const idParams = kind === "volunteer_shifts" ? [] : withSub ? [params[0]] : params;
+  const bySub = kind === "volunteer_shifts" || kind === "volunteer_history";
+  if (bySub && !SUB_PATTERN.test(params[0])) return fail("NOT_FOUND", 404);
+  const idParams = bySub ? [] : withSub ? [params[0]] : params;
   if (idParams.some((id) => !ID_PATTERN.test(id))) return fail("NOT_FOUND", 404);
   if (withSub && !SUB_PATTERN.test(params[1])) return fail("NOT_FOUND", 404);
 
@@ -2004,6 +2049,7 @@ export async function handleSchedulingRequest(request: Request, env: Env, url: U
     switch (kind) {
       case "volunteer_list": return await listVolunteerShifts(ctx, who);
       case "my_records": return await myRecords(ctx, who);
+      case "my_history": return await myHistory(ctx, who);
       case "task_delete": return await deleteTask(ctx, who, params[0]);
       case "shift_delete": return await deleteShift(ctx, who, params[0]);
       case "attendance": {
@@ -2042,6 +2088,7 @@ export async function handleSchedulingRequest(request: Request, env: Env, url: U
       }
       case "volunteers": return await listActiveVolunteers(ctx);
       case "volunteer_shifts": return await volunteerShifts(ctx, params[0]);
+      case "volunteer_history": return await volunteerHistory(ctx, params[0]);
     }
     return fail("NOT_FOUND", 404);
   } catch {

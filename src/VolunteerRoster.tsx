@@ -37,12 +37,14 @@ export default function VolunteerRoster({ csrfToken, onChanged }: { csrfToken: s
   const [busy, setBusy] = useState(false);
   // R27: the volunteer whose shifts are open below their row
   const [openKey, setOpenKey] = useState<string | null>(null);
+  // R40 (D-081): 出席／時數 count this year only (Taiwan time); the header says which year
+  const [year, setYear] = useState("");
   const fb = useFeedback();
 
   const load = useCallback(async () => {
     try {
       const [roster, applications] = await Promise.all([
-        getJson<{ items: Member[] }>("/api/admin/volunteer-roster"),
+        getJson<{ items: Member[]; year?: string }>("/api/admin/volunteer-roster"),
         getJson<{ items: Application[] }>("/api/admin/applications?status=all"),
       ]);
       const next: Row[] = [];
@@ -58,6 +60,7 @@ export default function VolunteerRoster({ csrfToken, onChanged }: { csrfToken: s
       }
       addApplications("rejected");
       setRows(next);
+      setYear(roster.year ?? "");
       // first visit: show applications waiting for review, otherwise the active volunteers
       setFilter(old => old ?? (next.some(row => row.status === "pending") ? "pending" : "active"));
     } catch (caught) {
@@ -167,7 +170,7 @@ export default function VolunteerRoster({ csrfToken, onChanged }: { csrfToken: s
         <div className="table-wrap roster-wrap">
           <table className="data-table roster-table">
             <thead>
-              <tr><th>姓名</th><th>志工編號</th><th>LINE 名稱</th><th>狀態</th><th>日期</th><th>最近登入</th><th className="num">出席</th><th className="num">時數</th><th>操作</th></tr>
+              <tr><th>姓名</th><th>志工編號</th><th>LINE 名稱</th><th>狀態</th><th>日期</th><th>最近登入</th><th className="num">{year ? year + " 出席" : "出席"}</th><th className="num">{year ? year + " 時數" : "時數"}</th><th>操作</th></tr>
             </thead>
             <tbody>
               {shown.map(row => {

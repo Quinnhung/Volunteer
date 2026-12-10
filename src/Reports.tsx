@@ -3,6 +3,7 @@ import { Feedback, StatusChip, useFeedback } from "./Feedback";
 import { errorOf, formatDateTime, getJson, postJson } from "./scheduleFormat";
 import { tabName } from "./siteState";
 import SystemBackup from "./SystemBackup";
+import ArchivePanel from "./ArchivePanel";
 import { runSteps } from "./steps";
 
 type Status = { driveConnected: boolean; url: string | null; lastSyncedAt: string | null };
@@ -75,9 +76,12 @@ export default function Reports({ csrfToken, superAdmin = false, onBackupChanged
           <dt>照片上傳</dt><dd>每個上傳的檔案：活動日期、檔名、上傳者、識別碼、大小、上傳時間</dd>
         </dl>
         <p className="hint">這些分頁每次同步都會整個覆寫。要做自己的報表，請在試算表另外新增分頁，用公式或樞紐分析表引用它們；自己新增的分頁不會被動到。</p>
+        <p className="hint">只含網站上還有的資料：年度封存後，已封存年度的紀錄在下面「年度封存」的試算表裡。</p>
         <p className="hint">試算表建立在超級管理員的雲端硬碟。其他管理員要打開，請超級管理員在雲端硬碟把這份試算表共用給他們。</p>
       </article>
       {superAdmin ? <SystemBackup csrfToken={csrfToken} onChanged={onBackupChanged} /> : null}
+      {/* R40 (D-081): 年度封存 (super admin) and the archived years' summaries (every admin) */}
+      <ArchivePanel csrfToken={csrfToken} superAdmin={superAdmin} />
     </div>
   );
 }

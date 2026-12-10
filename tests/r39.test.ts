@@ -301,10 +301,14 @@ await J(post(ADM, "/api/admin/backfill/rows", { shifts: [entry("巡守", "2026-0
 check("志工名冊 totals (kept in KV, R36) are cleared, so the new hours show at once", !kv.has("roster-totals:v1"));
 const roster = await J(get(ADM, "/api/admin/volunteer-roster"));
 const v2Row = roster.body.items.find((i: any) => i.id === V2);
-check("志工名冊: 王小華's imported service (3 + 2 + 1 + 3 hours)", v2Row?.presentCount === 4 && v2Row?.serviceHours === 9, v2Row);
+// R40 (D-081): the roster and 「YYYY年服務紀錄」 count this year only. The imported rows are in 2026; from 2027 on (until the
+// year is archived) they show as 「2026年（整理中）」 instead.
+const IN_2026 = new Date(Date.now() + 8 * 3600e3).getUTCFullYear() === 2026;
+check("志工名冊: 王小華's imported service (3 + 2 + 1 + 3 hours)", IN_2026 ? v2Row?.presentCount === 4 && v2Row?.serviceHours === 9 : v2Row?.presentCount === 0, v2Row);
 r = await J(get(V2, "/api/shifts/records"));
-check("服務紀錄 of the volunteer: the imported shifts with attendance and hours", r.status === 200 && r.body.presentCount === 4 && r.body.totalHours === 9 &&
-  r.body.items.some((i: any) => i.taskTitle === "淨灘" && i.serviceHours === 3), r.body);
+const yearOf2026 = IN_2026 ? r.body : r.body.pending?.find((p: any) => p.year === "2026");
+check("服務紀錄 of the volunteer: the imported shifts with attendance and hours", r.status === 200 && yearOf2026?.presentCount === 4 && yearOf2026?.totalHours === 9 &&
+  yearOf2026.items.some((i: any) => i.taskTitle === "淨灘" && i.serviceHours === 3), r.body);
 r = await J(get(V2, "/api/shifts"));
 check("任務清單 (volunteers): imported tasks are not offered", r.status === 200 && !JSON.stringify(r.body).includes("淨灘") && !JSON.stringify(r.body).includes("颱風清理"));
 r = await J(get(ADM, "/api/admin/tasks"));

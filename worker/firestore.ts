@@ -315,8 +315,9 @@ export async function runQueryPage(
     filters?: QueryFilter[];
     select?: string[];
     limit: number;
-    /** position of the last document of the previous page: its value of `orderBy` (a timestamp) and its ID */
-    after?: { value: string; id: string } | null;
+    /** position of the last document of the previous page: its value of `orderBy` (a timestamp; R40: text when
+     * `text` is set, e.g. a photo's activity date) and its ID */
+    after?: { value: string; id: string; text?: boolean } | null;
   },
 ): Promise<Array<{ id: string; fields: Record<string, FsValue> | undefined }>> {
   const direction = options.direction ?? "ASCENDING";
@@ -341,7 +342,7 @@ export async function runQueryPage(
   if (options.select?.length) structuredQuery.select = { fields: options.select.map((fieldPath) => ({ fieldPath })) };
   if (options.after) {
     structuredQuery.startAt = {
-      values: [{ timestampValue: options.after.value }, { referenceValue: documentName(ctx, collectionId + "/" + options.after.id) }],
+      values: [options.after.text ? { stringValue: options.after.value } : { timestampValue: options.after.value }, { referenceValue: documentName(ctx, collectionId + "/" + options.after.id) }],
       before: false,
     };
   }

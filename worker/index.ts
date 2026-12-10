@@ -10,6 +10,7 @@ import { handleIssueRequest } from "./issues";
 import { handleSheetsRequest } from "./sheets";
 import { handleBackupRequest, runAutoBackupStep } from "./backup";
 import { handleBackfillRequest } from "./backfill";
+import { handleArchiveRequest } from "./archive";
 import { handleSiteSettingsRequest } from "./siteSettings";
 import { handleLineBotRequest } from "./line-bot";
 import { INVITE_TOKEN, decideLogin, handleInviteRequest, inviteHash, inviteTokenValid, loginPaths } from "./invites";
@@ -534,6 +535,12 @@ async function route(request: Request, env: Env, url: URL, exec?: ScheduledConte
   if (url.pathname === "/api/admin/backfill" || url.pathname.startsWith("/api/admin/backfill/")) {
     const backfillResponse = await handleBackfillRequest(request, env, url);
     if (backfillResponse) return backfillResponse;
+  }
+
+  // R40: 年度封存 (super admin) and the archived years' summaries (admins)
+  if (url.pathname === "/api/admin/archive" || url.pathname.startsWith("/api/admin/archive/")) {
+    const archiveResponse = await handleArchiveRequest(request, env, url);
+    if (archiveResponse) return archiveResponse;
   }
 
   // R32: invitation links (admins) and checking a link (public)

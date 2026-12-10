@@ -321,11 +321,12 @@ export function myMessage(items: LineMyShift[], name: string, settings: SiteSett
 }
 
 type Records = Awaited<ReturnType<typeof serviceRecords>>;
-/** R28: 我的時數 — the same totals as 服務紀錄 on the site's 我的班表, and the last few shifts. */
+/** R28: 我的時數 — the same totals as 服務紀錄 on the site's 我的班表, and the last few shifts. R40 (D-081): this year
+ * only, with a small line saying earlier years are on the site. */
 export function hoursMessage(records: Records, name: string, settings: SiteSettings, site: string, quick: Array<[string, string]>): Flex {
   const color = colorOf(settings);
   const body: Flex[] = [stack([
-    span("累計出席 " + records.presentCount + " 次", { weight: "bold", size: "md" }),
+    span(records.year + "年出席 " + records.presentCount + " 次", { weight: "bold", size: "md" }),
     span("服務時數 " + hoursText(records.totalHours), { weight: "bold", size: "md" }),
   ])];
   const recent = records.items.slice(0, HOURS_RECENT);
@@ -337,9 +338,10 @@ export function hoursMessage(records: Records, name: string, settings: SiteSetti
         span(state, { color: item.attendance === "present" ? GREEN : item.attendance === "absent" ? GREY : AMBER, size: "xs" })]));
     }
   } else {
-    body.push(note("還沒有服務紀錄。"));
+    body.push(note(records.year + "年還沒有服務紀錄。"));
   }
-  const alt = "我的時數：出席 " + records.presentCount + " 次，" + hoursText(records.totalHours);
+  body.push({ type: "text", text: "歷年紀錄請到網站查看", size: "xs", color: GREY, wrap: false });
+  const alt = "我的時數：" + records.year + "年出席 " + records.presentCount + " 次，" + hoursText(records.totalHours);
   return flex(alt, bubble(header("我的時數", color, text(name, 30)), body, button("到網站「" + namesOf(settings).mine + "」看服務紀錄", site + "/#mine", color)), quick);
 }
 
@@ -377,7 +379,7 @@ export function helpMessage(settings: SiteSettings, site: string, admin = false)
     span("點下方按鈕，或直接傳下面的文字："),
     line(n.mine, "接下來登記和候補的班次、可取消期限"),
     line(n.open, "未來 " + LIST_DAYS + " 天還能登記或候補的班次"),
-    line("我的時數", "累計出席次數、服務時數與最近紀錄"),
+    line("我的時數", "今年的出席次數、服務時數與最近紀錄"),
     line("最新公告", "置頂公告與最新公告"),
     line(n.photos, "檔名識別碼與上傳頁面"),
   ];
@@ -485,7 +487,7 @@ export function lookupMessage(query: string, found: Person[], detail: Detail | n
   }
   const person = found[0];
   const body: Flex[] = [stack([
-    span("累計出席 " + detail.allPresentCount + " 次・" + hoursText(detail.allServiceHours), { weight: "bold" }),
+    span(detail.year + "年出席 " + detail.yearPresentCount + " 次・" + hoursText(detail.yearServiceHours), { weight: "bold" }),
     note("編號 " + person.code + (person.status === "suspended" ? "・已停權" : "")),
   ]), { type: "separator" }, note("接下來的班次")];
   const upcoming = detail.upcoming.slice(0, LOOKUP_MAX);
@@ -496,7 +498,7 @@ export function lookupMessage(query: string, found: Person[], detail: Detail | n
   }
   if (upcoming.length === 0) body.push(span("沒有登記的班次。"));
   if (detail.upcoming.length > LOOKUP_MAX) body.push(note("還有 " + (detail.upcoming.length - LOOKUP_MAX) + " 個，請到「" + rosterName + "」查看"));
-  const alt = "查志工：" + (person.realName || person.code) + "，出席 " + detail.allPresentCount + " 次，接下來 " + detail.upcoming.length + " 個班次";
+  const alt = "查志工：" + (person.realName || person.code) + "，" + detail.year + "年出席 " + detail.yearPresentCount + " 次，接下來 " + detail.upcoming.length + " 個班次";
   return flex(alt, bubble(header(person.realName || "（未填姓名）", color, "查志工"), body, roster), quick);
 }
 
