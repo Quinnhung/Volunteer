@@ -1,0 +1,49 @@
+# R42 (2026-12-10, D-083): automatic checks on GitHub.
+# Runs the same checks Claude runs before every round: install from the lockfile with the npm version Cloudflare uses,
+# typecheck and build, a dry-run of the Cloudflare deploy, all simulated tests, and a scan for known vulnerabilities
+# in the packages. Needs no secrets and never deploys (Cloudflare deploys main by itself, docs/OPERATIONS.md §3).
+# The repository is private on GitHub Free, so a failed run cannot block merging: look at the ✓ / ✗ on the PR before
+# pressing merge (docs/OPERATIONS.md §24).
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # every Monday 09:17 Taiwan time (01:17 UTC): new vulnerability reports and date-dependent tests
+    - cron: "17 1 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node.js 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Install (npm 10.9.2 ci, as on Cloudflare)
+        run: npx -y npm@10.9.2 ci
+      - name: Typecheck and build
+        run: npm run build
+      - name: Cloudflare deploy dry-run (no upload)
+        run: npx wrangler deploy --dry-run --outdir "$RUNNER_TEMP/wrangler-dry-run"
+      - name: Simulated tests
+        run: npm test
+      - name: Known vulnerabilities (high and critical)
+        run: npm audit --audit-level=high
