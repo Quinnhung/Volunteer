@@ -16,7 +16,8 @@ import { MAX_HOURS, REQUEST_PEOPLE, REQUEST_SHIFTS, parseDate, startMs, taskKey,
 // - POST /api/admin/backfill/rows     admins, while on: { shifts: [{ title, location, date, time, people: [{ sub, hours }] }] }
 //                                     at most REQUEST_SHIFTS shifts and REQUEST_PEOPLE people per request
 //
-// Every activity becomes one task per year (closed, so it is not offered to volunteers or listed as to do), every
+// Every activity becomes one task per year — published, like any task whose shifts are over (R39-1: not closed, so it is
+// not shown as 已封存; volunteers never see it because its shifts have ended, and attendance is already marked), every
 // 日期＋開始時間 one shift, every row a sign-up marked present with its hours. Task and shift IDs come from the year,
 // activity name, date and time, so pasting the same rows again (or a longer list later) adds only what is new: a person
 // already on that shift is skipped — also when an admin has since cancelled or changed that sign-up.
@@ -207,8 +208,8 @@ async function addRows(env: Env, ctx: FirestoreContext, who: string, body: Recor
         update: {
           name: docName(ctx, "tasks/" + taskId),
           fields: toFields({
-            title: period.title, description: "", location: period.location, status: "closed", kind: "fixed",
-            createdBy: who, createdAt: now, updatedAt: now, publishedAt: null, imported: true, year: period.year,
+            title: period.title, description: "", location: period.location, status: "published", kind: "fixed",
+            createdBy: who, createdAt: now, updatedAt: now, publishedAt: now, imported: true, year: period.year,
             firstShiftAt: new Date(period.first), lastShiftEndAt: new Date(period.last), shiftCount: period.newShifts, periodStoredAt: now,
           }),
         },

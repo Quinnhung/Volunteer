@@ -2,7 +2,7 @@
 // - src/backfill.ts: dates (also 民國年), times, hours, pasted rows (tab or comma), matching volunteers by number or name,
 //   grouping into shifts (one task per activity and year), splitting into requests, the template
 // - the switch in 系統設定 (super admin only, off by default, audit), the tool only while it is on
-// - adding rows: closed tasks, shifts, sign-ups marked present with hours, same rows again add nothing, a person added to
+// - adding rows: tasks (published and over, like any finished task: R39-1), shifts, sign-ups marked present with hours, same rows again add nothing, a person added to
 //   an existing shift later, skipped rows (not a volunteer, cancelled shift), checks, two requests at once, subrequests
 // - imported service counts in 服務紀錄 and 志工名冊 at once; the tasks stay out of 任務清單 and 待處理
 // - shifts of one task start in one year: new shift, batch, flexible slot, slot batch, moving a shift, copying a task
@@ -236,7 +236,7 @@ const t1 = await taskIdFor("淨灘", "2026-03-15"), s1 = await shiftIdFor(t1, "2
 const t2 = await taskIdFor("巡守", "2026-05-03");
 check("added: 4 people, 11 hours, 2 tasks, 3 shifts", r.status === 200 && r.body.added === 4 && r.body.hours === 11 && r.body.tasksCreated === 2 && r.body.shiftsCreated === 3 && r.body.skipped.length === 0, r.body);
 const task1 = fields("tasks/" + t1)!;
-check("a task per activity and year: closed (封存), fixed shifts, marked imported, its period and number of shifts", task1.title === "淨灘" && task1.status === "closed" && task1.kind === "fixed" &&
+check("a task per activity and year: published like any finished task (R39-1, not 已封存), fixed shifts, marked imported, its period and number of shifts", task1.title === "淨灘" && task1.status === "published" && !!task1.publishedAt && task1.kind === "fixed" &&
   task1.imported === true && task1.year === "2026" && task1.location === "福隆海灘" && task1.shiftCount === 2 && task1.firstShiftAt === "2026-03-15T01:00:00.000Z" &&
   task1.lastShiftEndAt === "2026-04-12T03:00:00.000Z", task1);
 const shift1 = fields("shifts/" + s1)!;
@@ -308,10 +308,14 @@ check("服務紀錄 of the volunteer: the imported shifts with attendance and ho
 r = await J(get(V2, "/api/shifts"));
 check("任務清單 (volunteers): imported tasks are not offered", r.status === 200 && !JSON.stringify(r.body).includes("淨灘") && !JSON.stringify(r.body).includes("颱風清理"));
 r = await J(get(ADM, "/api/admin/tasks"));
-check("任務管理: not among the open tasks, nothing to do in 待處理", !r.body.items.some((t: any) => t.id === t1) && !JSON.stringify(r.body.attention).includes(s1));
-r = await J(get(ADM, "/api/admin/tasks?archived=1"));
 const listed = r.body.items.find((t: any) => t.id === t1);
-check("任務管理 → 已關閉封存: listed with its period", !!listed && listed.firstShiftAt === "2026-03-15T01:00:00.000Z", listed);
+check("任務管理: listed like a finished task (已結束, attendance all marked, its period), nothing to do in 待處理", !!listed && listed.status === "published" && listed.ended === true &&
+  listed.pendingAttendance === 0 && listed.firstShiftAt === "2026-03-15T01:00:00.000Z" && !JSON.stringify(r.body.attention).includes(s1), listed);
+check("任務管理 → 已關閉封存: not there (until an admin closes it)", !(await J(get(ADM, "/api/admin/tasks?archived=1"))).body.items.some((t: any) => t.id === t1));
+const schedule = await J(get(ADM, `/api/admin/volunteers/${V2}/shifts`));
+const histRow = schedule.body.history?.find((h: any) => h.taskTitle === "淨灘" && h.startAt === "2026-03-15T01:00:00.000Z");
+check("志工名冊 → 排班: the imported service is in the history, not marked 已封存", schedule.status === 200 && !!histRow && schedule.body.history.every((h: any) => h.taskStatus !== "closed") &&
+  histRow.attendance === "present" && histRow.serviceHours === 3, histRow);
 
 // turning it off again
 r = await J(post(SUPER, "/api/admin/backfill/switch", { enabled: false }));
