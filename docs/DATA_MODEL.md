@@ -33,7 +33,9 @@
 | `driveUploadSessions` | 進行中的分段上傳工作階段 |
 | `sessions` | 網站 Session |
 | `system` | 初始化紀錄（bootstrap）、網站設定（siteSettings）、備份狀態（backupStatus，R24）、補登開關（serviceImport，R39） |
-| `batchJobs` | 分批工作的進度（R37）：自動備份、手動備份、系統紀錄試算表、資料報表同步各一份 |
+| `batchJobs` | 分批工作的進度（R37）：自動備份、手動備份、系統紀錄試算表、資料報表同步各一份；R40 年度封存進行中時一份 |
+| `serviceHistory` | 每位志工已封存年度的服務紀錄（R40，文件 ID＝LINE sub） |
+| `archiveYears` | 每個已封存年度的摘要與封存檔連結（R40，文件 ID＝年份） |
 | `privacyNotices` | 個資告知每個版本的全文 |
 | `systemIntegrations` | 雲端硬碟連線（googleDrive）與試算表匯出狀態（googleSheetsExport） |
 | `invites` | 一次性邀請連結（R32，只存連結的雜湊） |
@@ -333,7 +335,7 @@ Drive 上傳工作階段網址視為敏感資料，只在 Worker 使用，不回
 
 ### 3.13d batchJobs/{name}（R37）
 
-四份文件：`backupAuto`、`backupManual`、`systemLog`、`reportSheet`（D-078）。
+四份文件：`backupAuto`、`backupManual`、`systemLog`、`reportSheet`（D-078）；R40 起年度封存進行中時另有 `annualArchive`（D-081：年份、階段、KV 片段鍵名、讀到的位置、該年班次與任務的對照、每位志工的出席明細、待處理清單、封存檔連結、刪除進度）。
 
 | 欄位 | 型別 | 說明 |
 |---|---|---|
@@ -342,7 +344,37 @@ Drive 上傳工作階段網址視為敏感資料，只在 Worker 使用，不回
 
 - 每一步以文件的 `updateTime` 為前置條件存回，兩個請求同時做同一步時只有一個算數（另一個回 409 `BUSY_TRY_AGAIN`）。
 - 系統紀錄與報表的工作在完成或出錯時刪除；中途關閉頁面的留到下一次同步時被取代（1 小時後不能再繼續）。備份工作保留到下一次備份（只有鍵名與筆數）。
+- 年度封存（R40）：第一段 6 小時內要做完、做完後 24 小時內要確認；確認後的第二段不會過期，做完才刪除，**進行中不要刪除**（含個人資料：姓名與出席明細，所以只有超級管理員能操作）。第二段的進度被刪除時，那一年不能重新產生（`ARCHIVE_STATE_MISSING`），要依封存檔處理。
 - 不放進備份、不匯出到試算表；可以隨時刪除（進行中的備份或同步要重新開始）。
+
+### 3.13f serviceHistory/{lineSub}（R40）
+
+一位志工已封存年度的服務紀錄（D-081）。年度封存確認後寫入；沒有封存過的人沒有這份文件。
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| years | string | JSON 文字：`[{ "year": "2025", "count": 出席次數, "hours": 時數, "items": [["2025-12-31", "任務名稱", 時數], …] }, …]`，年份由新到舊、每年的明細由新到舊；只有出席的班次 |
+| updatedAt | timestamp | 最後寫入時間 |
+
+- 同一年再寫一次會整年取代（封存中途重做不會重複）。
+- 志工打開「歷年服務紀錄」時讀自己的一份（`GET /api/shifts/history`）；管理員在名冊「排班」讀（`GET /api/admin/volunteers/{sub}/history`）。
+- 個資刪除時一併刪除（操作手冊第 12 節）。
+
+### 3.13g archiveYears/{year}（R40）
+
+一個已封存年度給管理員看的摘要（D-081）。確認封存時寫入（status archiving），刪除完成後改為 done。
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| year | string | 年份 |
+| status | string | archiving（刪除中）／done（完成） |
+| summary | string | JSON 文字：`{ year, counts, tasks: [{ title, location, first, last, shifts, people, times, hours, attendees: [[姓名, 次數, 時數], …] }], photoDays: [[日期, 檔案數, 資料夾網址], …] }` |
+| tasks / shifts / present / hours / people / photos / auditLogs | number | 筆數（列表用，不讀 summary） |
+| jsonUrl / sheetUrl | string | 雲端硬碟「年度封存」裡的 JSON 檔與試算表 |
+| archivedAt / doneAt | timestamp | 確認封存、完成的時間 |
+
+- 所有管理員可讀（`GET /api/admin/archive`、`GET /api/admin/archive/years/{year}`，看一年只讀這一份）。
+- summary 裡有出席者的姓名；個資刪除時把姓名改為「（已刪除）」。
 
 ### 3.13b privacyNotices/{version}
 
@@ -366,6 +398,7 @@ Drive 上傳工作階段網址視為敏感資料，只在 Worker 使用，不回
 | refreshTokenEncrypted | string | AES-256-GCM 加密的 Refresh Token，格式 `v1.<iv>.<密文>` |
 | folderId / folderName | string | 主資料夾與連線時的名稱（本站為「Volunteer Flow Sync 照片」；R24 起新建的主資料夾用網站名稱）。網站用 ID 找資料夾，手動改名不影響 |
 | photosFolderId / reportsFolderId / backupFolderId | string | R24：「照片」「報表」「系統紀錄與備份」子資料夾 ID；第一次用到時建立，被刪除時重建（D-063） |
+| archiveFolderId | string | R40：「年度封存」子資料夾 ID；第一次年度封存時建立 |
 | connectedAt / connectedBySub | timestamp / string | 連線時間與操作者 |
 | updatedAt | timestamp | 更新時間（可選） |
 
@@ -468,6 +501,7 @@ Channel secret 與 access token 不在這裡（只在 Cloudflare 祕密）。這
 - R37 分批讀取（D-078，`runQueryPage`：依一個欄位排序再加 `__name__` 同方向排序，游標為「欄位值＋文件」，同一時間的很多筆不會漏或重複；單欄位索引即可）：
   - 備份與系統紀錄試算表：各集合依 `__name__` 每頁 500 筆；auditLogs 依 createdAt（大於等於 12 個月前）由新到舊、每頁 500 筆
   - 報表同步：shifts 依 startAt 每頁 60 筆，再以 registrations 的 shiftId IN（每次 30 個班次）讀它們的登記；photoUploads 依 uploadedAt 每頁 500 筆；tasks、volunteers 在開始時讀一次（只讀需要的欄位）；LINE 名稱以 users 批次讀取（每次 300 個）
+- R40 年度封存（D-081；都是單一欄位的範圍條件，單欄位索引即可）：shifts 依 startAt 在那一年的範圍、每頁 300 筆；shifts 的 taskId IN（檢查跨年）；registrations 的 shiftId IN；photoUploads、photoDays、photoUserDays 依 date（文字）在那一年的範圍；auditLogs 依 createdAt 在那一年的範圍；刪除時同樣的條件每次 450 筆。志工名冊的出席／時數改為只讀今年：shifts 的 startAt 在今年範圍（只讀 taskId）＋ attendance＝present 的登記。資料報表的年度列表：archiveYears 不加條件（只讀筆數欄位），以及 shifts 依 startAt 最早的一筆（判斷可封存的年份）
 
 日後若需要多欄位條件或排序，再依 Firestore 錯誤訊息建立複合索引。照片清單已改為讀摘要與單一日期（R35）；報表同步、備份、系統紀錄改為分批（R37）；名冊等其他整個集合的讀取見 ROADMAP 第 2 節。
 
@@ -486,6 +520,7 @@ Channel secret 與 access token 不在這裡（只在 Cloudflare 祕密）。這
 - 個人資料在網站營運期間保存，停止使用網站時全部刪除（D-055）。
 - 封測資料在正式上線前清空一次，範圍與步驟見 [操作手冊](OPERATIONS.md)（D-054）。`system`（含網站設定）與 `privacyNotices` 保留。
 - 網站沒有刪除個人資料的功能；個別刪除要求由專案擁有者依操作手冊處理。
+- R40 起每年 1 月由超級管理員做年度封存：前一年的任務、班次、登記、照片上傳紀錄（含摘要）與操作紀錄存成雲端硬碟「年度封存」的 JSON 檔與試算表後從網站刪除；網站只留每位志工的歷年服務紀錄（serviceHistory）與年度摘要（archiveYears）。照片檔案不刪除（D-081）。
 - R24 起每週日凌晨 3 點自動備份成 JSON（另可手動備份），存在超級管理員雲端硬碟的「系統紀錄與備份」資料夾，自動、手動各保留最近 4 份（D-064）。R37 起分批讀取（週日 03:00～03:58 每 2 分鐘一批，D-078）。不含 sessions、systemIntegrations、issueReportLimits、driveUploadSessions、invites（R32）、batchJobs（R37）、照片摘要（R35）與 POC 測試集合。還原原則見操作手冊。
 
 ## 7. Workers KV（快取，不是資料來源）
@@ -500,3 +535,4 @@ R23 起 Worker 用 Cloudflare Workers KV（命名空間 `volunteer-flow-sync-cac
 | `public:news:v1` | `/api/public/announcements` 的對外公告清單 | 公告有變動時寫入、不到期；沒有時補一小時 |
 | `roster-totals:v1` | 志工名冊每位志工的出席次數與時數：`{ "LINE sub 的 SHA-256 前 16 碼": [次數, 時數] }`，不含 LINE sub 與姓名（R36，D-077） | 10 分鐘；管理員標出勤或取消登記時刪除 |
 | `backup:v1:{工作}:{序號}:{亂數}` | 分批備份的一段（備份檔中間的原始文字，UTF-8 位元組；含個人資料），最後一步依序接成一個檔案上傳（R37，D-078） | 2 小時 |
+| `archive:v1:{工作}:{序號}:{亂數}` | 年度封存檔的一段（同上，含個人資料；R40，D-081） | 8 小時 |
