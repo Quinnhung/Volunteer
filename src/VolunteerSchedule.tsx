@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Feedback, StatusChip, useFeedback } from "./Feedback";
 import { errorOf, formatDate, formatTime, getJson, postJson } from "./scheduleFormat";
 import { fetchData, peekData } from "./dataCache";
+import ServiceHistory from "./ServiceHistory";
 
 // R27 (D-067): one volunteer's shifts, opened from the 志工名冊. Shifts that have not ended (signed up or
 // waitlisted) can be cancelled here; the last 12 months of ended shifts show attendance and hours.
@@ -81,6 +82,8 @@ export default function VolunteerSchedule({ sub, name, csrfToken, onChanged }: {
         </ul>
       )}
       {data.historyCount > data.history.length ? <p className="hint">只列出最近 {data.history.length} 筆（共 {data.historyCount} 筆）</p> : null}
+      {/* R40 (D-081): the same 歷年服務紀錄 fold as the volunteer's own 我的班表 */}
+      <ServiceHistory url={`/api/admin/volunteers/${encodeURIComponent(sub)}/history`} />
     </div>
   );
 }

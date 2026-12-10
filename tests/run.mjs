@@ -28,6 +28,15 @@ if (unknown.length > 0) {
   process.exit(1);
 }
 
+// R40: since R39 the shifts of one task must start in one year (D-080). These suites build tasks with shifts from now to
+// a few weeks ahead, so from mid-December to 2 January (Taiwan time) they run as of 40 days earlier (tests/clock-shift.mjs);
+// the year boundary itself is tested in r39 and r40.
+const YEAR_END_SUITES = new Set(["scheduling", "r20", "r23", "r25"]);
+const taipei = new Date(Date.now() + 8 * 3600_000);
+const nearYearEnd = (taipei.getUTCMonth() === 11 && taipei.getUTCDate() >= 15) || (taipei.getUTCMonth() === 0 && taipei.getUTCDate() <= 2);
+const CLOCK_SHIFT_MS = nearYearEnd ? -40 * 86400_000 : 0;
+const clockFile = join(here, "clock-shift.mjs");
+
 const outDir = mkdtempSync(join(tmpdir(), "vfs-tests-"));
 let totalPassed = 0;
 let badSuites = 0;
@@ -43,10 +52,11 @@ try {
       outfile,
       logLevel: "error",
     });
-    const run = spawnSync(process.execPath, [outfile], {
+    const shifted = CLOCK_SHIFT_MS !== 0 && YEAR_END_SUITES.has(name);
+    const run = spawnSync(process.execPath, [...(shifted ? ["--import", clockFile] : []), outfile], {
       encoding: "utf8",
       maxBuffer: 64 * 1024 * 1024,
-      env: { ...process.env, VFS_ROOT: join(here, "..") },
+      env: { ...process.env, VFS_ROOT: join(here, ".."), ...(shifted ? { VFS_TEST_CLOCK_SHIFT_MS: String(CLOCK_SHIFT_MS) } : {}) },
     });
     const output = (run.stdout ?? "") + (run.stderr ?? "");
     const lines = output.split("\n");
@@ -55,7 +65,7 @@ try {
     const finished = output.trimEnd().endsWith("ALL CHECKS PASSED");
     totalPassed += passed;
     if (run.status === 0 && failed.length === 0 && finished) {
-      console.log(`ok    ${name.padEnd(13)} ${passed} checks`);
+      console.log(`ok    ${name.padEnd(13)} ${passed} checks` + (shifted ? "（年底：時鐘提前 40 天）" : ""));
     } else {
       badSuites++;
       console.log(`FAIL  ${name.padEnd(13)} ${passed} passed, ${failed.length} failed${finished ? "" : ", did not finish"}`);

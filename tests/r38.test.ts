@@ -263,7 +263,9 @@ r = keep(await say(user(LVOL), "我的班表"));
 check("我的班表: 可取消至 (as on the site), buttons 到網站「我的班表」 and 找有缺額的班次", T(r).includes("可取消至") && !T(r).includes("可取消到") &&
   JSON.stringify(footer(r)) === JSON.stringify([["到網站「我的班表」", ORIGIN + "/#mine"], ["找有缺額的班次", ORIGIN + "/#gaps"]]), footer(r));
 r = keep(await say(user(LVOL), "我的時數"));
-check("我的時數: 缺席 (the site's word), button 到網站「我的班表」看服務紀錄", T(r).includes("缺席") && !T(r).includes("未出席") &&
+// R40: 我的時數 lists this year's shifts only; the absent one is 2 days ago, so on 1 January it belongs to last year
+const absentThisYear = new Date(NOW - 2 * DAY + 8 * 3600e3).getUTCFullYear() === new Date(NOW + 8 * 3600e3).getUTCFullYear();
+check("我的時數: 缺席 (the site's word), button 到網站「我的班表」看服務紀錄", (!absentThisYear || T(r).includes("缺席")) && !T(r).includes("未出席") &&
   JSON.stringify(footer(r)) === JSON.stringify([["到網站「我的班表」看服務紀錄", ORIGIN + "/#mine"]]), footer(r));
 r = keep(await say(user(LVOL), "上傳照片"));
 check("上傳照片: title and button 到網站「上傳照片」", head(r) === "上傳照片" && JSON.stringify(footer(r)) === JSON.stringify([["到網站「上傳照片」", ORIGIN + "/#photos"]]));

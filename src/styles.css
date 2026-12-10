@@ -824,3 +824,22 @@ textarea.input { min-height: 84px; resize: vertical; }
 .backfill-table td:nth-child(2), .backfill-table td:nth-child(3) { white-space: normal; overflow-wrap: anywhere; min-width: 10em; }
 .backfill-table tr.backfill-error td:nth-child(3) { color: #9b2c22; }
 .backfill-people summary { cursor: pointer; color: var(--brand-ink); font-weight: 600; padding: 4px 0; }
+
+/* R40 (D-081): 歷年服務紀錄 fold (我的班表、志工名冊 → 排班) */
+.history-fold { display: grid; gap: 10px; margin-top: 12px; padding-top: 10px; border-top: 1px dashed #d7e3d7; min-width: 0; }
+.history-years { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.history-years > li { display: grid; gap: 8px; min-width: 0; }
+.history-year {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; padding: 10px 14px; border: 1px solid #e2eae2; border-radius: 12px;
+  background: #f7faf7; color: var(--brand-ink); font: inherit; text-align: left; cursor: pointer;
+}
+.history-year { flex-wrap: wrap; row-gap: 2px; }
+.history-year strong { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.history-year span:nth-of-type(1) { flex: 1 1 10em; min-width: 0; color: #4b5d4f; overflow-wrap: anywhere; }
+.history-total { margin: 0; color: #4b5d4f; font-weight: 700; }
+/* R40: 年度封存 (資料報表) */
+.archive-steps { margin: 0; padding-left: 20px; color: #4b5d4f; font-size: 13px; line-height: 1.7; }
+.archive-problems { margin: 4px 0; padding-left: 20px; }
+.archive-ready { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid #e2eae2; border-radius: 12px; background: #f7faf7; min-width: 0; }
+.archive-photo-days { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.history-year .chip, .history-year .status-chip { flex: 0 0 auto; }

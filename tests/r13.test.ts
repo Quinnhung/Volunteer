@@ -227,8 +227,11 @@ set(`registrations/${S2}__${SUPER}`, { shiftId: S2, taskId: T, volunteerSub: SUP
 check("roster: volunteer -> 403, no login -> 401", (await get(V1, "/api/admin/volunteer-roster")).status === 403 && (await call("GET", "/api/admin/volunteer-roster")).status === 401);
 let rl = await J(get(ADM, "/api/admin/volunteer-roster"));
 const ro = (id: string) => rl.body.items.find((i: any) => i.id === id);
-check("roster lists all volunteers with LINE name, status, totals (present & active only)", rl.status === 200 && rl.body.items.length === 3 &&
-  ro(V2).presentCount === 1 && ro(V2).serviceHours === 2.5 && ro(V1).presentCount === 1 && ro(V1).serviceHours === 3 && ro(SUPER).presentCount === 0 &&
+// R40 (D-081): the roster counts this year only; the two shifts are in 2026, so from 2027 on (until archived) they are not counted
+const IN_2026 = new Date(Date.now() + 8 * 3600e3).getUTCFullYear() === 2026;
+check("roster lists all volunteers with LINE name, status, totals (present & active only, this year)", rl.status === 200 && rl.body.items.length === 3 &&
+  (IN_2026 ? ro(V2).presentCount === 1 && ro(V2).serviceHours === 2.5 && ro(V1).presentCount === 1 && ro(V1).serviceHours === 3
+    : ro(V2).presentCount === 0 && ro(V1).presentCount === 0) && ro(SUPER).presentCount === 0 &&
   ro(V2).displayName === "小華" && !!ro(V2).lastLoginAt && ro(V2).status === "active", rl.body);
 check("roster action needs CSRF and same origin", (await call("POST", `/api/admin/volunteer-roster/${V2}/suspend`, { Cookie: acct[ADM].ck, Origin: ORIGIN }, "{}")).status === 403 &&
   (await post(ADM, `/api/admin/volunteer-roster/${V2}/suspend`, {}, "https://evil.test")).status === 403);

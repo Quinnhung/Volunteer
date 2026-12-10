@@ -4,7 +4,7 @@ import { postJson } from "./scheduleFormat";
 // database (the free plan allows 10 ms of CPU per request). The page starts the job and keeps asking for the next
 // step until the answer says done. Codes that only mean "not this moment" are asked again after a short wait.
 
-const RETRY_CODES = new Set(["BUSY_TRY_AGAIN", "BACKUP_TEMP_MISSING"]);
+const RETRY_CODES = new Set(["BUSY_TRY_AGAIN", "BACKUP_TEMP_MISSING", "ARCHIVE_TEMP_MISSING"]);
 export const RETRY_LIMIT = 3;
 export const MAX_STEPS = 400;
 

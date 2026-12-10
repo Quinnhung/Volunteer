@@ -129,7 +129,16 @@ const audits = (action: string) => [...store.values()].filter(d => d.fields.acti
 const T = "T".repeat(20);
 set("tasks/" + T, { title: "堆肥及咖啡渣作業", description: "", location: "", status: "published", createdAt: new Date() });
 const shiftsOf = () => [...store.entries()].filter(([p, d]) => p.startsWith("shifts/") && d.fields.taskId?.stringValue === T);
-const days = ["2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18"];
+// R40: the dates follow the calendar (20 days from now, all in one Taiwan year; the shifts are created in the future, so
+// volunteers see them whenever the tests run). Before R40 they were fixed December 2026 dates.
+const TWMS = 8 * 3600e3;
+const dayStr = (ms: number) => new Date(ms + TWMS).toISOString().slice(0, 10);
+let baseMs = Date.now() + 20 * 86400e3;
+if (dayStr(baseMs).slice(0, 4) !== dayStr(baseMs + 11 * 86400e3).slice(0, 4)) baseMs = Date.parse(dayStr(baseMs + 11 * 86400e3).slice(0, 4) + "-01-05T00:00:00+08:00");
+const D = (n: number) => dayStr(baseMs + n * 86400e3);
+const at = (n: number, hm: string) => D(n) + "T" + hm + ":00+08:00";
+const utc = (n: number, hm: string) => new Date(at(n, hm)).toISOString();
+const days = [D(0), D(1), D(2), D(3), D(4)];
 const startAts = days.flatMap(d => [d + "T08:30:00+08:00", d + "T15:00:00+08:00"]);
 const base = { durationHours: 1, durationMaxHours: 3, capacity: 3, location: "新店廠", note: "可自行安排到廠時間" };
 let b = await J(post(ADM, `/api/admin/tasks/${T}/shifts/batch`, { ...base, startAts }));
@@ -137,28 +146,28 @@ const made = shiftsOf().map(([, d]) => d.fields);
 check("batch: 10 shifts created in one go, same settings, sign-up open immediately", b.status === 201 && b.body.created === 10 && made.length === 10 &&
   made.every(f => f.capacity.integerValue === "3" && f.durationHours.integerValue === "1" && f.durationMaxHours.integerValue === "3" && f.status.stringValue === "open" &&
     f.location.stringValue === "新店廠" && f.note.stringValue === "可自行安排到廠時間" && f.signupOpensAt.nullValue === null && f.signupClosesAt.nullValue === null &&
-    f.registeredCount.integerValue === "0") && made.some(f => f.startAt.timestampValue === "2026-12-14T00:30:00.000Z" && f.endAt.timestampValue === "2026-12-14T03:30:00.000Z") &&
-  made.some(f => f.startAt.timestampValue === "2026-12-18T07:00:00.000Z"), { b, n: made.length });
+    f.registeredCount.integerValue === "0") && made.some(f => f.startAt.timestampValue === utc(0, "08:30") && f.endAt.timestampValue === utc(0, "11:30")) &&
+  made.some(f => f.startAt.timestampValue === utc(4, "15:00")), { b, n: made.length });
 check("batch: one audit entry", audits("shift_batch_create") === 1);
 const before = shiftsOf().length;
 const bad = async (body: unknown) => (await J(post(ADM, `/api/admin/tasks/${T}/shifts/batch`, body))).body.error;
 check("batch validation: empty / not a list / >60 / duplicate / not on half hour / bad length / bad capacity",
-  await bad({ ...base, startAts: [] }) === "INVALID_STARTAT" && await bad({ ...base, startAts: "2026-12-20T08:30:00+08:00" }) === "INVALID_STARTAT" &&
+  await bad({ ...base, startAts: [] }) === "INVALID_STARTAT" && await bad({ ...base, startAts: at(6, "08:30") }) === "INVALID_STARTAT" &&
   await bad({ ...base, startAts: Array.from({ length: 61 }, (_, i) => new Date(Date.UTC(2027, 0, 1) + i * 3600000).toISOString()) }) === "TOO_MANY_SHIFTS" &&
-  await bad({ ...base, startAts: ["2026-12-21T08:30:00+08:00", "2026-12-21T08:30:00+08:00"] }) === "DUPLICATE_STARTAT" &&
-  await bad({ ...base, startAts: ["2026-12-21T08:30:00+08:00", "2026-12-22T08:15:00+08:00"] }) === "INVALID_STARTAT" &&
-  await bad({ ...base, durationMaxHours: 1, startAts: ["2026-12-21T08:30:00+08:00"] }) === "INVALID_DURATION" &&
-  await bad({ ...base, capacity: 0, startAts: ["2026-12-21T08:30:00+08:00"] }) === "INVALID_CAPACITY");
+  await bad({ ...base, startAts: [at(7, "08:30"), at(7, "08:30")] }) === "DUPLICATE_STARTAT" &&
+  await bad({ ...base, startAts: [at(7, "08:30"), at(8, "08:15")] }) === "INVALID_STARTAT" &&
+  await bad({ ...base, durationMaxHours: 1, startAts: [at(7, "08:30")] }) === "INVALID_DURATION" &&
+  await bad({ ...base, capacity: 0, startAts: [at(7, "08:30")] }) === "INVALID_CAPACITY");
 check("batch: nothing created when any time is invalid (all or nothing)", shiftsOf().length === before);
-check("batch: unknown task 404, volunteer 403, CSRF required", (await post(ADM, `/api/admin/tasks/${"Z".repeat(20)}/shifts/batch`, { ...base, startAts: ["2026-12-21T08:30:00+08:00"] })).status === 404 &&
-  (await post(V2, `/api/admin/tasks/${T}/shifts/batch`, { ...base, startAts: ["2026-12-21T08:30:00+08:00"] })).status === 403 &&
-  (await call("POST", `/api/admin/tasks/${T}/shifts/batch`, { Cookie: acct[ADM].ck, Origin: ORIGIN, "Content-Type": "application/json" }, JSON.stringify({ ...base, startAts: ["2026-12-21T08:30:00+08:00"] }))).status === 403);
-b = await J(post(ADM, `/api/admin/tasks/${T}/shifts/batch`, { ...base, signupOpensAt: "2026-12-10T20:00:00+08:00", startAts: ["2026-12-21T08:30:00+08:00", "2026-12-22T08:30:00+08:00"] }));
-check("batch: shared sign-up opening time saved on every shift", b.status === 201 && shiftsOf().filter(([, d]) => d.fields.signupOpensAt?.timestampValue === "2026-12-10T12:00:00.000Z").length === 2, b);
-check("batch: opening time after a shift start / not on the hour -> rejected, nothing created", await bad({ ...base, signupOpensAt: "2026-12-23T09:00:00+08:00", startAts: ["2026-12-24T08:30:00+08:00", "2026-12-23T08:30:00+08:00"] }) === "INVALID_SIGNUP_WINDOW" &&
-  await bad({ ...base, signupOpensAt: "2026-12-10T20:30:00+08:00", startAts: ["2026-12-24T08:30:00+08:00"] }) === "INVALID_SIGNUPOPENSAT" && shiftsOf().length === before + 2);
-// R39: every 30 minutes on 12/24～12/25, so the task stays in one year (D-080)
-check("batch: exactly 60 allowed", (await post(ADM, `/api/admin/tasks/${T}/shifts/batch`, { ...base, startAts: Array.from({ length: 60 }, (_, i) => new Date(Date.UTC(2026, 11, 24) + i * 1800000).toISOString()) })).status === 201 && shiftsOf().length === before + 62);
+check("batch: unknown task 404, volunteer 403, CSRF required", (await post(ADM, `/api/admin/tasks/${"Z".repeat(20)}/shifts/batch`, { ...base, startAts: [at(7, "08:30")] })).status === 404 &&
+  (await post(V2, `/api/admin/tasks/${T}/shifts/batch`, { ...base, startAts: [at(7, "08:30")] })).status === 403 &&
+  (await call("POST", `/api/admin/tasks/${T}/shifts/batch`, { Cookie: acct[ADM].ck, Origin: ORIGIN, "Content-Type": "application/json" }, JSON.stringify({ ...base, startAts: [at(7, "08:30")] }))).status === 403);
+b = await J(post(ADM, `/api/admin/tasks/${T}/shifts/batch`, { ...base, signupOpensAt: at(-4, "20:00"), startAts: [at(7, "08:30"), at(8, "08:30")] }));
+check("batch: shared sign-up opening time saved on every shift", b.status === 201 && shiftsOf().filter(([, d]) => d.fields.signupOpensAt?.timestampValue === utc(-4, "20:00")).length === 2, b);
+check("batch: opening time after a shift start / not on the hour -> rejected, nothing created", await bad({ ...base, signupOpensAt: at(9, "09:00"), startAts: [at(10, "08:30"), at(9, "08:30")] }) === "INVALID_SIGNUP_WINDOW" &&
+  await bad({ ...base, signupOpensAt: at(-4, "20:30"), startAts: [at(10, "08:30")] }) === "INVALID_SIGNUPOPENSAT" && shiftsOf().length === before + 2);
+// R39: every 30 minutes over two days, so the task stays in one year (D-080)
+check("batch: exactly 60 allowed", (await post(ADM, `/api/admin/tasks/${T}/shifts/batch`, { ...base, startAts: Array.from({ length: 60 }, (_, i) => new Date(Date.parse(D(10) + "T00:00:00Z") + i * 1800000).toISOString()) })).status === 201 && shiftsOf().length === before + 62);
 check("volunteers see the new shifts after publishing", (await J(get(V2, "/api/shifts"))).body.items.filter((i: any) => i.taskId === T || i.task?.id === T).length >= 10 ||
   (await J(get(V2, "/api/shifts"))).body.items.length >= 10);
 

@@ -66,6 +66,9 @@ export const BACKUP_COLLECTIONS: ReadonlyArray<{ id: string; label: string }> = 
   { id: "issueReports", label: "問題回報" },
   { id: "system", label: "網站設定" },
   { id: "privacyNotices", label: "個資告知版本" },
+  // R40: what the annual archive keeps online — each volunteer's earlier years and each year's summary
+  { id: "serviceHistory", label: "歷年服務紀錄" },
+  { id: "archiveYears", label: "年度封存摘要" },
   { id: "auditLogs", label: "操作紀錄" },
 ];
 const COLLECTION_IDS = new Set(BACKUP_COLLECTIONS.map((c) => c.id));
@@ -122,6 +125,11 @@ export const ACTION_LABELS: Record<string, string> = {
   backfill_open: "開啟補登服務紀錄",
   backfill_close: "關閉補登服務紀錄",
   service_import: "補登服務紀錄",
+  // R40
+  annual_archive_build: "產生年度封存檔",
+  annual_archive_confirm: "確認年度封存",
+  annual_archive_done: "年度封存完成",
+  annual_archive_cancel: "取消年度封存",
 };
 
 export const ERROR_LABELS: Record<string, string> = {
@@ -597,6 +605,7 @@ function targetText(target: string, targetSub: string, people: People, names: Ma
     case "issueReports": return "問題回報 " + id;
     case "volunteers": case "admins": case "users": case "volunteerApplications": return personText(people, id);
     case "privacyNotices": return "個資告知 " + id;
+    case "archiveYears": return id + " 年度封存";
     case "invites": return "邀請連結" + (targetName ? "（" + targetName + "）" : "");
     case "system": return id === "siteSettings" ? "網站設定" : id === "backupStatus" ? "系統紀錄與備份"
       : id === "serviceImport" ? "補登服務紀錄" + (targetName ? "（" + targetName + "）" : "") : target;
@@ -607,7 +616,9 @@ function targetText(target: string, targetSub: string, people: People, names: Ma
 
 // ---------- system log spreadsheet in steps (R37) ----------
 
-const LOG_COLLECTIONS = BACKUP_COLLECTIONS.filter((c) => c.id !== "auditLogs");
+// R40: the archive's two collections hold long JSON texts (a year's service in one cell would pass the 50,000-character
+// limit of a cell); they are in the backup files only
+const LOG_COLLECTIONS = BACKUP_COLLECTIONS.filter((c) => c.id !== "auditLogs" && c.id !== "serviceHistory" && c.id !== "archiveYears");
 const SETTINGS_HEADER: Cell[] = ["文件", "欄位", "說明", "內容"];
 const AUDIT_HEADER: Cell[] = ["時間", "操作人", "動作", "對象"];
 const LOG_TABS = [

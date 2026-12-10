@@ -311,7 +311,8 @@ const auditTotal = OLD + 5;
 // ================================================================ manual backup
 let m = await manualBackup();
 check("manual backup: start, steps, finish -> 200", m.start.status === 200 && m.steps.every(r => r.status === 200) && m.finish?.status === 200, { s: m.start.status, steps: m.steps.filter(r => r.status !== 200), f: m.finish });
-check("start returns the 14 kinds of data in order", JSON.stringify(m.start.body.collections.map((c: any) => c.id)) === JSON.stringify(BACKUP_COLLECTIONS.map(c => c.id)) && BACKUP_COLLECTIONS.length === 14);
+// R40: 16 kinds (歷年服務紀錄 and 年度封存摘要 added before 操作紀錄)
+check("start returns the 16 kinds of data in order", JSON.stringify(m.start.body.collections.map((c: any) => c.id)) === JSON.stringify(BACKUP_COLLECTIONS.map(c => c.id)) && BACKUP_COLLECTIONS.length === 16);
 const lastStep = m.steps[m.steps.length - 1];
 check("[R37] read in steps; the last one says done and how many documents were read", m.steps.length >= 2 && lastStep.body.done === true &&
   m.steps.slice(0, -1).every(r => r.body.done === false) && lastStep.body.docs === Object.values(m.finish.body.counts as Record<string, number>).reduce((a, b) => a + b, 0),

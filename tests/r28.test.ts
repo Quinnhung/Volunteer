@@ -284,9 +284,19 @@ check("我的班表: cancel deadline shown, or 'past the deadline' within 24 h; 
 check("/my alias; volunteer quick replies have no admin items", (await say(user(LVOL), "/my"))?.altText.startsWith("我的班表") && !T(last().messages[0].quickReply).includes("待辦") &&
   T(last().messages[0].quickReply).includes("任務清單") && T(last().messages[0].quickReply).includes("上傳照片"));
 m = keep(await say(user(LVOL), "我的時數"));
-check("我的時數: same totals as 服務紀錄 (2 times, 5.5 hours), recent list with 待確認 and 缺席 (R38: the site's word)", m?.altText === "我的時數：出席 2 次，5.5 小時" && T(m).includes("累計出席 2 次") &&
-  T(m).includes("服務時數 5.5 小時") && T(m).includes("待確認") && T(m).includes("缺席") && T(m).includes("出席 3 小時") && T(m).includes(ORIGIN + "/#mine"), m?.altText);
-check("/hours alias; no records yet", (await say(user(LVOL), "/Hours"))?.altText.startsWith("我的時數") && T(await say(user(LSUPER), "/hours")).includes("還沒有服務紀錄"));
+// R40 (D-081): this year only (Taiwan time). The two present shifts are 10 and 5 days ago, so early in January one or both
+// may belong to last year; the expectation follows the calendar instead of assuming it.
+const YEAR_OF = (ms: number) => String(new Date(ms + 8 * 3600e3).getUTCFullYear());
+const THIS_YEAR = YEAR_OF(NOW);
+const MINE = [[NOW - 10 * DAY, 3], [NOW - 5 * DAY, 2.5]].filter(([at]) => YEAR_OF(at) === THIS_YEAR);
+const MINE_COUNT = MINE.length, MINE_HOURS = MINE.reduce((t, [, h]) => t + h, 0);
+const hoursWord = (h: number) => h + " 小時";
+check("我的時數: this year's totals as in 服務紀錄 (2 times, 5.5 hours), recent list with 待確認 and 缺席 (R38: the site's word); R40: note about earlier years",
+  m?.altText === "我的時數：" + THIS_YEAR + "年出席 " + MINE_COUNT + " 次，" + hoursWord(MINE_HOURS) && T(m).includes(THIS_YEAR + "年出席 " + MINE_COUNT + " 次") &&
+  T(m).includes("服務時數 " + hoursWord(MINE_HOURS)) && (YEAR_OF(NOW - 3 * DAY) !== THIS_YEAR || T(m).includes("待確認")) &&
+  (YEAR_OF(NOW - 2 * DAY) !== THIS_YEAR || T(m).includes("缺席")) && (YEAR_OF(NOW - 10 * DAY) !== THIS_YEAR || T(m).includes("出席 3 小時")) && T(m).includes(ORIGIN + "/#mine") &&
+  T(m).includes("歷年紀錄請到網站查看"), m?.altText);
+check("/hours alias; no records yet", (await say(user(LVOL), "/Hours"))?.altText.startsWith("我的時數") && T(await say(user(LSUPER), "/hours")).includes(THIS_YEAR + "年還沒有服務紀錄"));
 m = keep(await say(user(LVOL), "最新公告"));
 check("最新公告: pinned first with a short plain-text summary, then newest titles; drafts left out", m?.altText === "最新公告：颱風停班通知" && T(m).includes("📌 颱風停班通知") &&
   T(m).includes("停止 服務") && !T(m).includes("<b>") && T(m).includes("12 月活動") && !T(m).includes("草稿公告"), T(m).slice(0, 1200));
@@ -327,9 +337,9 @@ check("/查志工 with two matches -> short list and a button for each (by numbe
   picks.includes("/查志工 V010") && picks.includes("/查志工 V011") && labelsOk(m), picks);
 fetches = 0;
 m = keep(await say(user(LADMIN), "/查 V010"));
-check("/查 <number> -> one volunteer: all-time totals as in the roster, upcoming shifts, button to #roster", T(m).includes("陳小明") && T(m).includes("累計出席 2 次・5.5 小時") &&
+check("/查 <number> -> one volunteer: this year's totals as in the roster (R40), upcoming shifts, button to #roster", T(m).includes("陳小明") && T(m).includes(THIS_YEAR + "年出席 " + MINE_COUNT + " 次・" + hoursWord(MINE_HOURS)) &&
   T(m).includes("環境教育") && T(m).includes("已登記") && T(m).includes(ORIGIN + "/#roster") && fetches <= 15, { text: T(m).slice(0, 1500), fetches });
-check("/查志工 with a full-width space and part of the name", T(keep(await say(user(LADMIN), "/查志工　小明"))).includes("累計出席 2 次"));
+check("/查志工 with a full-width space and part of the name", T(keep(await say(user(LADMIN), "/查志工　小明"))).includes(THIS_YEAR + "年出席 " + MINE_COUNT + " 次"));
 m = keep(await say(user(LADMIN), "/查志工 測試志工"));
 check("/查志工 with 7 matches -> 5 shown + '還有 2 位', at most 13 quick replies", T(m).includes("還有 2 位符合") && (T(m).match(/測試志工\d/g) ?? []).length >= 5 && labelsOk(m));
 check("/查志工 no match / no name", T(await say(user(LADMIN), "/查志工 張三")).includes("找不到符合「張三」") && T(await say(user(LADMIN), "/查志工")).includes("請在指令後面加上姓名"));

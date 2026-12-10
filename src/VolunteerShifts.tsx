@@ -4,12 +4,14 @@ import { durationText, errorOf, errorText, formatDate, formatDateTime, formatTim
 import { tabName } from "./siteState";
 import { fetchData, updateData, useData } from "./dataCache";
 import { Refreshing } from "./Feedback";
+import ServiceHistory, { type PendingYear } from "./ServiceHistory";
 
 type ServiceRecord = {
   shiftId: string; taskTitle: string; startAt: string; durationHours: number; durationMaxHours: number | null;
   attendance: "present" | "absent" | null; serviceHours: number | null;
 };
-type Records = { items: ServiceRecord[]; presentCount: number; totalHours: number };
+// R40 (D-081): this year only (Taiwan time); earlier years still online come as `pending`, archived years from /api/shifts/history
+type Records = { year: string; items: ServiceRecord[]; presentCount: number; totalHours: number; pending?: PendingYear[] };
 
 type Shift = {
   id: string;
@@ -394,11 +396,11 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
         {refreshing}
         {mine.length > 0 ? toolbar : null}
         {dayList(shown, emptyText)}
-        {records && records.items.length > 0 ? (
+        {records ? (
           <section className="task-group">
-            <h3>服務紀錄</h3>
-            <p className="section-intro">累計出席 {records.presentCount} 次，共 {records.totalHours} 小時（以管理員確認出席為準）。</p>
-            <div className="record-list">
+            <h3>{records.year}年服務紀錄</h3>
+            <p className="section-intro">{records.items.length > 0 ? `今年出席 ${records.presentCount} 次，共 ${records.totalHours} 小時（以管理員確認出席為準）。` : "今年還沒有服務紀錄。"}</p>
+            {records.items.length > 0 ? <div className="record-list">
               {records.items.map(record => (
                 <div className="record-row" key={record.shiftId}>
                   <span className="record-main"><strong>{record.taskTitle}</strong><span className="hint">{shiftTimeText(record)}</span></span>
@@ -406,7 +408,8 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
                     : record.attendance === "absent" ? <StatusChip tone="red">缺席</StatusChip> : <StatusChip tone="gray">待確認</StatusChip>}
                 </div>
               ))}
-            </div>
+            </div> : null}
+            <ServiceHistory url="/api/shifts/history" pending={records.pending ?? []} current={{ year: records.year, count: records.presentCount, hours: records.totalHours }} />
           </section>
         ) : null}
       </div>

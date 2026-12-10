@@ -114,11 +114,13 @@ function denied(value: Access | Denied): value is Denied { return "error" in val
 
 // R24: the main folder holds three subfolders made by the site. The site finds every folder by its ID, so the
 // owner may rename the main folder; a subfolder that was deleted (or put in the trash) is created again.
-export type SubfolderKind = "photos" | "reports" | "backup";
+// R40: a fourth one, 年度封存, holds the annual archive files (archive.ts); it is made the first time a year is archived.
+export type SubfolderKind = "photos" | "reports" | "backup" | "archive";
 export const SUBFOLDERS: Record<SubfolderKind, { field: string; name: string }> = {
   photos: { field: "photosFolderId", name: "照片" },
   reports: { field: "reportsFolderId", name: "報表" },
   backup: { field: "backupFolderId", name: "系統紀錄與備份" },
+  archive: { field: "archiveFolderId", name: "年度封存" },
 };
 export class DriveFolderError extends Error {
   constructor(readonly code: string, readonly status: number) { super(code); }
