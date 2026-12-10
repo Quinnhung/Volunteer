@@ -9,7 +9,7 @@ import { announcementsForLine } from "./announcements";
 import { STATUS_PATH, needsAttention } from "./backup";
 import { publicSettings } from "./siteSettings";
 import type { SiteSettings, ThemeId } from "../src/siteConfig";
-import { defaultSettings } from "../src/siteConfig";
+import { defaultSettings, tabNameIn } from "../src/siteConfig";
 
 // R26 (2026-12-08, D-066): LINE bot on a LINE Official Account in the same provider as LINE Login, so a LINE user
 // ID in a webhook is the same as the LINE sub the site stores. Replies only (Reply API: no monthly message quota);
@@ -17,6 +17,9 @@ import { defaultSettings } from "../src/siteConfig";
 // R28 (2026-12-08, D-069): the full command set. LINE is for looking things up; signing up, cancelling and uploading
 // photos stay on the site (buttons at the bottom of the cards open the right tab). Chinese words for buttons and the
 // rich menu, English slash words for typing; English words ignore upper/lower case.
+// R38 (2026-12-10, D-079): the bot uses the site's tab names (網站設定 → 功能表名稱) in cards, buttons and quick replies.
+// 可登記班次 became 任務清單 (as the site's tab did in R34); the old word and the default names always still work, and a
+// renamed 我的班表／任務清單／上傳照片 works as a command too.
 //
 // - POST /api/line/webhook                 LINE Platform → here. Checks X-Line-Signature, answers 200 at once and
 //                                          handles the events afterwards (waitUntil).
@@ -24,7 +27,7 @@ import { defaultSettings } from "../src/siteConfig";
 //     /綁定群組 /bind (super admin) · /今日班表 /today · /明日班表 /tomorrow · /本週班表 /weekList ·
 //     /下週班表 /nextWeek · /缺額班次 /open · /群組指令 /adminHelp
 //   One-to-one chat, active volunteer or admin:
-//     我的班表 /my · 可登記班次 /shifts · 我的時數 /hours · 最新公告 /news · 上傳照片 /photo ·
+//     我的班表 /my · 任務清單 (可登記班次) /shifts · 我的時數 /hours · 最新公告 /news · 上傳照片 /photo ·
 //     功能選單 說明 /help (and any other text)
 //   One-to-one chat, admins only (never answered in a group, so nothing private is posted there):
 //     /待辦 /管理 /status · /查志工 <姓名或編號> (/查 <…>) · the group schedule commands above
@@ -45,8 +48,8 @@ const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
 const MAX_SHIFTS_PER_DAY = 8;
 const MAX_MY_SHIFTS = 10;
 // R34 (D-075): the "到網站登記" buttons open "/#gaps" — the site's 任務清單 on 有缺額 (shifts that can be signed up for
-// now and still need people). The LINE command 可登記班次 keeps its name: what it lists can all be signed up for.
-/** R28: 缺額班次 and 可登記班次 look this many days ahead and list at most LIST_MAX shifts */
+// now and still need people).
+/** R28: 缺額班次 and 任務清單 (R38; was 可登記班次) look this many days ahead and list at most LIST_MAX shifts */
 export const LIST_DAYS = 14;
 export const LIST_MAX = 10;
 const HOURS_RECENT = 5;
@@ -69,7 +72,7 @@ export const COMMANDS = {
   open: ["/缺額班次", "/open"],
   groupHelp: ["/群組指令", "/adminHelp"],
   mine: ["我的班表", "/我的班表", "班表", "/my"],
-  shifts: ["可登記班次", "/可登記班次", "/shifts"],
+  shifts: ["任務清單", "/任務清單", "可登記班次", "/可登記班次", "/shifts"],
   hours: ["我的時數", "/我的時數", "/hours"],
   news: ["最新公告", "/最新公告", "/news"],
   photo: ["上傳照片", "/上傳照片", "/photo"],
@@ -150,6 +153,16 @@ function unitName(settings: SiteSettings): string {
 }
 const colorOf = (settings: SiteSettings) => THEME_COLORS[settings.theme] ?? THEME_COLORS.forest;
 
+/** R38 (D-079): the site's tab names, for card titles, buttons and quick replies. */
+export type TabNames = { mine: string; open: string; photos: string; tasks: string; roster: string; reports: string; system: string };
+export function namesOf(settings: SiteSettings): TabNames {
+  return { mine: tabNameIn(settings, "mine"), open: tabNameIn(settings, "open"), photos: tabNameIn(settings, "photos"),
+    tasks: tabNameIn(settings, "tasks"), roster: tabNameIn(settings, "roster"), reports: tabNameIn(settings, "reports"),
+    system: tabNameIn(settings, "system") };
+}
+/** R38: tab names that are also one-to-one commands. The words in COMMANDS (the default names) always work too. */
+const NAMED_COMMANDS: Array<[keyof TabNames, CommandKey]> = [["mine", "mine"], ["open", "shifts"], ["photos", "photo"]];
+
 // ---------------------------------------------------------------- Flex Message builders
 
 const GREY = "#666666", AMBER = "#b45309", GREEN = "#15803d";
@@ -177,10 +190,10 @@ function bubble(head: Flex, body: Flex[], footer?: Flex): Flex {
 function rows(items: Flex[]): Flex[] { return items.flatMap((item, i) => (i ? [{ type: "separator" } as Flex, item] : [item])); }
 function stack(contents: Flex[]): Flex { return { type: "box", layout: "vertical", spacing: "xs", contents }; }
 
-/** Quick-reply buttons under one-to-one answers (LINE allows 13; labels at most 20 characters). */
-const VOLUNTEER_QUICK = ["我的班表", "可登記班次", "我的時數", "最新公告", "上傳照片", "功能選單"];
-function quickItems(admin: boolean): Array<[string, string]> {
-  const items: Array<[string, string]> = VOLUNTEER_QUICK.map((word) => [word, word]);
+/** Quick-reply buttons under one-to-one answers (LINE allows 13; labels at most 20 characters; tab names at most 8). */
+export function quickItems(admin: boolean, settings: SiteSettings): Array<[string, string]> {
+  const n = namesOf(settings);
+  const items: Array<[string, string]> = [n.mine, n.open, "我的時數", "最新公告", n.photos, "功能選單"].map((word) => [word, word]);
   if (admin) items.splice(5, 0, ["待辦", "/待辦"]);
   return items;
 }
@@ -262,28 +275,31 @@ export function openMessage(items: ListShift[], settings: SiteSettings, site: st
   return flex(alt, bubble(header("缺額班次", color, "未來 " + LIST_DAYS + " 天"), body, button("到網站登記", site + "/#gaps", color)));
 }
 
-/** R28: 可登記班次 (one-to-one) — shifts in the next LIST_DAYS days that are open for sign-up and that this person has
- * not signed up for or joined the waitlist of (full ones can still be waitlisted). */
+/** R28: 任務清單 (one-to-one; R38, was 可登記班次) — shifts in the next LIST_DAYS days that are open for sign-up and that
+ * this person has not signed up for or joined the waitlist of (full ones can still be waitlisted). */
 export function signupShifts(items: ListShift[], nowMs: number): ListShift[] {
   const until = nowMs + LIST_DAYS * DAY_MS;
   return items.filter((item) => item.signupState === "open" && item.myStatus !== "active" && item.myStatus !== "waitlisted" && (Date.parse(iso(item.startAt)) || 0) < until);
 }
 export function shiftsMessage(items: ListShift[], settings: SiteSettings, site: string, quick: Array<[string, string]>): Flex {
   const color = colorOf(settings);
+  const title = namesOf(settings).open;
+  // R38: the same words as the site's chips (可登記, 還缺 N 人, 額滿・可候補)
   const body = rows(items.slice(0, LIST_MAX).map((item) => {
-    const room = item.remaining === null ? ["可登記", GREEN] : item.remaining > 0 ? ["可登記（剩 " + item.remaining + " 位）", GREEN] : ["已額滿，可候補", AMBER];
+    const room = item.remaining === null ? ["可登記", GREEN] : item.remaining > 0 ? ["可登記・還缺 " + item.remaining + " 人", GREEN] : ["額滿・可候補", AMBER];
     return stack([span(timeRange(item), { weight: "bold" }), span(item.taskTitle), span(room[0], { color: room[1], size: "xs" }),
       ...(item.location ? [note("地點：" + item.location)] : [])]);
   }));
   if (items.length === 0) body.push(span("未來 " + LIST_DAYS + " 天沒有可以登記的班次。"));
   if (items.length > LIST_MAX) body.push(note("還有 " + (items.length - LIST_MAX) + " 個，請點下方按鈕到網站看全部"));
   body.push(note("登記請到網站操作。"));
-  const alt = items.length ? "可登記班次：未來 " + LIST_DAYS + " 天有 " + items.length + " 個" : "可登記班次：未來 " + LIST_DAYS + " 天沒有可以登記的班次";
-  return flex(alt, bubble(header("可登記班次", color, "未來 " + LIST_DAYS + " 天"), body, button("到網站登記", site + "/#gaps", color)), quick);
+  const alt = title + "：未來 " + LIST_DAYS + " 天" + (items.length ? "有 " + items.length + " 個可登記或候補的班次" : "沒有可以登記的班次");
+  return flex(alt, bubble(header(title, color, "未來 " + LIST_DAYS + " 天可登記或候補"), body, button("到網站登記", site + "/#gaps", color)), quick);
 }
 
-export function myMessage(items: LineMyShift[], name: string, settings: SiteSettings, site: string, quick: Array<[string, string]> = quickItems(false), nowMs = Date.now()): Flex {
+export function myMessage(items: LineMyShift[], name: string, settings: SiteSettings, site: string, quick: Array<[string, string]> = quickItems(false, settings), nowMs = Date.now()): Flex {
   const color = colorOf(settings);
+  const n = namesOf(settings);
   const body: Flex[] = [];
   for (const item of items.slice(0, MAX_MY_SHIFTS)) {
     const start = item.myStartAt ?? item.startAt;
@@ -291,7 +307,7 @@ export function myMessage(items: LineMyShift[], name: string, settings: SiteSett
     parts.push(span(item.status === "active" ? "已登記" : "候補中", { color: item.status === "active" ? GREEN : AMBER, size: "xs" }));
     if (item.status === "active") {
       const deadline = Date.parse(start) - CANCEL_HOURS * 3600_000;
-      parts.push(note(nowMs < deadline ? "可取消到 " + dateTime(new Date(deadline).toISOString()) : "已過取消期限，要請假請聯絡管理員"));
+      parts.push(note(nowMs < deadline ? "可取消至 " + dateTime(new Date(deadline).toISOString()) : "已過取消期限，要請假請聯絡管理員"));
     }
     if (item.location) parts.push(note("地點：" + item.location));
     body.push(stack(parts));
@@ -299,13 +315,13 @@ export function myMessage(items: LineMyShift[], name: string, settings: SiteSett
   const list = rows(body);
   if (items.length === 0) list.push(span("目前沒有登記的班次。"));
   if (items.length > MAX_MY_SHIFTS) list.push(note("還有 " + (items.length - MAX_MY_SHIFTS) + " 個，請到網站查看"));
-  const alt = "我的班表：" + (items.length ? items.length + " 個班次，最近 " + dayLabel(Date.parse(items[0].myStartAt ?? items[0].startAt)) : "目前沒有登記的班次");
-  return flex(alt, bubble(header("我的班表", color, text(name, 30)), list,
-    buttons(color, [["到網站看我的班表", site + "/#mine"], ["找有缺額的班次", site + "/#gaps"]])), quick);
+  const alt = n.mine + "：" + (items.length ? items.length + " 個班次，最近 " + dayLabel(Date.parse(items[0].myStartAt ?? items[0].startAt)) : "目前沒有登記的班次");
+  return flex(alt, bubble(header(n.mine, color, text(name, 30)), list,
+    buttons(color, [["到網站「" + n.mine + "」", site + "/#mine"], ["找有缺額的班次", site + "/#gaps"]])), quick);
 }
 
 type Records = Awaited<ReturnType<typeof serviceRecords>>;
-/** R28: 我的時數 — the same totals as 我的服務紀錄 on the site, and the last few shifts. */
+/** R28: 我的時數 — the same totals as 服務紀錄 on the site's 我的班表, and the last few shifts. */
 export function hoursMessage(records: Records, name: string, settings: SiteSettings, site: string, quick: Array<[string, string]>): Flex {
   const color = colorOf(settings);
   const body: Flex[] = [stack([
@@ -316,7 +332,7 @@ export function hoursMessage(records: Records, name: string, settings: SiteSetti
   if (recent.length) {
     body.push({ type: "separator" }, note("最近 " + recent.length + " 次"));
     for (const item of recent) {
-      const state = item.attendance === "present" ? "出席" + (item.serviceHours !== null ? " " + hoursText(item.serviceHours) : "") : item.attendance === "absent" ? "未出席" : "待確認";
+      const state = item.attendance === "present" ? "出席" + (item.serviceHours !== null ? " " + hoursText(item.serviceHours) : "") : item.attendance === "absent" ? "缺席" : "待確認";
       body.push(stack([span(dayLabel(Date.parse(iso(item.startAt))) + "　" + item.taskTitle),
         span(state, { color: item.attendance === "present" ? GREEN : item.attendance === "absent" ? GREY : AMBER, size: "xs" })]));
     }
@@ -324,7 +340,7 @@ export function hoursMessage(records: Records, name: string, settings: SiteSetti
     body.push(note("還沒有服務紀錄。"));
   }
   const alt = "我的時數：出席 " + records.presentCount + " 次，" + hoursText(records.totalHours);
-  return flex(alt, bubble(header("我的時數", color, text(name, 30)), body, button("到網站看服務紀錄", site + "/#mine", color)), quick);
+  return flex(alt, bubble(header("我的時數", color, text(name, 30)), body, button("到網站「" + namesOf(settings).mine + "」看服務紀錄", site + "/#mine", color)), quick);
 }
 
 type NewsItem = { title: string; text: string; pinned: boolean; publishedAt: string | null };
@@ -345,23 +361,25 @@ export function newsMessage(items: NewsItem[], settings: SiteSettings, site: str
 /** R28: 上傳照片 — the code added to the names of photos this person uploads, and a button to the upload page. */
 export function photoMessage(code: string, settings: SiteSettings, site: string, quick: Array<[string, string]>): Flex {
   const color = colorOf(settings);
-  return flex("上傳照片：你的檔名識別碼是 " + code, bubble(header("上傳照片", color), [
+  const title = namesOf(settings).photos;
+  return flex(title + "：你的檔名識別碼是 " + code, bubble(header(title, color), [
     span("你的檔名識別碼：" + code, { weight: "bold" }),
     span("在網站上傳的照片，檔名會自動加上這個識別碼，方便管理員知道是誰拍的。"),
     note("請用網站上傳原始檔；用 LINE 傳照片會被壓縮。"),
-  ], button("到網站上傳照片", site + "/#photos", color)), quick);
+  ], button("到網站「" + title + "」", site + "/#photos", color)), quick);
 }
 
 export function helpMessage(settings: SiteSettings, site: string, admin = false): Flex {
   const color = colorOf(settings);
+  const n = namesOf(settings);
   const line = (cmd: string, what: string) => stack([span(cmd, { weight: "bold" }), note(what)]);
   const body: Flex[] = [
     span("點下方按鈕，或直接傳下面的文字："),
-    line("我的班表", "接下來登記和候補的班次、可取消期限"),
-    line("可登記班次", "未來 " + LIST_DAYS + " 天還能登記或候補的班次"),
+    line(n.mine, "接下來登記和候補的班次、可取消期限"),
+    line(n.open, "未來 " + LIST_DAYS + " 天還能登記或候補的班次"),
     line("我的時數", "累計出席次數、服務時數與最近紀錄"),
     line("最新公告", "置頂公告與最新公告"),
-    line("上傳照片", "檔名識別碼與上傳頁面"),
+    line(n.photos, "檔名識別碼與上傳頁面"),
   ];
   if (admin) {
     body.push({ type: "separator" }, note("管理員（只在私訊回覆）"),
@@ -370,7 +388,7 @@ export function helpMessage(settings: SiteSettings, site: string, admin = false)
       line("/今日班表 /明日班表 /本週班表 /下週班表 /缺額班次", "全隊排班"));
   }
   body.push(note("登記、取消與上傳照片請到網站操作。"));
-  return flex("功能選單：我的班表、可登記班次、我的時數、最新公告、上傳照片", bubble(header(unitName(settings), color, "功能選單"), body, button("開啟網站", site + "/", color)), quickItems(admin));
+  return flex("功能選單：" + [n.mine, n.open, "我的時數", "最新公告", n.photos].join("、"), bubble(header(unitName(settings), color, "功能選單"), body, button("開啟網站", site + "/", color)), quickItems(admin, settings));
 }
 
 /** R28: /群組指令 — what admins can type in the bound group. */
@@ -410,6 +428,7 @@ export type Todo = {
 };
 export function todoMessage(todo: Todo, settings: SiteSettings, site: string, quick: Array<[string, string]>): Flex {
   const color = colorOf(settings);
+  const n = namesOf(settings);
   const item = (label: string, count: number, unit: string, extra = "") => ({
     type: "box", layout: "horizontal", contents: [
       span(label, { flex: 5 }),
@@ -422,14 +441,16 @@ export function todoMessage(todo: Todo, settings: SiteSettings, site: string, qu
     item("有候補的班次", todo.waitlistShifts, "個"),
   ];
   if (todo.waitlistWithRoom) body.push(note("其中 " + todo.waitlistWithRoom + " 個已有空位，可以遞補候補的人。"));
-  const links: Array<[string, string]> = [["任務管理", site + "/#tasks"], ["志工名冊", site + "/#roster"]];
+  const links: Array<[string, string]> = [[n.tasks, site + "/#tasks"], [n.roster, site + "/#roster"]];
   if (todo.newIssues !== undefined) {
     body.push({ type: "separator" }, item("未處理問題回報", todo.newIssues, "筆"));
     const b = todo.backup;
     const backupText = !b || !b.at ? "還沒有執行過自動備份" : "上次自動備份 " + dateTime(b.at) + (b.ok === false ? " 失敗" : " 成功");
     body.push(span(backupText, { color: b?.attention ? AMBER : GREY, size: "xs" }));
-    if (b?.attention) body.push(span("備份需要處理，請到「系統設定 → 系統紀錄與備份」查看。", { color: AMBER, size: "xs" }));
-    links.push(["系統設定", site + "/#system"]);
+    // R38: 系統紀錄與備份 is at the bottom of 資料報表 (R24), not in 系統設定 (where 問題回報 is)
+    if (b?.attention) body.push(span("備份需要處理，請到「" + n.reports + " → 系統紀錄與備份」查看。", { color: AMBER, size: "xs" }));
+    links.push([n.system, site + "/#system"]);
+    if (b?.attention) links.push([n.reports, site + "/#reports"]);
   }
   const total = todo.pendingApplications + todo.pendingAttendance + todo.waitlistShifts + (todo.newIssues ?? 0);
   const alt = "待辦：申請 " + todo.pendingApplications + "、待確認出勤 " + todo.pendingAttendance + "、候補班次 " + todo.waitlistShifts +
@@ -449,7 +470,8 @@ export function findPeople(people: Person[], query: string): Person[] {
 type Detail = Awaited<ReturnType<typeof volunteerShiftData>>;
 export function lookupMessage(query: string, found: Person[], detail: Detail | null, settings: SiteSettings, site: string, quick: Array<[string, string]>): Flex {
   const color = colorOf(settings);
-  const roster = button("到志工名冊", site + "/#roster", color);
+  const rosterName = namesOf(settings).roster;
+  const roster = button("到網站「" + rosterName + "」", site + "/#roster", color);
   if (found.length === 0) {
     return flex("查志工：找不到「" + query + "」", bubble(header("查志工", color), [span("找不到符合「" + text(query, 30) + "」的志工。"), note("請輸入姓名的一部分或志工編號，例如：/查志工 王小明")], roster), quick);
   }
@@ -473,7 +495,7 @@ export function lookupMessage(query: string, found: Person[], detail: Detail | n
       span(item.status === "waitlisted" ? "候補中" : item.started ? "進行中" : "已登記", { color: item.status === "waitlisted" ? AMBER : GREEN, size: "xs" })]));
   }
   if (upcoming.length === 0) body.push(span("沒有登記的班次。"));
-  if (detail.upcoming.length > LOOKUP_MAX) body.push(note("還有 " + (detail.upcoming.length - LOOKUP_MAX) + " 個，請到志工名冊查看"));
+  if (detail.upcoming.length > LOOKUP_MAX) body.push(note("還有 " + (detail.upcoming.length - LOOKUP_MAX) + " 個，請到「" + rosterName + "」查看"));
   const alt = "查志工：" + (person.realName || person.code) + "，出席 " + detail.allPresentCount + " 次，接下來 " + detail.upcoming.length + " 個班次";
   return flex(alt, bubble(header(person.realName || "（未填姓名）", color, "查志工"), body, roster), quick);
 }
@@ -536,14 +558,22 @@ async function memberOf(ctx: FirestoreContext, sub: string): Promise<Member> {
   return { volunteer: volunteer.status === "active", admin: isAdmin, superAdmin: isAdmin && admin.role === "super_admin", name, code };
 }
 
-/** The command in a message and, for /查志工, what follows it. Full-width spaces count as spaces. */
-export function parseCommand(raw: string): { cmd: CommandKey; arg: string } | null {
+/** The command in a message and, for /查志工, what follows it. Full-width spaces count as spaces. With the site settings
+ * (one-to-one chat), a renamed 我的班表／任務清單／上傳照片 tab name (with or without "/") is understood as well (R38). */
+export function parseCommand(raw: string, settings?: SiteSettings): { cmd: CommandKey; arg: string } | null {
   const value = raw.replace(/　/g, " ").trim();
   const lookup = value.match(/^(\/查志工|\/查)(?:\s+([\s\S]*))?$/);
   if (lookup) return { cmd: "lookup", arg: (lookup[2] ?? "").trim().slice(0, 30) };
   const lower = value.toLowerCase();
   for (const [key, words] of Object.entries(COMMANDS) as Array<[CommandKey, string[]]>) {
     if (key !== "lookup" && words.some((word) => word.toLowerCase() === lower)) return { cmd: key, arg: "" };
+  }
+  if (settings) {
+    const names = namesOf(settings);
+    for (const [tab, cmd] of NAMED_COMMANDS) {
+      const name = names[tab].toLowerCase();
+      if (lower === name || lower === "/" + name) return { cmd, arg: "" };
+    }
   }
   return null;
 }
@@ -601,7 +631,7 @@ export async function handleEvent(env: Env, ctx: FirestoreContext, event: LineEv
       if (cmd === "bind") {
         if (!member.superAdmin) return "ignored";
         if (boundGroup && boundGroup !== source.groupId && bound.groupStatus !== "left") {
-          await reply(env, token, [noticeMessage("無法綁定", "已經綁定另一個群組。請先到網站「系統設定 → LINE 機器人」解除綁定。", settings)]);
+          await reply(env, token, [noticeMessage("無法綁定", "已經綁定另一個群組。請先到網站「" + namesOf(settings).system + " → LINE 機器人」解除綁定。", settings)]);
           return "bind_refused";
         }
         const now = new Date();
@@ -621,9 +651,9 @@ export async function handleEvent(env: Env, ctx: FirestoreContext, event: LineEv
       if (!(event.type === "follow" || isMessage)) return "ignored";
       const [member, settings] = await Promise.all([memberOf(ctx, userId), publicSettings(env, false)]);
       if (!member.volunteer && !member.admin) return send(env, token, outsiderMessage(settings), "outsider");
-      const parsed = isMessage ? parseCommand(event.message?.text ?? "") : null;
+      const parsed = isMessage ? parseCommand(event.message?.text ?? "", settings) : null;
       const cmd = parsed?.cmd;
-      const quick = quickItems(member.admin);
+      const quick = quickItems(member.admin, settings);
       switch (cmd) {
         case "mine": return send(env, token, myMessage(await myShiftsForLine(ctx, userId), member.name, settings, site, quick), "mine_sent");
         case "shifts": return send(env, token, shiftsMessage(signupShifts(await volunteerShiftItems(ctx, userId), Date.now()), settings, site, quick), "shifts_sent");

@@ -273,18 +273,19 @@ check("never in a group: /待辦, /查志工, personal commands, volunteers, oth
 // ---------- one-to-one: volunteer
 m = keep(await say(user(LVOL), "可登記班次"));
 const shiftText = T(m);
-check("可登記班次 -> open shifts in 14 days the person has not signed up for, waitlist option, button to #gaps (R34)", m?.altText.startsWith("可登記班次") &&
-  shiftText.includes("淨灘") && shiftText.includes("可登記（剩 2 位）") && shiftText.includes("交通指揮") && shiftText.includes("已額滿，可候補") && shiftText.includes(ORIGIN + "/#gaps"), shiftText.slice(0, 1500));
+// R38: the card is now titled 任務清單 (the old word still works) and uses the site's chip words
+check("可登記班次 -> open shifts in 14 days the person has not signed up for, waitlist option, button to #gaps (R34)", m?.altText.startsWith("任務清單") &&
+  shiftText.includes("淨灘") && shiftText.includes("可登記・還缺 2 人") && shiftText.includes("交通指揮") && shiftText.includes("額滿・可候補") && shiftText.includes(ORIGIN + "/#gaps"), shiftText.slice(0, 1500));
 check("可登記班次 leaves out own sign-ups, draft, closed and beyond 14 days", !shiftText.includes("環境教育") && !shiftText.includes("草稿任務") && !shiftText.includes("截止任務") && !shiftText.includes("遠期任務"));
-check("/SHIFTS alias", (await say(user(LVOL), "/SHIFTS"))?.altText.startsWith("可登記班次"));
+check("/SHIFTS alias", (await say(user(LVOL), "/SHIFTS"))?.altText.startsWith("任務清單"));
 m = keep(await say(user(LVOL), "我的班表"));
-check("我的班表: cancel deadline shown, or 'past the deadline' within 24 h; buttons to #mine and #gaps (R34)", T(m).includes("已過取消期限") && T(m).includes("可取消到") &&
+check("我的班表: cancel deadline shown, or 'past the deadline' within 24 h; buttons to #mine and #gaps (R34)", T(m).includes("已過取消期限") && T(m).includes("可取消至") &&
   T(m).includes(ORIGIN + "/#mine") && T(m).includes(ORIGIN + "/#gaps") && m.quickReply.items[0].action.text === "我的班表", T(m).slice(0, 1500));
 check("/my alias; volunteer quick replies have no admin items", (await say(user(LVOL), "/my"))?.altText.startsWith("我的班表") && !T(last().messages[0].quickReply).includes("待辦") &&
-  T(last().messages[0].quickReply).includes("可登記班次") && T(last().messages[0].quickReply).includes("上傳照片"));
+  T(last().messages[0].quickReply).includes("任務清單") && T(last().messages[0].quickReply).includes("上傳照片"));
 m = keep(await say(user(LVOL), "我的時數"));
-check("我的時數: same totals as 我的服務紀錄 (2 times, 5.5 hours), recent list with 待確認 and 未出席", m?.altText === "我的時數：出席 2 次，5.5 小時" && T(m).includes("累計出席 2 次") &&
-  T(m).includes("服務時數 5.5 小時") && T(m).includes("待確認") && T(m).includes("未出席") && T(m).includes("出席 3 小時") && T(m).includes(ORIGIN + "/#mine"), m?.altText);
+check("我的時數: same totals as 服務紀錄 (2 times, 5.5 hours), recent list with 待確認 and 缺席 (R38: the site's word)", m?.altText === "我的時數：出席 2 次，5.5 小時" && T(m).includes("累計出席 2 次") &&
+  T(m).includes("服務時數 5.5 小時") && T(m).includes("待確認") && T(m).includes("缺席") && T(m).includes("出席 3 小時") && T(m).includes(ORIGIN + "/#mine"), m?.altText);
 check("/hours alias; no records yet", (await say(user(LVOL), "/Hours"))?.altText.startsWith("我的時數") && T(await say(user(LSUPER), "/hours")).includes("還沒有服務紀錄"));
 m = keep(await say(user(LVOL), "最新公告"));
 check("最新公告: pinned first with a short plain-text summary, then newest titles; drafts left out", m?.altText === "最新公告：颱風停班通知" && T(m).includes("📌 颱風停班通知") &&
@@ -293,7 +294,7 @@ m = keep(await say(user(LVOL), "上傳照片"));
 check("上傳照片: own file-name code (volunteer number) and button to #photos", T(m).includes("V010") && T(m).includes(ORIGIN + "/#photos"));
 check("/photo without a number -> last 4 characters of the LINE ID", T(keep(await say(user(LVOL2), "/photo"))).includes("7777"));
 m = keep(await say(user(LVOL), "說明"));
-check("說明 / /help / 功能選單 / other text -> menu card; volunteer sees no admin commands", T(m).includes("可登記班次") && !T(m).includes("/待辦") &&
+check("說明 / /help / 功能選單 / other text -> menu card; volunteer sees no admin commands", T(m).includes("任務清單") && !T(m).includes("/待辦") &&
   T(await say(user(LVOL), "/HELP")).includes("功能選單") && T(await say(user(LVOL), "功能選單")).includes("功能選單") && T(await say(user(LVOL), "早安")).includes("功能選單"));
 m = await say(user(LVOL), "/待辦");
 const m2 = await say(user(LVOL), "/查志工 陳");

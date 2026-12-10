@@ -1,6 +1,6 @@
 # 系統架構（ARCHITECTURE）
 
-- 更新日期：2026-12-10（R37）
+- 更新日期：2026-12-10（R38）
 
 ## 1. 架構
 
@@ -54,7 +54,7 @@ Cloudflare Worker  volunteer-flow-sync
 | `rateLimit.ts` | 不用登入的入口（問題回報、檢查邀請連結）在記憶體的大約次數限制（R36，D-077） |
 | `drive.ts`、`photos.ts` | 雲端硬碟連線、照片上傳（先建日期資料夾）、清單（日期摘要＋點開才讀那一天，R35）、誤傳刪除 |
 | `sheets.ts` | 資料報表試算表同步（R37 起分批：start、step）、試算表共用的建立分頁／寫表頭／附加列 |
-| `line-bot.ts` | LINE 機器人 webhook、指令解析（中文與英文別名）、群組綁定、Flex Message 卡片、管理員 /待辦 與 /查志工、超級管理員狀態面板（R26、R28）；查詢沿用 `scheduling.ts`、`announcements.ts`、`backup.ts` 的同一套計算 |
+| `line-bot.ts` | LINE 機器人 webhook、指令解析（中文與英文別名；R38 起改過的分頁名稱也可以）、群組綁定、Flex Message 卡片（R38 起標題與按鈕用網站設定的功能表名稱，`tabNameIn`）、管理員 /待辦 與 /查志工、超級管理員狀態面板（R26、R28）；查詢沿用 `scheduling.ts`、`announcements.ts`、`backup.ts` 的同一套計算 |
 | `backup.ts` | 系統紀錄試算表、JSON 備份（手動與每週排程；R24，R37 起全部分批） |
 | `batchJobs.ts` | 分批工作的進度（Firestore `batchJobs`，以 updateTime 為前置條件存回；R37，D-078） |
 | `siteSettings.ts` | 網站設定（公開讀取、超級管理員修改）、個資告知版本、新成員門禁開關（R32） |
@@ -78,7 +78,7 @@ Cloudflare Worker  volunteer-flow-sync
 - Workers 免費方案：每個請求最多 50 個子請求、10 ms CPU。登記類 API 每次只處理一人；任務列表用 `taskId IN`（每次 30 個）批次查詢；封存的任務把期間存在任務上，不再查班次。
 - Firestore 查詢只用單一欄位條件，不需要複合索引；篩選與排序在 Worker 內做。任務清單分開查未封存與已封存的任務（R33），已封存再多也不會擠掉進行中的任務。
 - 會隨資料量變慢的地方（志工名冊算總時數、我的時數）與暫不處理的理由見 DECISIONS D-074、ROADMAP 第 2 節。
-- 備份、報表與系統紀錄同步 R37 起分批（D-078）：每一步的讀取量固定，資料再多也不會超過單一請求的限制；一份備份最多 30 段（約 2 萬筆），自動備份要在週日 03:58 前讀完，超過時改用手動備份並由 R38 年度封存移出舊資料。
+- 備份、報表與系統紀錄同步 R37 起分批（D-078）：每一步的讀取量固定，資料再多也不會超過單一請求的限制；一份備份最多 30 段（約 2 萬筆），自動備份要在週日 03:58 前讀完，超過時改用手動備份並由 R39 年度封存移出舊資料。
 
 細節見 [DATA_MODEL](DATA_MODEL.md)、[SECURITY](SECURITY.md)；後台設定與變數見 [OPERATIONS](OPERATIONS.md)。
 
