@@ -161,10 +161,29 @@ async function revokeVolunteer(ctx: FirestoreContext, actorSub: string, sub: str
   return json({ ok: true, status: "revoked" });
 }
 
+/**
+ * R42 (D-083): every change of a volunteer number also writes this one document, with its update time as a precondition,
+ * so two admins giving the same number to two volunteers at the same moment cannot both succeed (the second one reads
+ * again and finds the number taken). It holds only the time of the last change.
+ */
+export const CODE_LOCK_PATH = "system/volunteerCodeLock";
+const CODE_ATTEMPTS = 3;
+
 async function changeVolunteer(
   ctx: FirestoreContext, actorSub: string, sub: string, action: "suspend" | "restore" | "rename" | "code", body: Record<string, unknown>,
 ): Promise<Response> {
   if ((action === "suspend" || action === "restore") && sub === actorSub) return fail("CANNOT_CHANGE_SELF", 409);
+  const attempts = action === "code" ? CODE_ATTEMPTS : 1;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const outcome = await changeVolunteerOnce(ctx, actorSub, sub, action, body);
+    if (outcome !== "conflict") return outcome;
+  }
+  return fail("VOLUNTEER_CHANGED", 409);
+}
+
+async function changeVolunteerOnce(
+  ctx: FirestoreContext, actorSub: string, sub: string, action: "suspend" | "restore" | "rename" | "code", body: Record<string, unknown>,
+): Promise<Response | "conflict"> {
   const path = "volunteers/" + sub;
   const doc = await getDocument(ctx, path);
   if (!doc.exists || !doc.updateTime) return fail("NOT_FOUND", 404);
@@ -172,6 +191,7 @@ async function changeVolunteer(
   const now = new Date();
   let fields: Record<string, string | Date | null>;
   let auditAction: string;
+  let lockWrite: Record<string, unknown> | null = null;
   if (action === "rename") {
     const realName = cleanText(body.realName, 30, true);
     if (realName === null) return fail("INVALID_REAL_NAME", 400);
@@ -181,12 +201,18 @@ async function changeVolunteer(
     if (typeof body.volunteerCode !== "string") return fail("INVALID_VOLUNTEER_CODE", 400);
     const volunteerCode = body.volunteerCode.trim().toUpperCase();
     if (volunteerCode !== "" && !CODE_PATTERN.test(volunteerCode)) return fail("INVALID_VOLUNTEER_CODE", 400);
+    // the lock is read before looking for the number, so a change committed in between makes our commit fail
+    const lock = await getDocument(ctx, CODE_LOCK_PATH);
     if (volunteerCode !== "") {
       const same = await runQuery(ctx, "volunteers", { filters: [{ field: "volunteerCode", op: "EQUAL", value: volunteerCode }], limit: 5 });
       if (same.some((other) => other.id !== sub)) return fail("VOLUNTEER_CODE_TAKEN", 409);
     }
     fields = { volunteerCode, updatedAt: now };
     auditAction = "volunteer_code";
+    lockWrite = {
+      update: { name: docName(ctx, CODE_LOCK_PATH), fields: toFields({ updatedAt: now }) },
+      currentDocument: lock.exists && lock.updateTime ? { updateTime: lock.updateTime } : { exists: false },
+    };
   } else if (action === "suspend") {
     if (current.status !== "active") return fail("NOT_ACTIVE", 409);
     fields = { status: "suspended", suspendedAt: now, suspendedBy: actorSub, updatedAt: now };
@@ -203,10 +229,11 @@ async function changeVolunteer(
         updateMask: { fieldPaths: Object.keys(fields) },
         currentDocument: { updateTime: doc.updateTime },
       },
+      ...(lockWrite ? [lockWrite] : []),
       auditWrite(ctx, actorSub, auditAction, path, now),
     ]);
   } catch (error) {
-    if (error instanceof FirestoreError && (error.grpcStatus === "FAILED_PRECONDITION" || error.status === 409)) return fail("VOLUNTEER_CHANGED", 409);
+    if (error instanceof FirestoreError && (error.grpcStatus === "FAILED_PRECONDITION" || error.grpcStatus === "ALREADY_EXISTS" || error.status === 409)) return "conflict";
     throw error;
   }
   return json({ ok: true, status: action === "suspend" ? "suspended" : action === "restore" ? "active" : current.status, volunteerCode: fields.volunteerCode ?? undefined });

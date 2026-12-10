@@ -214,6 +214,9 @@ export const ERROR_TEXT: Record<string, string> = {
   // R25
   TASK_TOTAL_EXCEEDED: "這個時段裡還有人登記，重新開放後任務合計人次會超過上限。請先取消這個時段的部分登記，或提高任務的合計名額。",
   SHIFT_CHANGED: "班次剛被修改，請重新整理後再試一次",
+  // R42 (D-083): another change to the same task or slot at the same moment
+  TASK_CHANGED: "這個任務的班次剛被其他人修改，請重新整理後再試一次",
+  PAYLOAD_TOO_LARGE: "送出的資料太大，請減少內容後再試",
   // R24: system log and backups
   BACKUP_JOB_INVALID: "備份工作已逾時或失效，請重新按「立即備份」",
   BACKUP_READ_FAILED: "暫時無法讀取資料庫，請稍後再試",

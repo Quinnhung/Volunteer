@@ -11,6 +11,7 @@ import { publicSettings } from "./siteSettings";
 import type { SiteSettings, ThemeId } from "../src/siteConfig";
 import { defaultSettings, tabNameIn } from "../src/siteConfig";
 import { emptyTotals, totalsLine } from "../src/taskKinds";
+import { WEBHOOK_BODY_LIMIT, readLimitedBytes } from "./body";
 
 // R26 (2026-12-08, D-066): LINE bot on a LINE Official Account in the same provider as LINE Login, so a LINE user
 // ID in a webhook is the same as the LINE sub the site stores. Replies only (Reply API: no monthly message quota);
@@ -721,8 +722,9 @@ async function handleEvents(env: Env, events: LineEvent[], site: string): Promis
 export async function handleLineWebhook(request: Request, env: Env, waitUntil?: WaitUntil): Promise<Response> {
   if (request.method !== "POST") return fail("METHOD_NOT_ALLOWED", 405);
   if (!isLineBotConfigured(env)) return fail("LINE_BOT_NOT_CONFIGURED", 503);
-  const body = new Uint8Array(await request.arrayBuffer());
-  if (body.length > 1_000_000) return fail("PAYLOAD_TOO_LARGE", 413);
+  // R42: the size is checked before reading (index.ts refuses a larger Content-Length; reading stops at the limit)
+  const body = await readLimitedBytes(request, WEBHOOK_BODY_LIMIT);
+  if (body === null) return fail("PAYLOAD_TOO_LARGE", 413);
   if (!(await validSignature(env.LINE_MESSAGING_CHANNEL_SECRET!, body, request.headers.get("X-Line-Signature")))) return fail("INVALID_SIGNATURE", 401);
   let events: LineEvent[] = [];
   try {

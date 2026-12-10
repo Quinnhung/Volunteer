@@ -2,6 +2,7 @@ import type { Env } from "./env";
 import type { FirestoreContext } from "./firestore";
 import { batchGet, fromFields, toFields } from "./firestore";
 import { readSession, verifyCsrf } from "./session";
+import { JSON_BODY_LIMIT, readLimitedText } from "./body";
 
 // Shared helpers for the R13 modules (volunteer roster, announcements, Google Sheets export).
 
@@ -58,8 +59,10 @@ export function cleanText(value: unknown, max: number, required: boolean, multil
   return length <= max ? text : null;
 }
 
-export async function readJson(request: Request): Promise<Record<string, unknown> | null> {
-  const raw = await request.text();
+/** R42: at most `limit` bytes are read (null when the body is larger; index.ts already refused a larger Content-Length). */
+export async function readJson(request: Request, limit = JSON_BODY_LIMIT): Promise<Record<string, unknown> | null> {
+  const raw = await readLimitedText(request, limit);
+  if (raw === null) return null;
   if (raw.trim() === "") return {};
   try {
     const value = JSON.parse(raw) as unknown;

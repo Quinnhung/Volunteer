@@ -7,6 +7,7 @@ import { getFirestoreContext } from "./gcp";
 import { readSession, verifyCsrf } from "./session";
 import { forgetServiceTotals } from "./roster";
 import { addPresent, emptyTotals, kindOf, type KindTotals, type TaskKind } from "../src/taskKinds";
+import { JSON_BODY_LIMIT, readLimitedText } from "./body";
 
 // Phase 2 (R10): tasks, shifts, first-come registration, manual waitlist, admin assignment.
 // Business rules confirmed by the project owner on 2026-12-04:
@@ -50,7 +51,7 @@ function openTasksQuery(select?: string[]) {
 const SHIFT_STATUSES = ["open", "closed", "cancelled"] as const;
 
 type Values = Record<string, string | number | boolean | null>;
-type Doc = { exists: boolean; fields: Record<string, FsValue> | undefined };
+type Doc = { exists: boolean; fields: Record<string, FsValue> | undefined; updateTime?: string };
 type Who = { userSub: string; sessionHash: string; adminRole: string | null; volunteerActive: boolean };
 
 const JSON_HEADERS = {
@@ -102,8 +103,11 @@ function parseTime(value: unknown): Date | null | undefined {
   return Number.isNaN(ms) ? undefined : new Date(ms);
 }
 async function readBody(request: Request): Promise<Record<string, unknown> | null> {
+  // R42: at most JSON_BODY_LIMIT bytes are read (worker/body.ts)
+  const raw = await readLimitedText(request, JSON_BODY_LIMIT);
+  if (raw === null) return null;
   try {
-    const value: unknown = await request.json();
+    const value: unknown = JSON.parse(raw);
     return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
   } catch {
     return null;
@@ -158,6 +162,55 @@ function setShiftCounts(ctx: FirestoreContext, shiftId: string, registeredCount:
 }
 function writeRegistration(ctx: FirestoreContext, id: string, values: Record<string, string | number | boolean | Date | null>) {
   return { update: { name: docName(ctx, "registrations/" + id), fields: toFields(values) } };
+}
+
+// R42 (2026-12-10, D-083): checks that read other documents before writing (同一任務不跨年, a flexible task's number
+// of slots, a slot's sign-ups inside a new window) are made safe against changes at the same moment:
+// - every change to the shifts of a task (new shifts or slots, a new start time) also writes the task document
+//   (shiftsChangedAt) and is only written if the task has not changed since it was read before the check
+//   (TaskGuard); otherwise the whole change runs again with fresh reads, at most 3 times (then 409 TASK_CHANGED);
+// - every change to the sign-ups of a shift writes the shift document (sign-up counts, or updatedAt for a new start
+//   time), so a slot whose window changes compares the shift's update time with the one read before its sign-ups
+//   were checked (then 409 SHIFT_CHANGED after 3 tries).
+type TaskGuard = { path: string; updateTime: string | undefined };
+const STALE_HEADER = "X-VFS-Stale";
+const STALE_ATTEMPTS = 3;
+/** "Read again and retry": an answer that runAgainIfStale turns into another attempt. */
+function stale(code: "TASK_CHANGED" | "SHIFT_CHANGED"): Response {
+  const response = fail(code, 409);
+  response.headers.set(STALE_HEADER, code);
+  return response;
+}
+async function runAgainIfStale(run: () => Promise<Response>): Promise<Response> {
+  let code = "";
+  for (let attempt = 1; attempt <= STALE_ATTEMPTS; attempt++) {
+    const response = await run();
+    code = response.headers.get(STALE_HEADER) ?? "";
+    if (!code) return response;
+    if (attempt < STALE_ATTEMPTS) await sleep(20 + Math.random() * 60 * attempt);
+  }
+  return fail(code, 409);
+}
+function taskGuardOf(taskId: string, doc: { updateTime?: string }): TaskGuard {
+  return { path: "tasks/" + taskId, updateTime: doc.updateTime };
+}
+/** Writes shiftsChangedAt on the task, only if the task is unchanged since the guard was read (outside a transaction). */
+function guardedTaskWrite(ctx: FirestoreContext, guard: TaskGuard, now: Date): Record<string, unknown> {
+  return {
+    update: { name: docName(ctx, guard.path), fields: toFields({ shiftsChangedAt: now }) },
+    updateMask: { fieldPaths: ["shiftsChangedAt"] },
+    currentDocument: guard.updateTime ? { updateTime: guard.updateTime } : { exists: true },
+  };
+}
+/** Commits shift writes together with the task guard; a changed task gives stale("TASK_CHANGED"). */
+async function commitWithTaskGuard(ctx: FirestoreContext, writes: Array<Record<string, unknown>>, guard: TaskGuard, now: Date): Promise<Response | null> {
+  try {
+    await commit(ctx, [...writes, guardedTaskWrite(ctx, guard, now)]);
+    return null;
+  } catch (error) {
+    if (error instanceof FirestoreError && (error.grpcStatus === "FAILED_PRECONDITION" || error.grpcStatus === "NOT_FOUND")) return stale("TASK_CHANGED");
+    throw error;
+  }
 }
 const REG_TIME_KEYS = new Set(["registeredAt", "waitlistedAt", "cancelledAt", "updatedAt", "attendanceAt", "startAt"]);
 /**
@@ -1169,9 +1222,13 @@ async function slotRoom(ctx: FirestoreContext, taskId: string, adding: number): 
 }
 
 async function createShift(ctx: FirestoreContext, who: Who, taskId: string, body: Record<string, unknown>): Promise<Response> {
+  return runAgainIfStale(() => createShiftOnce(ctx, who, taskId, body));
+}
+async function createShiftOnce(ctx: FirestoreContext, who: Who, taskId: string, body: Record<string, unknown>): Promise<Response> {
   // R20: slots of a flexible task
   const taskDoc = await getDocument(ctx, "tasks/" + taskId);
   if (!taskDoc.exists) return fail("NOT_FOUND", 404);
+  const guard = taskGuardOf(taskId, taskDoc); // R42: read before the year and slot checks below
   const taskValues = fromFields(taskDoc.fields);
   if (isFlexibleTask(taskValues)) {
     const slot = flexSlotInput(body, false);
@@ -1184,7 +1241,7 @@ async function createShift(ctx: FirestoreContext, who: Who, taskId: string, body
     if (full) return full;
     const id = randomId();
     const now = new Date();
-    await commit(ctx, [
+    const changed = await commitWithTaskGuard(ctx, [
       {
         update: {
           name: docName(ctx, "shifts/" + id),
@@ -1197,8 +1254,8 @@ async function createShift(ctx: FirestoreContext, who: Who, taskId: string, body
         currentDocument: { exists: false },
       },
       audit(ctx, who.userSub, "shift_create", "shifts/" + id, now),
-    ]);
-    return json({ id }, 201);
+    ], guard, now);
+    return changed ?? json({ id }, 201);
   }
   const input = shiftInput(body, false);
   if (input instanceof Response) return input;
@@ -1212,7 +1269,7 @@ async function createShift(ctx: FirestoreContext, who: Who, taskId: string, body
   if (yearError) return yearError;
   const id = randomId();
   const now = new Date();
-  await commit(ctx, [
+  const changed = await commitWithTaskGuard(ctx, [
     {
       update: {
         name: docName(ctx, "shifts/" + id),
@@ -1227,17 +1284,22 @@ async function createShift(ctx: FirestoreContext, who: Who, taskId: string, body
       currentDocument: { exists: false },
     },
     audit(ctx, who.userSub, "shift_create", "shifts/" + id, now),
-  ]);
-  return json({ id }, 201);
+  ], guard, now);
+  return changed ?? json({ id }, 201);
 }
 
 /** R20: edit a slot of a flexible task (window, limit, places, notes, sign-up times, status). */
-async function updateSlot(ctx: FirestoreContext, who: Who, shiftId: string, body: Record<string, unknown>): Promise<Response> {
+async function updateSlot(
+  ctx: FirestoreContext, who: Who, shiftId: string, body: Record<string, unknown>,
+  before: { exists: boolean; fields: Record<string, FsValue> | undefined; updateTime?: string }, guard: TaskGuard | null,
+): Promise<Response> {
   const input = flexSlotInput(body, true);
   if (input instanceof Response) return input;
   if (Object.keys(input).length === 0) return fail("NOTHING_TO_UPDATE", 400);
   const windowChange = input.startAt !== undefined || input.endAt !== undefined;
-  // chosen start times must stay inside the new window (read before the transaction; a sign-up at the same moment is rare)
+  // chosen start times must stay inside the new window. The sign-ups are read before the transaction; R42: `before`
+  // (the slot) was read first, and every sign-up change writes the slot, so a changed update time below means a
+  // sign-up changed in between and everything is read again (runAgainIfStale in updateShift).
   const regs = windowChange
     ? await runQuery(ctx, "registrations", { filters: [{ field: "shiftId", op: "EQUAL", value: shiftId }], select: ["status", "startAt"], limit: 1000 })
     : [];
@@ -1246,15 +1308,17 @@ async function updateSlot(ctx: FirestoreContext, who: Who, shiftId: string, body
   // task and all its slots are read in the transaction to check the total
   let extra: string[] = [];
   if (input.status !== undefined && input.status !== "cancelled") {
-    const before = await getDocument(ctx, path);
     const beforeValues = fromFields(before.fields);
     if (before.exists && beforeValues.status === "cancelled" && num(beforeValues.registeredCount) > 0 && str(beforeValues.taskId)) {
       extra = ["tasks/" + str(beforeValues.taskId), ...(await taskShiftPaths(ctx, str(beforeValues.taskId))).filter((p) => p !== path)];
     }
   }
-  return inTransaction(ctx, [path, ...extra], (docs, now) => {
+  const paths = [...new Set([path, ...extra, ...(guard ? [guard.path] : [])])];
+  return inTransaction(ctx, paths, (docs, now) => {
     const doc = docs.get(path);
     if (!doc?.exists) return fail("NOT_FOUND", 404);
+    if (windowChange && doc.updateTime !== before.updateTime) return stale("SHIFT_CHANGED");
+    if (guard && docs.get(guard.path)?.updateTime !== guard.updateTime) return stale("TASK_CHANGED");
     const current = fromFields(doc.fields);
     if (!isFlexibleShift(current)) return fail("NOT_FLEXIBLE", 409);
     if (current.status === "cancelled" && input.status !== undefined && input.status !== "cancelled" && num(current.registeredCount) > 0) {
@@ -1290,6 +1354,7 @@ async function updateSlot(ctx: FirestoreContext, who: Who, shiftId: string, body
     return {
       writes: [
         { update: { name: docName(ctx, path), fields: toFields(values) }, updateMask: { fieldPaths: Object.keys(values) }, currentDocument: { exists: true } },
+        ...(guard ? [taskTouch(ctx, guard, now)] : []),
         audit(ctx, who.userSub, "shift_update", path, now),
       ],
       response: json({ id: shiftId }),
@@ -1297,23 +1362,41 @@ async function updateSlot(ctx: FirestoreContext, who: Who, shiftId: string, body
   });
 }
 
+/** Inside a transaction that read the task (and checked its update time): marks that the task's shifts changed. */
+function taskTouch(ctx: FirestoreContext, guard: TaskGuard, now: Date): Record<string, unknown> {
+  return {
+    update: { name: docName(ctx, guard.path), fields: toFields({ shiftsChangedAt: now }) },
+    updateMask: { fieldPaths: ["shiftsChangedAt"] },
+    currentDocument: { exists: true },
+  };
+}
+
 async function updateShift(ctx: FirestoreContext, who: Who, shiftId: string, body: Record<string, unknown>): Promise<Response> {
+  return runAgainIfStale(() => updateShiftOnce(ctx, who, shiftId, body));
+}
+async function updateShiftOnce(ctx: FirestoreContext, who: Who, shiftId: string, body: Record<string, unknown>): Promise<Response> {
   const before = await getDocument(ctx, "shifts/" + shiftId);
   if (!before.exists) return fail("NOT_FOUND", 404);
   // R39: a new start time stays in the year of the task's other shifts (fixed shifts and flexible slots)
   const newStart = body.startAt === undefined ? null : parseTime(body.startAt);
+  let guard: TaskGuard | null = null;
   if (newStart && onHalfHour(newStart)) { // an invalid time is reported by the checks below
-    const yearError = await yearCheck(ctx, str(fromFields(before.fields).taskId), [newStart.getTime()], shiftId);
+    const taskId = str(fromFields(before.fields).taskId);
+    // R42: the task is read before the year check; the change is written only if it is still unchanged
+    const taskDoc = await getDocument(ctx, "tasks/" + taskId);
+    if (taskDoc.exists) guard = taskGuardOf(taskId, taskDoc);
+    const yearError = await yearCheck(ctx, taskId, [newStart.getTime()], shiftId);
     if (yearError) return yearError;
   }
-  if (isFlexibleShift(fromFields(before.fields))) return await updateSlot(ctx, who, shiftId, body);
+  if (isFlexibleShift(fromFields(before.fields))) return await updateSlot(ctx, who, shiftId, body, before, guard);
   const input = shiftInput(body, true);
   if (input instanceof Response) return input;
   if (Object.keys(input).length === 0) return fail("NOTHING_TO_UPDATE", 400);
   const path = "shifts/" + shiftId;
-  return inTransaction(ctx, [path], (docs, now) => {
+  return inTransaction(ctx, guard ? [path, guard.path] : [path], (docs, now) => {
     const doc = docs.get(path);
     if (!doc?.exists) return fail("NOT_FOUND", 404);
+    if (guard && docs.get(guard.path)?.updateTime !== guard.updateTime) return stale("TASK_CHANGED");
     const current = fromFields(doc.fields);
     const asDate = (value: unknown): Date | null => (timeMs(value) === null ? null : new Date(timeMs(value)!));
     const existing = durations(current);
@@ -1340,6 +1423,7 @@ async function updateShift(ctx: FirestoreContext, who: Who, shiftId: string, bod
     return {
       writes: [
         { update: { name: docName(ctx, path), fields: toFields(values) }, updateMask: { fieldPaths: Object.keys(values) }, currentDocument: { exists: true } },
+        ...(guard ? [taskTouch(ctx, guard, now)] : []),
         audit(ctx, who.userSub, "shift_update", path, now),
       ],
       response: json({ id: shiftId }),
@@ -1375,9 +1459,13 @@ async function yearCheck(ctx: FirestoreContext, taskId: string, starts: number[]
 // be edited later).
 const MAX_BATCH_SHIFTS = 60;
 async function createShiftBatch(ctx: FirestoreContext, who: Who, taskId: string, body: Record<string, unknown>): Promise<Response> {
+  return runAgainIfStale(() => createShiftBatchOnce(ctx, who, taskId, body));
+}
+async function createShiftBatchOnce(ctx: FirestoreContext, who: Who, taskId: string, body: Record<string, unknown>): Promise<Response> {
   const task = await getDocument(ctx, "tasks/" + taskId);
   if (!task.exists) return fail("NOT_FOUND", 404);
-  if (isFlexibleTask(fromFields(task.fields))) return await createSlotBatch(ctx, who, taskId, fromFields(task.fields), body);
+  const guard = taskGuardOf(taskId, task); // R42: read before the year check below
+  if (isFlexibleTask(fromFields(task.fields))) return await createSlotBatch(ctx, who, taskId, fromFields(task.fields), body, guard);
   const starts = body.startAts;
   if (!Array.isArray(starts) || starts.length === 0) return fail("INVALID_STARTAT", 400);
   if (starts.length > MAX_BATCH_SHIFTS) return fail("TOO_MANY_SHIFTS", 400, { max: MAX_BATCH_SHIFTS });
@@ -1414,12 +1502,12 @@ async function createShiftBatch(ctx: FirestoreContext, who: Who, taskId: string,
     currentDocument: { exists: false },
   }));
   writes.push(audit(ctx, who.userSub, "shift_batch_create", "tasks/" + taskId, now));
-  await commit(ctx, writes);
-  return json({ created: times.length }, 201);
+  const changed = await commitWithTaskGuard(ctx, writes, guard, now);
+  return changed ?? json({ created: times.length }, 201);
 }
 
 /** R20: many slots of a flexible task at once — slots [{startAt, endAt}] with the same limit, places, notes and opening time. */
-async function createSlotBatch(ctx: FirestoreContext, who: Who, taskId: string, task: Values, body: Record<string, unknown>): Promise<Response> {
+async function createSlotBatch(ctx: FirestoreContext, who: Who, taskId: string, task: Values, body: Record<string, unknown>, guard: TaskGuard): Promise<Response> {
   const slots = body.slots;
   if (!Array.isArray(slots) || slots.length === 0) return fail("INVALID_SLOTS", 400);
   if (slots.length > MAX_BATCH_SHIFTS) return fail("TOO_MANY_SHIFTS", 400, { max: MAX_BATCH_SHIFTS });
@@ -1456,8 +1544,8 @@ async function createSlotBatch(ctx: FirestoreContext, who: Who, taskId: string, 
     currentDocument: { exists: false },
   }));
   writes.push(audit(ctx, who.userSub, "shift_batch_create", "tasks/" + taskId, now));
-  await commit(ctx, writes);
-  return json({ created: parsed.length }, 201);
+  const changed = await commitWithTaskGuard(ctx, writes, guard, now);
+  return changed ?? json({ created: parsed.length }, 201);
 }
 
 async function copyTask(ctx: FirestoreContext, who: Who, taskId: string, body: Record<string, unknown>): Promise<Response> {
@@ -1727,6 +1815,8 @@ async function changeStart(ctx: FirestoreContext, who: Who, shiftId: string, vol
     return {
       writes: [
         { update: { name: docName(ctx, "registrations/" + rid), fields: toFields(values) }, updateMask: { fieldPaths: Object.keys(values) }, currentDocument: { exists: true } },
+        // R42: every sign-up change writes the slot, so a window change at the same moment notices it (updateSlot)
+        { update: { name: docName(ctx, paths[0]), fields: toFields({ updatedAt: now }) }, updateMask: { fieldPaths: ["updatedAt"] }, currentDocument: { exists: true } },
         audit(ctx, who.userSub, "registration_start_change", "registrations/" + rid, now),
       ],
       response: json({ startAt: chosen.toISOString() }),

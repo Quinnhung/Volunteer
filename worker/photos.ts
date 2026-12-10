@@ -6,6 +6,7 @@ import { DriveFolderError, decrypt, encrypt, ensureSubfolder, getDriveAccessToke
 import { verifyCsrf } from "./session";
 import type { Caller } from "./access";
 import { getCaller, uploaderCode } from "./access";
+import { JSON_BODY_LIMIT, readLimitedText } from "./body";
 
 // R14 (2026-12-04): approved volunteers and all admins can upload photos / videos. Files are still written with the
 // super admin's Drive connection (one Drive, date folders), so each file name gets the uploader's short code at the end
@@ -168,7 +169,7 @@ async function createUpload(request: Request, env: Env, url: URL): Promise<Respo
   const a = await auth(request, env); if (isAuth(a)) return a;
   const origin = await checkMutation(request, url, a.sessionHash, env); if (origin) return origin;
   let body: { fileName?: unknown; size?: unknown; date?: unknown };
-  try { body = await request.json() as typeof body; } catch { return json({ error: "INVALID_FILE_NAME" }, 400); }
+  try { body = JSON.parse((await readLimitedText(request, JSON_BODY_LIMIT)) ?? "") as typeof body; } catch { return json({ error: "INVALID_FILE_NAME" }, 400); }
   const fileName = typeof body.fileName === "string" ? body.fileName.trim() : "";
   if (!validFileName(fileName)) return json({ error: "INVALID_FILE_NAME" }, 400);
   const type = TYPES[extension(fileName)];
@@ -206,7 +207,7 @@ async function prepareFolder(request: Request, env: Env, url: URL): Promise<Resp
   const a = await auth(request, env); if (isAuth(a)) return a;
   const origin = await checkMutation(request, url, a.sessionHash, env); if (origin) return origin;
   let body: { date?: unknown };
-  try { body = await request.json() as typeof body; } catch { return json({ error: "INVALID_DATE" }, 400); }
+  try { body = JSON.parse((await readLimitedText(request, JSON_BODY_LIMIT)) ?? "") as typeof body; } catch { return json({ error: "INVALID_DATE" }, 400); }
   const date = typeof body.date === "string" ? body.date : "";
   if (!validDate(date)) return json({ error: "INVALID_DATE" }, 400);
   const tok = await token(env, a.ctx); if (tok instanceof Response) return tok;

@@ -19,6 +19,7 @@ import { getFirestoreContext } from "./gcp";
 import { FirestoreError, QUOTA_TEXT, batchGet, commit, firestoreQuotaHits, nextQuotaReset, toFields } from "./firestore";
 import { createSessionWrites, isSessionConfigured, sessionCookie } from "./session";
 import { errorCodeOf, logEntry } from "./requestLog";
+import { bodyLimitFor, declaredTooLarge } from "./body";
 
 interface OAuthState {
   state: string;
@@ -467,6 +468,11 @@ export default {
 };
 
 async function route(request: Request, env: Env, url: URL, exec?: ScheduledContext): Promise<Response> {
+  // R42 (D-083): a body larger than the limit for this path is refused before anything is read (worker/body.ts)
+  if (url.pathname.startsWith("/api/")) {
+    const limit = bodyLimitFor(request.method, url.pathname);
+    if (limit !== null && declaredTooLarge(request, limit)) return json({ error: "PAYLOAD_TOO_LARGE" }, 413);
+  }
   // R26: LINE bot webhook and its super admin panel
   if (url.pathname === "/api/line/webhook" || url.pathname.startsWith("/api/admin/line-bot/")) {
     const lineResponse = await handleLineBotRequest(request, env, url, exec ? (promise) => exec.waitUntil(promise) : undefined);

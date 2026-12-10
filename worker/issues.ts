@@ -4,6 +4,7 @@ import { FirestoreError, commit, fromFields, getDocument, runQuery, toFields } f
 import { getFirestoreContext } from "./gcp";
 import { allowAnonymous } from "./rateLimit";
 import { auditWrite, checkWrite, cleanText, docName, fail, getCaller, json, randomId, readJson } from "./access";
+import { ANONYMOUS_BODY_LIMIT } from "./body";
 
 // R17 (2026-12-04): "問題回報" — anyone (logged in or not) can send a problem report from the page footer.
 // Reports are stored in Firestore (no e-mail yet, by the owner's choice) and listed for the super admin in
@@ -39,7 +40,7 @@ async function submit(request: Request, env: Env, url: URL): Promise<Response> {
   if (request.headers.get("Origin") !== url.origin) return fail("ORIGIN_MISMATCH", 403);
   // R36: a first, approximate limit kept in memory, so a flood is stopped before the counters below are read
   if (!allowAnonymous(request, "issue")) return fail("TOO_MANY_REPORTS", 429);
-  const body = await readJson(request);
+  const body = await readJson(request, ANONYMOUS_BODY_LIMIT);
   if (!body) return fail("INVALID_JSON", 400);
   // bots fill every field; people never see this one
   if (typeof body.website === "string" && body.website.trim() !== "") return json({ ok: true }, 201);

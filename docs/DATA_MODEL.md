@@ -1,6 +1,6 @@
 # Firestore 資料模型（DATA_MODEL）
 
-- 更新日期：2026-12-09（R36）
+- 更新日期：2026-12-10（R42）
 - 本文件寫的是目前實際使用的集合與欄位。變更經過見 [DECISIONS](DECISIONS.md)。
 
 ## 1. 設計原則
@@ -32,7 +32,7 @@
 | `driveFolders` | 日期子資料夾對照 |
 | `driveUploadSessions` | 進行中的分段上傳工作階段 |
 | `sessions` | 網站 Session |
-| `system` | 初始化紀錄（bootstrap）、網站設定（siteSettings）、備份狀態（backupStatus，R24）、補登開關（serviceImport，R39） |
+| `system` | 初始化紀錄（bootstrap）、網站設定（siteSettings）、備份狀態（backupStatus，R24）、補登開關（serviceImport，R39）、志工編號的版本（volunteerCodeLock，R42） |
 | `batchJobs` | 分批工作的進度（R37）：自動備份、手動備份、系統紀錄試算表、資料報表同步各一份；R40 年度封存進行中時一份 |
 | `serviceHistory` | 每位志工已封存年度的服務紀錄（R40，文件 ID＝LINE sub） |
 | `archiveYears` | 每個已封存年度的摘要與封存檔連結（R40，文件 ID＝年份） |
@@ -133,6 +133,7 @@ super_admin 只能在 Firebase 主控台建立或調整。admin 由 super_admin 
 | periodStoredAt | timestamp | 上面三個欄位的寫入時間 |
 | imported | boolean | 補登建立的任務為 true（R39；R39-1 起建立時是 published，R39 版是 closed；期間欄位隨補登更新） |
 | year | string | 補登的任務所屬年份（例如 "2026"，R39） |
+| shiftsChangedAt | timestamp | 最後一次新增班次、彈性時段或修改開始時間的時間（R42，D-083）：寫入時以讀取任務時的更新時間為前置條件，同一任務的這些修改一次一個 |
 | createdBy | string | 建立的管理員 LINE sub |
 | createdAt / updatedAt | timestamp | 建立與更新時間 |
 
@@ -159,7 +160,7 @@ super_admin 只能在 Firebase 主控台建立或調整。admin 由 super_admin 
 | location | string | 班次地點（可空） |
 | note | string | 班次說明（可空） |
 | createdBy | string | 建立者 LINE sub |
-| createdAt / updatedAt | timestamp | 建立與更新時間 |
+| createdAt / updatedAt | timestamp | 建立與更新時間；登記、取消、遞補、代排與改開始時間都會一起寫入（R42 起改開始時間也寫，管理員改彈性時段的時間時用來判斷登記是否剛變過，D-083） |
 
 | imported | boolean | 補登建立的班次為 true（R39；ID 由任務、日期、開始時間計算） |
 
@@ -332,6 +333,14 @@ Drive 上傳工作階段網址視為敏感資料，只在 Worker 使用，不回
 |---|---|---|
 | enabled | boolean | true＝管理員在任務管理看得到補登工具 |
 | updatedAt / updatedBy | timestamp / string | 最後開關的時間與超級管理員 LINE sub |
+
+### 3.13h system/volunteerCodeLock（R42）
+
+志工編號的版本文件（D-083）。每次在志工名冊設定或清除志工編號時一起寫入，以讀取時的更新時間為前置條件；兩位管理員同時把同一個編號給兩位志工時，後寫的會重讀並發現編號已被使用。第一次設定編號時建立。
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| updatedAt | timestamp | 最後一次改編號的時間（不存人或編號） |
 
 ### 3.13d batchJobs/{name}（R37）
 

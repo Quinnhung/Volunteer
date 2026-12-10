@@ -1,6 +1,6 @@
 # 安全與權限規範（SECURITY）
 
-- 更新日期：2026-12-10（R41）
+- 更新日期：2026-12-10（R42）
 - 本文件寫的是目前實作的安全規則。新功能必須符合本文件；要改規則時先在 [DECISIONS](DECISIONS.md) 記錄。
 
 ## 1. 原則
@@ -53,11 +53,13 @@
 
 ## 5. API 與資料
 
-- 前端不直接讀寫 Firestore；Security Rules 全部拒絕。Worker 服務帳號只有 `roles/datastore.user`，金鑰只在 Cloudflare Secret。
+- 前端不直接讀寫 Firestore；Security Rules 全部拒絕（內容記在 repo 根目錄的 `firestore.rules`，在 Firebase 主控台手動設定；2026-12-10 從外部確認未登入時讀寫都被拒絕，未啟用 Firebase Authentication，D-083）。Worker 服務帳號只有 `roles/datastore.user`，金鑰只在 Cloudflare Secret。
 - 不接受前端指定的 role、isAdmin、approved、registeredCount 等敏感值。
 - ID 與查詢參數以格式白名單檢查，不合格的值直接忽略或拒絕；列表 API 有筆數上限（上傳清單每次讀一個日期，最多 1,000 筆；日期格式不符回 400 INVALID_DATE）。
 - 錯誤回應只回大寫錯誤代碼（例如 SHIFT_FULL），不回資料庫路徑、Token 或內部設定；未預期的例外回 `500 INTERNAL_ERROR`。Firestore 每日免費額度用完時回 `503 DB_QUOTA_EXCEEDED`（只附重置時間，R36）。
 - 名額相關寫入一律在 transaction 中完成；管理員修改以 Firestore `updateTime` 作為前置條件。
+- 先檢查別的文件、再寫入的地方，用一份「版本」文件保護同時修改（R42，D-083）：改志工編號一起寫 `system/volunteerCodeLock`；新增班次、彈性時段或改開始時間一起寫任務的 `shiftsChangedAt`；所有改變時段登記的操作都寫時段文件，管理員改時段時間時比對時段的更新時間。版本不同就重讀重做，最多 3 次（之後回 `VOLUNTEER_CHANGED`／`TASK_CHANGED`／`SHIFT_CHANGED`）。
+- 請求內容大小（R42，D-083）：`/api/` 的請求先看 Content-Length，超過上限回 413 `PAYLOAD_TOO_LARGE`，在讀資料庫與檢查登入之前；沒有 Content-Length 的讀到上限就停（`worker/body.ts`）。上限：不用登入的問題回報與邀請檢查 16 KB、LINE webhook 1 MB、照片影片分段 8 MiB、其他 JSON 256 KB。
 - LINE sub 與真實姓名只提供給有權限的管理員介面；問題回報者與照片上傳者的 LINE sub 不回傳前端。
 - 不需登入的 API 只有四個：
   - `GET /api/public/announcements`：只回已發布且對外公開的公告（最多 10 則，不含管理欄位）。
@@ -203,5 +205,9 @@ R33 起程式不再讀 `DEV_ENDPOINTS_ENABLED`、`DEV_API_TOKEN`，Cloudflare �
 - [ ] Google OAuth Token、LINE sub 不出現在前端或 Worker 記錄（封測期間在 Cloudflare 記錄頁抽查，見操作手冊）。
 - [x] Repository 與整個 git 歷史無任何真實 Secret、私鑰、Email 或真實 LINE 識別碼（2026-12-09 全面審查掃描）。
 - [x] 測試端點與設定檢查端點已移除（R33）；正式站 `/api/dev/*` 回 404。
+- [x] Firestore 規則全部拒絕：未登入時 25 個集合讀寫都被拒絕（2026-12-10 外部實測），規則內容與 `firestore.rules` 相同，未啟用 Firebase Authentication（D-083）。
+- [x] Cloudflare、Google、LINE Developers 帳號開兩步驟驗證、成員只有專案擁有者；GitHub repo 沒有其他協作者（2026-12-10 專案擁有者確認）。
+- [ ] GitHub 帳號開兩步驟驗證；ChatGPT 的 GitHub 連線只開放這個 repo；Cloudflare 沒有不認得的 API 權杖；服務帳號只有一把金鑰（2026-12-10 待確認）。
+- [x] GitHub 自動檢查（CI）與 Dependabot 警示（R42，D-083；CI 失敗不會擋合併，合併前看 PR 的 ✓／✗）。
 - [ ] 封測檢核表 C（資料正確性）全部通過。
 - [ ] 全隊都已登入並核准後，關閉新成員門禁（R32，見操作手冊）；用一個非成員的 LINE 帳號確認會被擋下。

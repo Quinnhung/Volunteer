@@ -5,6 +5,7 @@ import { readSession, verifyCsrf } from "./session";
 import { SETTINGS_PATH, gateClosedOf, privacyOf } from "./siteSettings";
 import { boundInvite, useBoundInvite } from "./invites";
 import { DEFAULT_PRIVACY_VERSION } from "../src/siteConfig";
+import { JSON_BODY_LIMIT, readLimitedText } from "./body";
 
 // R22: the privacy notice is edited in 網站設定 and every change gets a new version (worker/siteSettings.ts).
 // CONSENT_VERSION is the built-in version (the R21 text), used until the notice is first changed.
@@ -69,8 +70,11 @@ async function checkPost(
 }
 
 async function readBody(request: Request): Promise<Record<string, unknown> | null> {
+  // R42: at most JSON_BODY_LIMIT bytes are read (worker/body.ts)
+  const raw = await readLimitedText(request, JSON_BODY_LIMIT);
+  if (raw === null) return null;
   try {
-    const value: unknown = await request.json();
+    const value: unknown = JSON.parse(raw);
     return value !== null && typeof value === "object" && !Array.isArray(value)
       ? value as Record<string, unknown>
       : null;
