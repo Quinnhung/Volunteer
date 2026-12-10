@@ -129,7 +129,7 @@ super_admin 只能在 Firebase 主控台建立或調整。admin 由 super_admin 
 | lastShiftEndAt | timestamp / null | 關閉封存時寫入：最後一個未取消班次的結束時間 |
 | shiftCount | number | 關閉封存時寫入：未取消的班次數 |
 | periodStoredAt | timestamp | 上面三個欄位的寫入時間 |
-| imported | boolean | 補登建立的任務為 true（R39；建立時就是 closed，期間欄位隨補登更新） |
+| imported | boolean | 補登建立的任務為 true（R39；R39-1 起建立時是 published，R39 版是 closed；期間欄位隨補登更新） |
 | year | string | 補登的任務所屬年份（例如 "2026"，R39） |
 | createdBy | string | 建立的管理員 LINE sub |
 | createdAt / updatedAt | timestamp | 建立與更新時間 |
