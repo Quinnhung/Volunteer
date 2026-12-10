@@ -39,7 +39,7 @@ function FileList({ title, files }: { title: string; files: FileItem[] }) {
   );
 }
 
-export default function SystemBackup({ csrfToken, onChanged }: { csrfToken: string; onChanged: () => void }) {
+export default function SystemBackup({ csrfToken, onChanged, inFold = false }: { csrfToken: string; onChanged: () => void; inFold?: boolean }) {
   const [status, setStatus] = useState<Status | null>(null);
   const [syncing, setSyncing] = useState<Progress | null>(null);
   const [progress, setProgress] = useState<Progress | null>(null);
@@ -96,8 +96,9 @@ export default function SystemBackup({ csrfToken, onChanged }: { csrfToken: stri
   const auto = status?.auto, manual = status?.manual;
   return (
     <article className="card" id="system-backup">
+      {/* R41: inside the 資料報表 fold the fold's title is the title */}
       <div className="card-head">
-        <strong className="card-title-lg">系統紀錄與備份</strong>
+        {inFold ? null : <strong className="card-title-lg">系統紀錄與備份</strong>}
         <StatusChip tone="blue">只有超級管理員看得到</StatusChip>
       </div>
       {status?.attention ? (

@@ -323,11 +323,11 @@ check("page: archived list only for 已關閉封存 / 全部 (kept 10 minutes), 
   at.includes("peekData(CLOSED_URL) ? fetchData(CLOSED_URL)"));
 
 // ---------------------------------------------------------------- 6. 志工名冊: totals cached 10 minutes
-kv.delete("roster-totals:v1");
+kv.delete("roster-totals:v2");
 const roster = async () => { const res2 = await J(get(ADM, "/api/admin/volunteer-roster")); return { ...res2, reads, regs: queryLog.filter(q => q.coll === "registrations").length }; };
 let ro = await roster();
 const v1Row = (x: any) => x.body.items.find((i: any) => i.id === V1);
-const cached = kv.get("roster-totals:v1");
+const cached = kv.get("roster-totals:v2");
 // R40 (D-081): the roster counts this year only (Taiwan time). The 50 past shifts go back 51 days, so in January and
 // February some of them belong to last year; the expectation follows the calendar.
 const yearOf = (ms: number) => new Date(ms + 8 * 3600e3).getUTCFullYear();
@@ -345,15 +345,15 @@ set("shifts/" + done, { taskId: tid("NEXT"), status: "open", startAt: new Date(N
 set("registrations/" + done + "__" + V1, { taskId: tid("NEXT"), shiftId: done, volunteerSub: V1, status: "active", realName: "x" });
 const deletesBefore = kvDeletes;
 r = await post(ADM, `/api/admin/shifts/${done}/registrations/${V1}/attendance`, { attendance: "present", hours: 2 });
-check("marking attendance clears the cached totals", r.status === 200 && kvDeletes === deletesBefore + 1 && !kv.has("roster-totals:v1"), { status: r.status });
+check("marking attendance clears the cached totals", r.status === 200 && kvDeletes === deletesBefore + 1 && !kv.has("roster-totals:v2"), { status: r.status });
 ro = await roster();
 check("roster after marking: 51 shifts, 102 hours (read again)", v1Row(ro).presentCount === P + D && v1Row(ro).serviceHours === 2 * (P + D) && ro.regs === 1, v1Row(ro));
 r = await post(ADM, `/api/admin/shifts/${done}/registrations/${V1}/cancel`);
-check("an admin cancelling a sign-up clears the cached totals too", r.status === 200 && !kv.has("roster-totals:v1"), r.status);
+check("an admin cancelling a sign-up clears the cached totals too", r.status === 200 && !kv.has("roster-totals:v2"), r.status);
 check("roster after the cancel: back to 50 shifts, 100 hours", v1Row(await roster()).presentCount === P);
 const putsBefore = kvPuts;
 r = await post(ADM, `/api/admin/shifts/${done}/registrations/${V1}/attendance`, { attendance: "present" });
-check("a refused attendance change (no longer signed up) leaves the cache alone", r.status === 409 && kv.has("roster-totals:v1") && kvPuts === putsBefore, r.status);
+check("a refused attendance change (no longer signed up) leaves the cache alone", r.status === 409 && kv.has("roster-totals:v2") && kvPuts === putsBefore, r.status);
 env.VFS_CACHE = undefined;
 ro = await roster();
 check("without KV: totals are read every time, as before", ro.status === 200 && v1Row(ro).presentCount === P && ro.regs === 1);

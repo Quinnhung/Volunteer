@@ -296,9 +296,9 @@ const subrequests = sub;
 check("a full request (" + REQUEST_PEOPLE + " people) is added in one commit, well inside the Workers limits", r.status === 200 && r.body.added === REQUEST_PEOPLE && subrequests <= 12, { status: r.status, body: r.body, subrequests });
 
 // ---------------------------------------------------------------- 4. where the imported service shows
-kv.set("roster-totals:v1", { value: "{}", ttl: 600 });
+kv.set("roster-totals:v2", { value: "{}", ttl: 600 });
 await J(post(ADM, "/api/admin/backfill/rows", { shifts: [entry("巡守", "2026-05-05", "09:00", [[V2, 1]])] }));
-check("志工名冊 totals (kept in KV, R36) are cleared, so the new hours show at once", !kv.has("roster-totals:v1"));
+check("志工名冊 totals (kept in KV, R36) are cleared, so the new hours show at once", !kv.has("roster-totals:v2"));
 const roster = await J(get(ADM, "/api/admin/volunteer-roster"));
 const v2Row = roster.body.items.find((i: any) => i.id === V2);
 // R40 (D-081): the roster and 「YYYY年服務紀錄」 count this year only. The imported rows are in 2026; from 2027 on (until the

@@ -6,6 +6,7 @@ import {
 import { getFirestoreContext } from "./gcp";
 import { readSession, verifyCsrf } from "./session";
 import { forgetServiceTotals } from "./roster";
+import { addPresent, emptyTotals, kindOf, type KindTotals, type TaskKind } from "../src/taskKinds";
 
 // Phase 2 (R10): tasks, shifts, first-come registration, manual waitlist, admin assignment.
 // Business rules confirmed by the project owner on 2026-12-04:
@@ -291,6 +292,8 @@ function shiftView(id: string, shift: Values, task: Values, myStatus: string | n
     remaining: remaining === Number.MAX_SAFE_INTEGER ? null : remaining,
     waitlistCount: num(shift.waitlistCount),
     kind: flexible ? "flexible" : "fixed",
+    // R41 (D-082): the task's type (固定班次／彈性時段／增能課程／活動), for labels and attendance
+    taskKind: kindOf(task.kind),
     taskCapacity: flexible && extra.totals ? extra.totals.capacity : null,
     taskRemaining,
     latestStartAt: flexible ? new Date(latestStartMs(shift)).toISOString() : null,
@@ -398,6 +401,8 @@ async function listVolunteerShifts(ctx: FirestoreContext, who: Who): Promise<Res
 
 export type LineShift = {
   id: string; taskTitle: string; location: string; startAt: string; endAt: string; flexible: boolean;
+  /** R41: the task's type (a course or event is labelled in the card) */
+  taskKind: TaskKind;
   /** places left (fixed: shift capacity; flexible: slot limit and task total); null = no limit */
   remaining: number | null;
   registered: Array<{ name: string; startAt: string | null }>;
@@ -438,7 +443,7 @@ export async function shiftsForLine(ctx: FirestoreContext, fromMs: number, toMs:
     const byTime = (a: Values, b: Values) => (timeMs(a.registeredAt) ?? 0) - (timeMs(b.registeredAt) ?? 0);
     out.push({
       id, taskTitle: str(taskValues.title), location: view.location, startAt: str(values.startAt), endAt: str(values.endAt),
-      flexible: view.kind === "flexible", remaining: view.remaining,
+      flexible: view.kind === "flexible", taskKind: view.taskKind, remaining: view.remaining,
       registered: mine.filter((reg) => reg.status === "active").sort(byTime).map((reg) => ({ name: nameOf(reg), startAt: typeof reg.startAt === "string" ? reg.startAt : null })),
       waitlisted: mine.filter((reg) => reg.status === "waitlisted").sort((a, b) => (timeMs(a.waitlistedAt) ?? 0) - (timeMs(b.waitlistedAt) ?? 0)).map(nameOf),
     });
@@ -446,7 +451,7 @@ export async function shiftsForLine(ctx: FirestoreContext, fromMs: number, toMs:
   return out;
 }
 
-export type LineMyShift = { taskTitle: string; location: string; startAt: string; endAt: string; myStartAt: string | null; status: "active" | "waitlisted"; flexible: boolean };
+export type LineMyShift = { taskTitle: string; location: string; startAt: string; endAt: string; myStartAt: string | null; status: "active" | "waitlisted"; flexible: boolean; taskKind?: TaskKind };
 
 /** One volunteer's registrations (active or waitlisted) on shifts that have not ended, soonest first. */
 export async function myShiftsForLine(ctx: FirestoreContext, sub: string): Promise<LineMyShift[]> {
@@ -471,6 +476,7 @@ export async function myShiftsForLine(ctx: FirestoreContext, sub: string): Promi
     return {
       taskTitle: str(task.title), location: str(shift.location) || str(task.location), startAt: str(shift.startAt), endAt: str(shift.endAt),
       myStartAt: typeof reg.startAt === "string" ? reg.startAt : null, status: reg.status as "active" | "waitlisted", flexible: isFlexibleShift(shift),
+      taskKind: kindOf(task.kind),
     };
   }).sort((a, b) => (timeMs(a.startAt) ?? 0) - (timeMs(b.startAt) ?? 0));
 }
@@ -647,15 +653,16 @@ function taskInput(body: Record<string, unknown>, partial: boolean): Record<stri
   return out;
 }
 
-/** R20: kind and, for flexible tasks, total places and the hour range (whole hours 1～8). */
-type FlexTaskInput = { kind?: "fixed" | "flexible"; totalCapacity?: number; minHours?: number; maxHours?: number };
+/** R20: kind and, for flexible tasks, total places and the hour range (whole hours 1～8). R41 (D-082): two more kinds,
+ * 增能課程 (training) and 活動 (event), set like 固定班次 (fixed start and end); the kind never changes afterwards. */
+type FlexTaskInput = { kind?: TaskKind; totalCapacity?: number; minHours?: number; maxHours?: number };
 function flexTaskInput(body: Record<string, unknown>, current: Values | null): FlexTaskInput | Response {
   const out: FlexTaskInput = {};
-  const kind = current ? (isFlexibleTask(current) ? "flexible" : "fixed") : body.kind === undefined ? "fixed" : body.kind;
-  if (kind !== "fixed" && kind !== "flexible") return fail("INVALID_KIND", 400);
+  const kind = current ? kindOf(current.kind) : body.kind === undefined ? "fixed" : body.kind;
+  if (kind !== "fixed" && kind !== "flexible" && kind !== "training" && kind !== "event") return fail("INVALID_KIND", 400);
   if (current && body.kind !== undefined && body.kind !== kind) return fail("KIND_LOCKED", 409);
   if (!current) out.kind = kind;
-  if (kind === "fixed") return out;
+  if (kind !== "flexible") return out;
   if (!current || body.totalCapacity !== undefined) {
     const total = body.totalCapacity;
     if (typeof total !== "number" || !Number.isInteger(total) || total < 1 || total > MAX_TOTAL_CAPACITY) return fail("INVALID_TOTAL_CAPACITY", 400);
@@ -805,7 +812,7 @@ async function listTasks(ctx: FirestoreContext, archived = false): Promise<Respo
       ended: shiftCount > 0 && lastMs !== null && lastMs < nowMs,
       pendingAttendance: archived ? null : pending.get(task.id) ?? 0,
       // R20
-      kind: isFlexibleTask(v) ? "flexible" : "fixed",
+      kind: kindOf(v.kind),
       totalCapacity: isFlexibleTask(v) ? num(v.totalCapacity) : null,
       minHours: isFlexibleTask(v) ? num(v.minHours) : null,
       maxHours: isFlexibleTask(v) ? num(v.maxHours) : null,
@@ -1484,7 +1491,7 @@ async function copyTask(ctx: FirestoreContext, who: Who, taskId: string, body: R
       fields: toFields({
         title, description: str(task.description), location: str(task.location), status: "draft", copiedFrom: taskId,
         createdBy: who.userSub, createdAt: now, updatedAt: now, publishedAt: null,
-        ...(isFlexibleTask(task) ? { kind: "flexible", totalCapacity: num(task.totalCapacity), minHours: num(task.minHours), maxHours: num(task.maxHours) } : { kind: "fixed" }),
+        ...(isFlexibleTask(task) ? { kind: "flexible", totalCapacity: num(task.totalCapacity), minHours: num(task.minHours), maxHours: num(task.maxHours) } : { kind: kindOf(task.kind) }),
       }),
     },
     currentDocument: { exists: false },
@@ -1744,7 +1751,12 @@ async function markAttendance(ctx: FirestoreContext, who: Who, shiftId: string, 
     hours = value;
   }
   const rid = regId(shiftId, volunteerSub);
-  const paths = ["shifts/" + shiftId, "registrations/" + rid];
+  // R41 (D-082): an event (活動) records attendance without hours, so the task's type is read too (the shift is read
+  // first to find its task; the type never changes)
+  const first = await getDocument(ctx, "shifts/" + shiftId);
+  if (!first.exists) return fail("NOT_FOUND", 404);
+  const taskPath = "tasks/" + str(fromFields(first.fields).taskId);
+  const paths = ["shifts/" + shiftId, "registrations/" + rid, taskPath];
   return inTransaction(ctx, paths, (docs, now) => {
     const shiftDoc = docs.get(paths[0]);
     if (!shiftDoc?.exists) return fail("NOT_FOUND", 404);
@@ -1754,7 +1766,8 @@ async function markAttendance(ctx: FirestoreContext, who: Who, shiftId: string, 
     const regDoc = docs.get(paths[1]);
     const reg = regDoc?.exists ? fromFields(regDoc.fields) : null;
     if (!reg || reg.status !== "active") return fail("NOT_REGISTERED", 409);
-    const serviceHours = attendance === "present" ? hours ?? defaultServiceHours(shift, reg) : null;
+    const event = kindOf(fromFields(docs.get(taskPath)?.fields).kind) === "event";
+    const serviceHours = attendance === "present" && !event ? hours ?? defaultServiceHours(shift, reg) : null;
     return {
       writes: [
         {
@@ -1796,34 +1809,43 @@ export async function serviceRecords(ctx: FirestoreContext, sub: string) {
   const tasks = missing.length ? new Map([...regTasks, ...await batchGet(ctx, missing.map((id) => "tasks/" + id))]) : regTasks;
   // R40 (D-081): 「YYYY年服務紀錄」 counts this year (Taiwan time, by the shift's start) only; earlier years that are still
   // online (not yet archived, e.g. in January) are returned as `pending` (shown as 「YYYY年（整理中）」).
+  // R41 (D-082): every item carries its task's type; `totals` adds them up by type (值勤 hours, 增能課程 hours, 活動
+  // times); presentCount / totalHours stay the duty (值勤) figures they always were
   const year = taipeiYear(nowMs);
   const all = rows.map(({ reg, shift }) => {
+    const task = fromFields(tasks.get("tasks/" + str(shift.taskId))?.fields);
+    const kind = kindOf(task.kind);
     const present = reg.attendance === "present";
-    const hours = present && typeof reg.serviceHours === "number" ? reg.serviceHours : null;
+    const hours = present && kind !== "event" && typeof reg.serviceHours === "number" ? reg.serviceHours : null;
     return {
-      shiftId: str(reg.shiftId), taskTitle: str(fromFields(tasks.get("tasks/" + str(shift.taskId))?.fields).title),
+      shiftId: str(reg.shiftId), taskTitle: str(task.title), kind,
       startAt: shift.startAt ?? null, ...durations(shift),
       attendance: reg.attendance === "present" || reg.attendance === "absent" ? reg.attendance : null, serviceHours: hours,
       year: taipeiYear(timeMs(shift.startAt) ?? 0),
     };
   });
   all.sort((a, b) => (timeMs(b.startAt) ?? 0) - (timeMs(a.startAt) ?? 0));
-  const totalsOf = (list: typeof all) => list.reduce((t, item) => item.attendance === "present" ? { count: t.count + 1, hours: t.hours + (item.serviceHours ?? 0) } : t, { count: 0, hours: 0 });
+  const totalsOf = (list: typeof all): KindTotals => list.reduce((t, item) => item.attendance === "present" ? addPresent(t, item.kind, item.serviceHours ?? 0) : t, emptyTotals());
   const current = all.filter((item) => item.year === year);
   const thisYear = totalsOf(current);
   const pending = [...new Set(all.map((item) => item.year).filter((y) => y < year))].sort().reverse().map((y) => {
     const list = all.filter((item) => item.year === y && item.attendance === "present");
     const t = totalsOf(list);
-    return { year: y, presentCount: t.count, totalHours: t.hours, items: list.slice(0, 500) };
+    return { year: y, presentCount: t.dutyCount, totalHours: t.dutyHours, totals: t, items: list.slice(0, 500) };
   });
-  return { year, items: current.slice(0, 200), presentCount: thisYear.count, totalHours: thisYear.hours, pending };
+  return { year, items: current.slice(0, 200), presentCount: thisYear.dutyCount, totalHours: thisYear.dutyHours, totals: thisYear, pending };
 }
 /** R40: the archived years of one volunteer (serviceHistory/{sub}, written by the annual archive), newest first. */
 export async function serviceHistoryOf(ctx: FirestoreContext, sub: string): Promise<ServiceYear[]> {
   const doc = await getDocument(ctx, "serviceHistory/" + sub);
   return parseHistory(fromFields(doc.fields).years);
 }
-export type ServiceYear = { year: string; count: number; hours: number; items: Array<[string, string, number]> };
+/** R40: one archived year. R41: count / hours are duty (值勤); courses and events are added up apart, and an item's
+ * fourth value is its type when it is not duty ("training" or "event"; an event's hours are 0). */
+export type ServiceYear = {
+  year: string; count: number; hours: number; trainingCount?: number; trainingHours?: number; eventCount?: number;
+  items: Array<[string, string, number] | [string, string, number, "training" | "event"]>;
+};
 export function parseHistory(raw: unknown): ServiceYear[] {
   if (typeof raw !== "string" || !raw) return [];
   try {
@@ -1865,41 +1887,40 @@ export async function volunteerShiftData(ctx: FirestoreContext, sub: string) {
   const shiftDocs = regs.length ? await batchGet(ctx, [...new Set(regs.map((reg) => "shifts/" + str(reg.shiftId)))]) : new Map<string, Doc>();
   const nowMs = Date.now();
   const since = nowMs - HISTORY_DAYS * 24 * 3600_000;
-  // R40: this year's totals (LINE /查志工), the same rule as the roster's columns
   const year = taipeiYear(nowMs);
-  let yearPresentCount = 0, yearServiceHours = 0;
-  for (const reg of regs) {
-    if (reg.status !== "active" || reg.attendance !== "present") continue;
-    const start = timeMs(fromFields(shiftDocs.get("shifts/" + str(reg.shiftId))?.fields).startAt);
-    if (start === null || taipeiYear(start) !== year) continue;
-    yearPresentCount += 1;
-    yearServiceHours += typeof reg.serviceHours === "number" ? reg.serviceHours : 0;
-  }
   const rows = regs.map((reg) => ({ reg, shift: fromFields(shiftDocs.get("shifts/" + str(reg.shiftId))?.fields) }))
     .filter(({ shift }) => shift.status !== "cancelled" && ID_PATTERN.test(str(shift.taskId)));
   const upcomingRows = rows.filter(({ shift }) => (timeMs(shift.endAt) ?? 0) > nowMs);
   const historyRows = rows.filter(({ reg, shift }) => reg.status === "active" && (timeMs(shift.endAt) ?? 0) <= nowMs && (timeMs(shift.startAt) ?? 0) >= since);
-  const taskPaths = [...new Set([...upcomingRows, ...historyRows].map(({ shift }) => "tasks/" + str(shift.taskId)))];
+  // R40: this year's totals (LINE /查志工), the same rule as the roster's columns; R41: by the task's type
+  const yearRows = rows.filter(({ reg, shift }) => reg.status === "active" && reg.attendance === "present" &&
+    (timeMs(shift.startAt) ?? Infinity) <= nowMs && taipeiYear(timeMs(shift.startAt) ?? 0) === year);
+  const taskPaths = [...new Set([...upcomingRows, ...historyRows, ...yearRows].map(({ shift }) => "tasks/" + str(shift.taskId)))];
   const tasks = taskPaths.length ? await batchGet(ctx, taskPaths) : new Map<string, Doc>();
+  const kindOfRow = ({ shift }: { shift: Values }) => kindOf(fromFields(tasks.get("tasks/" + str(shift.taskId))?.fields).kind);
+  const hoursOfRow = (row: { reg: Values; shift: Values }) => kindOfRow(row) !== "event" && typeof row.reg.serviceHours === "number" ? row.reg.serviceHours : 0;
+  const yearTotals = yearRows.reduce((t, row) => addPresent(t, kindOfRow(row), hoursOfRow(row)), emptyTotals());
   const base = ({ reg, shift }: { reg: Values; shift: Values }) => {
     const task = fromFields(tasks.get("tasks/" + str(shift.taskId))?.fields);
     return {
-      shiftId: str(reg.shiftId), taskTitle: str(task.title), taskStatus: str(task.status),
+      shiftId: str(reg.shiftId), taskTitle: str(task.title), taskStatus: str(task.status), taskKind: kindOf(task.kind),
       location: str(shift.location) || str(task.location), startAt: shift.startAt ?? null, endAt: shift.endAt ?? null,
       myStartAt: typeof reg.startAt === "string" ? reg.startAt : null, flexible: isFlexibleShift(shift),
     };
   };
   const upcoming = upcomingRows.map((row) => ({ ...base(row), status: row.reg.status, started: (timeMs(row.shift.startAt) ?? 0) <= nowMs }))
     .sort((a, b) => (timeMs(a.startAt) ?? 0) - (timeMs(b.startAt) ?? 0));
-  let presentCount = 0, totalHours = 0;
+  let totals = emptyTotals();
   const history = historyRows.map((row) => {
     const attendance = row.reg.attendance === "present" || row.reg.attendance === "absent" ? row.reg.attendance : null;
-    const hours = attendance === "present" && typeof row.reg.serviceHours === "number" ? row.reg.serviceHours : null;
-    if (attendance === "present") { presentCount += 1; totalHours += hours ?? 0; }
+    const kind = kindOfRow(row);
+    const hours = attendance === "present" && kind !== "event" && typeof row.reg.serviceHours === "number" ? row.reg.serviceHours : null;
+    if (attendance === "present") totals = addPresent(totals, kind, hours ?? 0);
     return { ...base(row), attendance, serviceHours: hours };
   }).sort((a, b) => (timeMs(b.startAt) ?? 0) - (timeMs(a.startAt) ?? 0));
-  return { upcoming, history: history.slice(0, HISTORY_MAX), historyCount: history.length, presentCount, totalHours, historyDays: HISTORY_DAYS, allPresentCount, allServiceHours,
-    year, yearPresentCount, yearServiceHours };
+  return { upcoming, history: history.slice(0, HISTORY_MAX), historyCount: history.length, presentCount: totals.dutyCount, totalHours: totals.dutyHours, totals,
+    historyDays: HISTORY_DAYS, allPresentCount, allServiceHours,
+    year, yearPresentCount: yearTotals.dutyCount, yearServiceHours: yearTotals.dutyHours, yearTotals };
 }
 async function volunteerShifts(ctx: FirestoreContext, sub: string): Promise<Response> {
   return json(await volunteerShiftData(ctx, sub));

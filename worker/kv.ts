@@ -12,7 +12,7 @@ import type { Env } from "./env";
 //   public:news:v1       public announcements for /api/public/announcements     (written on change; filled on a miss for 1 h)
 //   backup:v1:<job>:<n>:<rand> R37: one piece of a JSON backup being made (bytes, 2 hours; joined and uploaded to
 //                        Google Drive when the last piece is read, see backup.ts)
-//   roster-totals:v1     R36: 志工名冊's 出席／時數 per volunteer, keyed by a hash of the LINE ID (filled on a miss for
+//   roster-totals:v2     R36 (R41: v2, by task type): 志工名冊's 出席／時數 per volunteer, keyed by a hash of the LINE ID (filled on a miss for
 //                        10 min; removed when attendance is marked or a sign-up is cancelled by an admin)
 
 export const KV_MIN_TTL = 60; // Cloudflare's minimum expirationTtl

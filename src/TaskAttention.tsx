@@ -58,7 +58,7 @@ export default function TaskAttention({ attention, ctl, afterChange }: {
       key={shift.id} taskId={shift.taskId} shift={shift} ctl={ctl} rosterOnly
       defaultDate={taipeiParts(shift.startAt).date}
       flexible={shift.kind === "flexible" ? { minHours: shift.minHours ?? 1, maxHours: shift.maxHours ?? shift.minHours ?? 1 } : undefined}
-      heading={<><strong>{shift.taskTitle}</strong>{shift.taskStatus === "draft" ? <span className="tag">草稿</span> : null}</>}
+      heading={<><strong>{shift.taskTitle}</strong>{shift.taskKind === "training" ? <span className="tag">增能課程</span> : shift.taskKind === "event" ? <span className="tag">活動</span> : null}{shift.taskStatus === "draft" ? <span className="tag">草稿</span> : null}</>}
       tags={tags}
       afterChange={() => { touched.current.add(shift.id); return afterChange(shift.taskId); }}
     />

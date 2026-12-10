@@ -15,6 +15,8 @@ export type AdminShift = ShiftLike & {
   /** R31: people signed up beyond the places (computed by the server; 0 when not over) */
   overCount?: number;
   endAt?: string | null; kind?: "fixed" | "flexible";
+  /** R41 (D-082): the task's type; an event (活動) records attendance without hours, a course (增能課程) training hours */
+  taskKind?: string;
 };
 type Registration = {
   volunteerId: string; realName: string; status: "active" | "waitlisted" | "cancelled"; source: string;
@@ -55,6 +57,8 @@ export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterC
   rosterOnly?: boolean;
 }) {
   const { csrfToken, busy, fb, run } = ctl;
+  const isEvent = shift.taskKind === "event";
+  const isTraining = shift.taskKind === "training";
   const [rosterOpen, setRosterOpen] = useState(false);
   const [roster, setRoster] = useState<Registration[]>([]);
   const [rosterShift, setRosterShift] = useState<RosterShift>({ started: false, defaultHours: shift.durationHours });
@@ -135,7 +139,7 @@ export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterC
   function markAllPresent() {
     const pending = roster.filter(reg => reg.status === "active" && reg.attendance === null);
     if (pending.length === 0) { fb.error("roster-" + shift.id, "沒有未確認的人"); return; }
-    const hoursNote = flexible ? "每人套用自己的預設時數" : `時數 ${rosterShift.defaultHours} 小時`;
+    const hoursNote = isEvent ? "活動不記時數" : flexible ? "每人套用自己的預設時數" : `時數 ${rosterShift.defaultHours} 小時`;
     if (!window.confirm(`將 ${pending.length} 位未確認的人全部標記出席（${hoursNote}）？`)) return;
     void run("roster-" + shift.id, async () => {
       // R25: one request per person; if one fails, stop, reload the list either way and say how far it got
@@ -269,7 +273,9 @@ export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterC
             <h4>{started ? `登記名單與出勤（出席 ${presentCount}，未確認 ${unconfirmed}）` : "登記名單"}</h4>
             {started && unconfirmed > 0 ? <button className="btn btn-small" type="button" disabled={busy} onClick={markAllPresent}>未確認者全部標出席</button> : null}
           </div>
-          {started ? <p className="hint">出席才會計入服務時數，預設 {flexible ? "依各人開始時間，最多" : ""} {rosterShift.defaultHours} 小時，可逐人調整（1～8 小時）。</p> : null}
+          {started ? <p className="hint">{isEvent ? "活動要點名：出席只記次數，不記時數。"
+            : isTraining ? `出席記為訓練時數（不算服務時數），預設 ${rosterShift.defaultHours} 小時，可逐人調整（1～8 小時）。`
+            : `出席才會計入服務時數，預設 ${flexible ? "依各人開始時間，最多" : ""} ${rosterShift.defaultHours} 小時，可逐人調整（1～8 小時）。`}</p> : null}
           {flexible && startOptions.length > 0 ? <p className="hint">志工自選開始時間；管理員可以直接在名單上修改（不受 24 小時限制）。</p> : null}
           <Feedback state={fb.feedback} at={"roster-" + shift.id} />
           {roster.length === 0 ? <p className="hint">目前沒有人登記</p> : roster.map(reg => (
@@ -287,14 +293,14 @@ export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterC
                   ) : <span className="tag">{formatTime(reg.startAt)} 開始</span>
                 ) : null}
                 {started && reg.status === "active" ? (
-                  reg.attendance === "present" ? <StatusChip tone="blue">出席 {reg.serviceHours} 小時</StatusChip>
+                  reg.attendance === "present" ? <StatusChip tone="blue">{isEvent ? "出席活動" : `出席 ${reg.serviceHours} 小時`}</StatusChip>
                     : reg.attendance === "absent" ? <StatusChip tone="red">缺席</StatusChip> : <StatusChip tone="gray">未確認</StatusChip>
                 ) : null}
                 <span className="roster-actions">
                   {started && reg.status === "active" ? (
                     <>
-                      {reg.attendance !== "present" ? <button className="btn btn-small" type="button" disabled={busy} onClick={() => mark(reg, "present")}>出席</button> : (
-                        <select className="input input-short" aria-label={`${reg.realName} 的服務時數`} disabled={busy} value={reg.serviceHours ?? reg.defaultHours ?? rosterShift.defaultHours}
+                      {reg.attendance !== "present" ? <button className="btn btn-small" type="button" disabled={busy} onClick={() => mark(reg, "present")}>出席</button> : isEvent ? null : (
+                        <select className="input input-short" aria-label={`${reg.realName} 的${isTraining ? "訓練" : "服務"}時數`} disabled={busy} value={reg.serviceHours ?? reg.defaultHours ?? rosterShift.defaultHours}
                           onChange={event => mark(reg, "present", Number(event.target.value))}>
                           {hourChoices(reg.serviceHours).map(h => <option key={h} value={h}>{h} 小時</option>)}
                         </select>

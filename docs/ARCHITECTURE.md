@@ -1,6 +1,6 @@
 # 系統架構（ARCHITECTURE）
 
-- 更新日期：2026-12-10（R39）
+- 更新日期：2026-12-10（R41）
 
 ## 1. 架構
 
@@ -47,7 +47,7 @@ Cloudflare Worker  volunteer-flow-sync
 | `access.ts` | 取得登入者角色、Origin／CSRF 檢查、共用 auditLogs 寫入 |
 | `applications.ts` | 志工申請與審核 |
 | `admins.ts` | 管理員指定、停用、職稱 |
-| `roster.ts` | 志工名冊、志工編號、註銷志工資格；出席／時數只算今年（R40，`taipeiYearRange`） |
+| `roster.ts` | 志工名冊、志工編號、註銷志工資格；出席／時數只算今年（R40，`taipeiYearRange`）；R41 依任務類型分開（值勤、增能課程、活動），暫存在 KV `roster-totals:v2` |
 | `scheduling.ts` | 任務、班次、彈性時段、登記、候補、遞補、代排、出勤、封存；服務紀錄分今年與還沒封存的年份、歷年服務紀錄（serviceHistory）的讀取（R40） |
 | `announcements.ts`、`html.ts` | 公告與 HTML 白名單清理 |
 | `issues.ts` | 問題回報與次數限制 |
@@ -61,7 +61,7 @@ Cloudflare Worker  volunteer-flow-sync
 | `backfill.ts` | 補登服務紀錄（R39，D-080）：開關、名冊對照、整批寫入任務／班次／出席；任務與班次 ID 由年份、名稱、日期、時間計算，重貼不重複；貼上內容的解析與分組在 `src/backfill.ts`（網頁與 Worker 共用） |
 | `siteSettings.ts` | 網站設定（公開讀取、超級管理員修改）、個資告知版本、新成員門禁開關（R32） |
 | `invites.ts` | 一次性邀請連結（產生、清單、撤銷、公開檢查）、登入時的門禁與邀請判斷、受邀志工送出申請時用掉邀請（R32，D-073） |
-| `kv.ts` | Workers KV 讀寫與刪除（失敗時當作沒有快取；R36 加志工名冊時數暫存；R37 加備份片段的位元組讀寫，R40 年度封存的片段也用） |
+| `kv.ts` | Workers KV 讀寫與刪除（失敗時當作沒有快取；R36 加志工名冊時數暫存（R41 起 `roster-totals:v2`）；R37 加備份片段的位元組讀寫，R40 年度封存的片段也用） |
 | `requestLog.ts` | 不含個資的請求記錄 |
 
 ## 4. 主要流程
@@ -88,5 +88,9 @@ Cloudflare Worker  volunteer-flow-sync
 任務管理最上方的「待處理」區塊是 `src/TaskAttention.tsx`，資料來自任務列表 API 回應的 attention 欄位（`worker/scheduling.ts` 的 attentionOf，與任務列表同一次讀取），選單的待確認出勤數也用同一份網頁暫存資料（R30，D-071）。
 
 網站設定的欄位、字數上限、預設值與配色清單在 `src/siteConfig.ts`，網頁與 Worker 共用；網頁目前使用的設定在 `src/siteState.ts`（R22，D-058）。
+
+任務類型（R41，D-082）在 `src/taskKinds.ts`，網頁與 Worker 共用：四種類型與中文名稱、`kindOf`（沒有或不認得的值視為固定班次）、依類型加總出席（`addPresent`：值勤次數與服務時數、增能課程次數與訓練時數、活動次數）與一行文字（`totalsLine`）。出勤 API 標出席時在同一個交易讀任務，活動的時數存 null；我的班表、名冊、LINE、報表同步與年度封存都用同一套加總。
+
+系統設定與資料報表的每個部分用 `src/Fold.tsx` 折疊（R41）：收合時不畫出內容，所以那一部分的資料要打開才讀；標題旁的提示（門禁、未處理問題回報、雲端硬碟要重新連線、備份需要處理、年度封存未完成）來自頁面本來就讀的網站設定、問題回報筆數與 `GET /api/admin/backup/status`（R41 加 driveStatus、archive）。
 
 效能（R23，D-061、D-062）：存取權杖與公開資料（網站設定、對外公告）經 Workers KV（綁定 `VFS_CACHE`）快取，讀取順序為 Worker 記憶體 → KV → Firestore／Google，KV 失敗時直接查原來源；權限、名額、班表不快取。網頁端 `src/dataCache.ts` 把看過的資料留在當下網頁的記憶體，回到分頁立即顯示並在背景更新，登出或換人時清除；頁面從背景切回時，資料超過該畫面時效（至少 60 秒）才重新載入，選單「任務管理」的待確認數字最多 5 分鐘重新載入一次（R34，D-075）。

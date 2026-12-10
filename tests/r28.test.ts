@@ -292,8 +292,9 @@ const MINE = [[NOW - 10 * DAY, 3], [NOW - 5 * DAY, 2.5]].filter(([at]) => YEAR_O
 const MINE_COUNT = MINE.length, MINE_HOURS = MINE.reduce((t, [, h]) => t + h, 0);
 const hoursWord = (h: number) => h + " 小時";
 check("我的時數: this year's totals as in 服務紀錄 (2 times, 5.5 hours), recent list with 待確認 and 缺席 (R38: the site's word); R40: note about earlier years",
-  m?.altText === "我的時數：" + THIS_YEAR + "年出席 " + MINE_COUNT + " 次，" + hoursWord(MINE_HOURS) && T(m).includes(THIS_YEAR + "年出席 " + MINE_COUNT + " 次") &&
-  T(m).includes("服務時數 " + hoursWord(MINE_HOURS)) && (YEAR_OF(NOW - 3 * DAY) !== THIS_YEAR || T(m).includes("待確認")) &&
+  // R41 (D-082): three lines (值勤, 增能課程, 活動)
+  m?.altText === "我的時數：" + THIS_YEAR + "年值勤 " + MINE_COUNT + " 次，" + hoursWord(MINE_HOURS) && T(m).includes(THIS_YEAR + "年") &&
+  T(m).includes("值勤 " + MINE_COUNT + " 次・服務時數 " + hoursWord(MINE_HOURS)) && T(m).includes("增能課程 0 次") && T(m).includes("活動 0 次") && (YEAR_OF(NOW - 3 * DAY) !== THIS_YEAR || T(m).includes("待確認")) &&
   (YEAR_OF(NOW - 2 * DAY) !== THIS_YEAR || T(m).includes("缺席")) && (YEAR_OF(NOW - 10 * DAY) !== THIS_YEAR || T(m).includes("出席 3 小時")) && T(m).includes(ORIGIN + "/#mine") &&
   T(m).includes("歷年紀錄請到網站查看"), m?.altText);
 check("/hours alias; no records yet", (await say(user(LVOL), "/Hours"))?.altText.startsWith("我的時數") && T(await say(user(LSUPER), "/hours")).includes(THIS_YEAR + "年還沒有服務紀錄"));
@@ -337,9 +338,10 @@ check("/查志工 with two matches -> short list and a button for each (by numbe
   picks.includes("/查志工 V010") && picks.includes("/查志工 V011") && labelsOk(m), picks);
 fetches = 0;
 m = keep(await say(user(LADMIN), "/查 V010"));
-check("/查 <number> -> one volunteer: this year's totals as in the roster (R40), upcoming shifts, button to #roster", T(m).includes("陳小明") && T(m).includes(THIS_YEAR + "年出席 " + MINE_COUNT + " 次・" + hoursWord(MINE_HOURS)) &&
+check("/查 <number> -> one volunteer: this year's totals as in the roster (R40), upcoming shifts, button to #roster", T(m).includes("陳小明") && (MINE_COUNT ? T(m).includes(THIS_YEAR + "年 值勤 " + MINE_COUNT + " 次・" + MINE_HOURS + " 小時") : T(m).includes(THIS_YEAR + "年 還沒有出席紀錄")) &&
   T(m).includes("環境教育") && T(m).includes("已登記") && T(m).includes(ORIGIN + "/#roster") && fetches <= 15, { text: T(m).slice(0, 1500), fetches });
-check("/查志工 with a full-width space and part of the name", T(keep(await say(user(LADMIN), "/查志工　小明"))).includes(THIS_YEAR + "年出席 " + MINE_COUNT + " 次"));
+const fw = keep(await say(user(LADMIN), "/查志工　小明"));
+check("/查志工 with a full-width space and part of the name", T(fw).includes("陳小明") && T(fw).includes(THIS_YEAR + "年 "));
 m = keep(await say(user(LADMIN), "/查志工 測試志工"));
 check("/查志工 with 7 matches -> 5 shown + '還有 2 位', at most 13 quick replies", T(m).includes("還有 2 位符合") && (T(m).match(/測試志工\d/g) ?? []).length >= 5 && labelsOk(m));
 check("/查志工 no match / no name", T(await say(user(LADMIN), "/查志工 張三")).includes("找不到符合「張三」") && T(await say(user(LADMIN), "/查志工")).includes("請在指令後面加上姓名"));

@@ -333,8 +333,10 @@ check("sync -> 200, spreadsheet created in the 報表 folder", r.status === 200 
   driveFiles.get(first)?.mimeType === "application/vnd.google-apps.spreadsheet" && driveFiles.get(first)?.name === "Volunteer Flow Sync 資料", { r, googleLog });
 check("six tabs, default sheet removed, headers frozen", book().map(s => s.title).join() === "說明,志工名冊,登記紀錄,服務時數,任務班次,照片上傳" &&
   tab("志工名冊").frozen === 1 && tab("說明").frozen === 0, book().map(s => s.title));
-check("志工名冊 rows: header + 3, totals", tab("志工名冊").values.length === 4 && tab("志工名冊").values[0][0] === "姓名" &&
-  JSON.stringify(tab("志工名冊").values.find(v => v[0] === "王曉華")) === JSON.stringify(["王曉華", "V002", "小華", "啟用中", "2026-12-03", tab("志工名冊").values.find(v => v[0] === "王曉華")![5], 1, 2.5]) &&
+// R41 (D-082): 值勤 totals in the same columns, 增能課程 and 活動 added at the end
+check("志工名冊 rows: header + 3, totals", tab("志工名冊").values.length === 4 && tab("志工名冊").values[0][0] === "姓名" && tab("志工名冊").values[0][6] === "值勤出席次數" &&
+  tab("志工名冊").values[0][10] === "活動次數" &&
+  JSON.stringify(tab("志工名冊").values.find(v => v[0] === "王曉華")) === JSON.stringify(["王曉華", "V002", "小華", "啟用中", "2026-12-03", tab("志工名冊").values.find(v => v[0] === "王曉華")![5], 1, 2.5, 0, 0, 0]) &&
   tab("志工名冊").values.find(v => v[0] === "'=SUM(1,2)")![1] === "1111", tab("志工名冊").values);
 check("formula injection neutralised (names starting with = + - @)", tab("志工名冊").values.some(v => v[0] === "'=SUM(1,2)") && tab("志工名冊").values.some(v => v[2] === "'=HYPERLINK(\"x\")") &&
   !JSON.stringify(book().map(s => s.values)).match(/"[=+]/), tab("志工名冊").values);
@@ -343,7 +345,7 @@ check("登記紀錄: 5 registrations, Taipei date/time, month as text, attendanc
   regRows[1][2] === "'2026-11" && regRows[1][3] === "'+淨灘" && regRows.some(v => v[8] === "王曉華" && v[13] === "缺席" && v[14] === "") &&
   !regRows.some(v => v[8] === "王小華") /* R25: the renamed volunteer shows the current roster name */ &&
   regRows.some(v => v[10] === "候補" && v[13] === "") && regRows.some(v => v[10] === "已取消" && v[14] === "") && regRows.some(v => v[6] === 4 && v[14] === 2.5 && v[7] === "北海岸"), regRows);
-check("服務時數: per month per volunteer, present & active only", JSON.stringify(tab("服務時數").values.slice(1)) === JSON.stringify([["'2026-11", "'=SUM(1,2)", "'=HYPERLINK(\"x\")", 1, 3], ["'2026-12", "王曉華", "小華", 1, 2.5]]), tab("服務時數").values);
+check("服務時數: per month per volunteer, present & active only", JSON.stringify(tab("服務時數").values.slice(1)) === JSON.stringify([["'2026-11", "'=SUM(1,2)", "'=HYPERLINK(\"x\")", 1, 3, 0, 0, 0], ["'2026-12", "王曉華", "小華", 1, 2.5, 0, 0, 0]]), tab("服務時數").values);
 check("照片上傳: completed uploads only, name/code/size MB, formula-safe", JSON.stringify(tab("照片上傳").values.slice(1).map(v => v.slice(0, 7))) ===
   JSON.stringify([["2026-11-20", "'=IMG_1_V002.jpg", "'=IMG_1.jpg", "照片", 2.5, "王曉華", "V002"]]), tab("照片上傳").values);
 check("任務班次: 3 shifts incl. cancelled", tab("任務班次").values.length === 4 && tab("任務班次").values[3][10] === "已取消" && tab("任務班次").values[2][5] === 4);

@@ -51,7 +51,8 @@ function durationsOf(shift: Values): { min: number; max: number | "" } {
 }
 
 const TASK_STATUS: Record<string, string> = { draft: "草稿", published: "已發布", closed: "已關閉封存" };
-const KIND: Record<string, string> = { fixed: "固定班次", flexible: "彈性時段" };
+// R41 (D-082): two more task types
+const KIND: Record<string, string> = { fixed: "固定班次", flexible: "彈性時段", training: "增能課程", event: "活動" };
 const SHIFT_STATUS: Record<string, string> = { open: "開放登記", closed: "停止登記", cancelled: "已取消" };
 const REG_STATUS: Record<string, string> = { active: "已登記", waitlisted: "候補", cancelled: "已取消" };
 
@@ -100,12 +101,14 @@ const REPORT_TABS = [
   { title: "任務班次", sheetId: 105, frozen: true },
   { title: "照片上傳", sheetId: 106, frozen: true },
 ];
-const VOLUNTEER_HEADER: Cell[] = ["姓名", "識別碼", "LINE 名稱", "狀態", "核准日期", "最近登入", "累計出席次數", "累計服務時數"];
+// R41 (D-082): the two totals are 值勤 (duty) only, as before courses and events existed; the new totals are added at the
+// end so existing formulas keep working
+const VOLUNTEER_HEADER: Cell[] = ["姓名", "識別碼", "LINE 名稱", "狀態", "核准日期", "最近登入", "值勤出席次數", "值勤服務時數", "增能課程次數", "訓練時數", "活動次數"];
 const REG_HEADER: Cell[] = [
   "班次日期", "開始時間", "月份", "任務", "任務狀態", "時間長度（小時）", "時間長度上限（小時）", "地點",
   "志工姓名", "LINE 名稱", "登記狀態", "來源", "登記時間", "出勤", "服務時數", "任務類型", "志工選的開始時間",
 ];
-const HOURS_HEADER: Cell[] = ["月份", "志工姓名", "LINE 名稱", "出席次數", "服務時數"];
+const HOURS_HEADER: Cell[] = ["月份", "志工姓名", "LINE 名稱", "值勤出席次數", "服務時數", "增能課程次數", "訓練時數", "活動次數"];
 const SHIFT_HEADER: Cell[] = [
   "班次日期", "開始時間", "任務", "任務狀態", "時間長度（小時）", "時間長度上限（小時）", "地點", "名額", "已登記", "候補", "班次狀態",
   "任務類型", "結束時間", "任務合計名額", "超額人數",
@@ -122,8 +125,9 @@ type ReportState = {
   volunteers: Record<string, Values>;
   /** LINE ID -> LINE name and last login (users), for volunteers and anyone met in the sign-ups */
   users: Record<string, [string, string]>;
-  totals: Record<string, [number, number]>;
-  monthly: Record<string, { month: string; sub: string; name: string; count: number; hours: number }>;
+  /** R41: [值勤次數, 服務時數, 課程次數, 訓練時數, 活動次數] */
+  totals: Record<string, [number, number, number, number, number]>;
+  monthly: Record<string, { month: string; sub: string; name: string; count: number; hours: number; trainingCount?: number; trainingHours?: number; eventCount?: number }>;
   counts: { volunteers: number; registrations: number; shifts: number; photos: number };
 };
 
@@ -227,7 +231,9 @@ async function reportShiftStep(ctx: FirestoreContext, state: ReportState): Promi
       const active = reg.status === "active";
       const started = (ms(shift.startAt) ?? Infinity) <= nowMs;
       const present = active && reg.attendance === "present";
-      const hours = present && typeof reg.serviceHours === "number" ? reg.serviceHours : "";
+      const kind = str(task.kind);
+      // R41: an event (活動) has no hours
+      const hours = present && kind !== "event" && typeof reg.serviceHours === "number" ? reg.serviceHours : "";
       const attendance = !active || !started || shift.status === "cancelled" ? "" : present ? "出席" : reg.attendance === "absent" ? "缺席" : "未確認";
       // R25: the current name from the roster (a name changed later shows everywhere); the name saved at sign-up otherwise
       const realName = safeText(state.volunteers[sub]?.realName) || safeText(reg.realName);
@@ -240,11 +246,19 @@ async function reportShiftStep(ctx: FirestoreContext, state: ReportState): Promi
       ]);
       if (present) {
         const h = typeof hours === "number" ? hours : 0;
-        const total = next.totals[sub] ?? [0, 0];
-        next.totals[sub] = [total[0] + 1, total[1] + h];
+        const t = next.totals[sub] ?? [0, 0, 0, 0, 0];
         const key = when.month + "|" + sub;
         const m = next.monthly[key] ?? { month: when.month, sub, name: safeText(state.volunteers[sub]?.realName) || realName, count: 0, hours: 0 };
-        next.monthly[key] = { ...m, count: m.count + 1, hours: m.hours + h };
+        if (kind === "event") {
+          next.totals[sub] = [t[0], t[1], t[2], t[3], (t[4] ?? 0) + 1];
+          next.monthly[key] = { ...m, eventCount: (m.eventCount ?? 0) + 1 };
+        } else if (kind === "training") {
+          next.totals[sub] = [t[0], t[1], (t[2] ?? 0) + 1, (t[3] ?? 0) + h, t[4] ?? 0];
+          next.monthly[key] = { ...m, trainingCount: (m.trainingCount ?? 0) + 1, trainingHours: (m.trainingHours ?? 0) + h };
+        } else {
+          next.totals[sub] = [t[0] + 1, t[1] + h, t[2] ?? 0, t[3] ?? 0, t[4] ?? 0];
+          next.monthly[key] = { ...m, count: m.count + 1, hours: m.hours + h };
+        }
       }
     }
   }
@@ -287,10 +301,11 @@ async function reportSummary(env: Env, ctx: FirestoreContext, state: ReportState
     .map(([id, v]) => [
       safeText(v.realName), safeText(str(v.volunteerCode) || id.slice(-4).toUpperCase()), lineName(id), v.status === "suspended" ? "已停權" : "啟用中", taipei(v.approvedAt).date,
       taipei(state.users[id]?.[1] || null).dateTime, state.totals[id]?.[0] ?? 0, state.totals[id]?.[1] ?? 0,
+      state.totals[id]?.[2] ?? 0, state.totals[id]?.[3] ?? 0, state.totals[id]?.[4] ?? 0,
     ]);
   const hourRows: Cell[][] = Object.values(state.monthly)
     .sort((a, b) => a.month.localeCompare(b.month) || a.name.localeCompare(b.name, "zh-Hant"))
-    .map((m) => [m.month, m.name, lineName(m.sub), m.count, m.hours]);
+    .map((m) => [m.month, m.name, lineName(m.sub), m.count, m.hours, m.trainingCount ?? 0, m.trainingHours ?? 0, m.eventCount ?? 0]);
   const now = new Date();
   const synced = taipei(now.toISOString()).dateTime;
   const token = await getDriveAccessToken(env, ctx);
@@ -302,6 +317,7 @@ async function reportSummary(env: Env, ctx: FirestoreContext, state: ReportState
       ["「志工名冊」「登記紀錄」「服務時數」「任務班次」「照片上傳」和本分頁，每次同步都會整個覆寫，請不要在這些分頁手動修改。"],
       ["要做報表，請另外新增分頁，用公式或樞紐分析表引用上面的分頁；你自己新增的分頁不會被覆寫。"],
       ["服務時數只計算管理員標記「出席」的登記；日期與時間都是台灣時間。"],
+      ["任務類型是「增能課程」的出席記為訓練時數，「活動」只記次數，都不算進服務時數；「值勤出席次數」「值勤服務時數」只算固定班次與彈性時段。"],
     ] },
     { title: "志工名冊", rows: [VOLUNTEER_HEADER] },
     { title: "服務時數", rows: [HOURS_HEADER] },

@@ -10,18 +10,19 @@ import { runSteps } from "./steps";
 // steps (steps.ts) and can be continued later (e.g. the next day when the daily quota ran out). Every admin can read
 // the summary of an archived year (one document per year).
 
-type Counts = { tasks: number; shifts: number; registrations: number; present: number; hours: number; people: number; photos: number; photoDays: number; auditLogs: number };
+// R41 (D-082): present = every attendance; hours = service hours (值勤); trainingHours = 增能課程; events = 活動 attended
+type Counts = { tasks: number; shifts: number; registrations: number; present: number; hours: number; trainingHours?: number; events?: number; people: number; photos: number; photoDays: number; auditLogs: number };
 type Job = {
   id: string; year: string; phase: string; label: string; expired: boolean; second: boolean; counts: Counts;
   problems: string[]; problemCount: number; files: { jsonUrl: string; jsonName: string; sheetUrl: string } | null;
   deleteLabel: string | null; deleted: Record<string, number> | null; startedAt: string; builtAt: string | null;
 };
 type YearItem = {
-  year: string; status: "done" | "archiving"; tasks: number; shifts: number; present: number; hours: number; people: number; photos: number; auditLogs: number;
+  year: string; status: "done" | "archiving"; tasks: number; shifts: number; present: number; hours: number; trainingHours?: number; events?: number; people: number; photos: number; auditLogs: number;
   jsonUrl: string | null; sheetUrl: string | null; archivedAt: string | null; doneAt: string | null;
 };
 type Status = { currentYear: string; years: YearItem[]; candidates?: string[]; job?: Job | null };
-type TaskSummary = { title: string; location: string; first: string; last: string; shifts: number; people: number; times: number; hours: number; attendees: Array<[string, number, number]> };
+type TaskSummary = { title: string; kind?: string; location: string; first: string; last: string; shifts: number; people: number; times: number; hours: number; attendees: Array<[string, number, number]> };
 type Summary = { year: string; status: string; jsonUrl: string; sheetUrl: string; summary: { counts: Counts; tasks: TaskSummary[]; photoDays: Array<[string, number, string]> } };
 
 const BUILD_PHASES = new Set(["shifts", "tasks", "cross", "regs", "photos", "photoDays", "audit", "json", "sheet", "records"]);
@@ -32,7 +33,8 @@ function CountList({ counts }: { counts: Counts }) {
   return (
     <dl className="facts">
       <dt>任務／班次</dt><dd>{counts.tasks} 個任務・{counts.shifts} 個班次</dd>
-      <dt>服務紀錄</dt><dd>{counts.people} 位志工・出席 {counts.present} 人次・共 {counts.hours} 小時</dd>
+      <dt>出席</dt><dd>{counts.people} 位志工・共 {counts.present} 人次</dd>
+      <dt>時數</dt><dd>服務 {counts.hours} 小時・訓練 {counts.trainingHours ?? 0} 小時・活動出席 {counts.events ?? 0} 人次</dd>
       <dt>照片上傳紀錄</dt><dd>{counts.photos} 個檔案（{counts.photoDays} 個活動日期；檔案本身留在雲端硬碟）</dd>
       <dt>操作紀錄</dt><dd>{counts.auditLogs} 筆</dd>
     </dl>
@@ -56,8 +58,8 @@ function YearSummary({ year }: { year: string }) {
           {tasks.map((t, i) => (
             <li key={t.title + t.first + i}>
               <button className="history-year" type="button" aria-expanded={openTask === i} onClick={() => setOpenTask(openTask === i ? -1 : i)}>
-                <strong>{t.title}</strong>
-                <span>{slash(t.first)}{t.last !== t.first ? "～" + slash(t.last) : ""}{t.location ? "・" + t.location : ""}・{t.shifts} 班・{t.people} 人・{t.hours} 小時</span>
+                <strong>{t.title}{t.kind && t.kind !== "固定班次" && t.kind !== "彈性時段" ? <span className="tag tag-inline">{t.kind}</span> : null}</strong>
+                <span>{slash(t.first)}{t.last !== t.first ? "～" + slash(t.last) : ""}{t.location ? "・" + t.location : ""}・{t.shifts} 班・{t.people} 人・{t.kind === "活動" ? `${t.times} 人次` : `${t.hours} 小時`}</span>
                 <span aria-hidden="true">{openTask === i ? "▴" : "▸"}</span>
               </button>
               {openTask === i ? (
@@ -66,7 +68,7 @@ function YearSummary({ year }: { year: string }) {
                     {t.attendees.map(([name, count, hours], j) => (
                       <div className="record-row" key={name + j}>
                         <span className="record-main"><strong>{name}</strong></span>
-                        <StatusChip tone="green">{count} 次・{hours} 小時</StatusChip>
+                        <StatusChip tone="green">{t.kind === "活動" ? `${count} 次` : `${count} 次・${hours} 小時`}</StatusChip>
                       </div>
                     ))}
                   </div>
@@ -90,7 +92,11 @@ function YearSummary({ year }: { year: string }) {
   );
 }
 
-export default function ArchivePanel({ csrfToken, superAdmin }: { csrfToken: string; superAdmin: boolean }) {
+export default function ArchivePanel({ csrfToken, superAdmin, inFold = false, onChanged = () => {} }: {
+  csrfToken: string; superAdmin: boolean; inFold?: boolean;
+  /** R41: after a step that changes what the fold's title says (the page asks /api/admin/backup/status again) */
+  onChanged?: () => void;
+}) {
   const [status, setStatus] = useState<Status | null>(null);
   const [year, setYear] = useState("");
   const [running, setRunning] = useState("");
@@ -138,6 +144,7 @@ export default function ArchivePanel({ csrfToken, superAdmin }: { csrfToken: str
     } finally {
       setRunning("");
       await load();
+      onChanged();
     }
   }
 
@@ -154,6 +161,7 @@ export default function ArchivePanel({ csrfToken, superAdmin }: { csrfToken: str
     } finally {
       setRunning("");
       await load();
+      onChanged();
     }
   }
 
@@ -168,6 +176,7 @@ export default function ArchivePanel({ csrfToken, superAdmin }: { csrfToken: str
     } finally {
       setRunning("");
       await load();
+      onChanged();
     }
   }
 
@@ -180,6 +189,7 @@ export default function ArchivePanel({ csrfToken, superAdmin }: { csrfToken: str
       fb.error("archive", errorOf(caught));
     } finally {
       await load();
+      onChanged();
     }
   }
 
@@ -187,10 +197,12 @@ export default function ArchivePanel({ csrfToken, superAdmin }: { csrfToken: str
   const building = job && BUILD_PHASES.has(job.phase) && !job.expired;
   return (
     <article className="card" id="annual-archive">
-      <div className="card-head">
-        <strong className="card-title-lg">年度封存</strong>
-        {superAdmin ? <StatusChip tone="blue">只有超級管理員可以封存</StatusChip> : null}
-      </div>
+      {inFold && !superAdmin ? null : (
+        <div className="card-head">
+          {inFold ? null : <strong className="card-title-lg">年度封存</strong>}
+          {superAdmin ? <StatusChip tone="blue">只有超級管理員可以封存</StatusChip> : null}
+        </div>
+      )}
       <p className="hint">每年 1 月把前一年（1 月 1 日到 12 月 31 日，依班次開始時間）的服務紀錄整理成封存檔，放到雲端硬碟「年度封存」資料夾，再從網站刪除那一年的任務、班次、登記、照片上傳紀錄和操作紀錄，讓網站一直維持在免費用量內。照片檔案留在雲端硬碟；志工在「{tabName("mine")}」→「歷年服務紀錄」看得到自己每一年的紀錄。</p>
 
       {superAdmin && status ? (
@@ -255,7 +267,7 @@ export default function ArchivePanel({ csrfToken, superAdmin }: { csrfToken: str
             <li key={item.year}>
               <button className="history-year" type="button" aria-expanded={openYear === item.year} onClick={() => setOpenYear(openYear === item.year ? "" : item.year)}>
                 <strong>{item.year} 年</strong>
-                <span>{item.tasks} 個任務・{item.people} 位志工・出席 {item.present} 人次・{item.hours} 小時・照片 {item.photos} 個</span>
+                <span>{item.tasks} 個任務・{item.people} 位志工・服務 {item.hours} 小時・訓練 {item.trainingHours ?? 0} 小時・活動 {item.events ?? 0} 人次・照片 {item.photos} 個</span>
                 {item.status === "done" ? <StatusChip tone="green">已封存</StatusChip> : <StatusChip tone="amber">封存中</StatusChip>}
               </button>
               {openYear === item.year ? (

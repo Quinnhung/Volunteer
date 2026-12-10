@@ -6,6 +6,7 @@ import type { BatchPayload } from "./BatchShiftForm";
 import { Feedback, Refreshing, StatusChip, useFeedback } from "./Feedback";
 import LinePromo from "./LinePromo";
 import type { PromoOption } from "./LinePromo";
+import { KIND_LABEL, kindOf, type TaskKind } from "./taskKinds";
 import ShiftForm from "./ShiftForm";
 import type { ShiftPayload } from "./ShiftForm";
 import TaskAttention from "./TaskAttention";
@@ -40,14 +41,14 @@ type Task = {
   // R19
   shiftCount: number; firstShiftAt: string | null; lastShiftEndAt: string | null; ended: boolean; pendingAttendance: number | null;
   // R20: flexible-time tasks
-  kind?: "fixed" | "flexible"; totalCapacity?: number | null; minHours?: number | null; maxHours?: number | null; activeTotal?: number | null;
+  kind?: TaskKind; totalCapacity?: number | null; minHours?: number | null; maxHours?: number | null; activeTotal?: number | null;
   // R23: the first shifts of the task (complete = all of them), shown at once when the task is expanded
   shiftPreview?: { items: AdminShift[]; complete: boolean } | null;
   // R31: 合計超 N (flexible tasks) and the number of shifts over their places
   totalOver?: number; overShifts?: number;
 };
-type KindFilter = "all" | "fixed" | "flexible";
-type TaskForm = { title: string; description: string; location: string; kind: "fixed" | "flexible"; totalCapacity: string; minHours: number; maxHours: number };
+type KindFilter = "all" | TaskKind;
+type TaskForm = { title: string; description: string; location: string; kind: TaskKind; totalCapacity: string; minHours: number; maxHours: number };
 const EMPTY_TASK: TaskForm = { title: "", description: "", location: "", kind: "fixed", totalCapacity: "10", minHours: 1, maxHours: 3 };
 const HOUR_LIST = Array.from({ length: 8 }, (_, i) => i + 1);
 const isFlexible = (task: Task) => task.kind === "flexible";
@@ -304,7 +305,7 @@ export default function AdminTasks({ csrfToken, superAdmin = false }: { csrfToke
   function openEdit(task: Task) {
     if (toggleForm(task, "edit")) return;
     setTaskEdit({
-      title: task.title, description: task.description, location: task.location, kind: isFlexible(task) ? "flexible" : "fixed",
+      title: task.title, description: task.description, location: task.location, kind: kindOf(task.kind),
       totalCapacity: String(task.totalCapacity ?? 10), minHours: task.minHours ?? 1, maxHours: task.maxHours ?? 3,
     });
     setOpenForm({ taskId: task.id, kind: "edit" });
@@ -476,7 +477,7 @@ export default function AdminTasks({ csrfToken, superAdmin = false }: { csrfToke
     if (!task.firstShiftAt || !task.lastShiftEndAt) return false;
     return (toMs === null || Date.parse(task.firstShiftAt) < toMs) && (fromMs === null || Date.parse(task.lastShiftEndAt) > fromMs);
   };
-  const kindOk = (task: Task) => kindFilter === "all" || (kindFilter === "flexible") === isFlexible(task);
+  const kindOk = (task: Task) => kindFilter === "all" || kindFilter === kindOf(task.kind);
   const filtered = (status: StatusFilter) => tasks.filter(task => matchesStatus(task, status) && kindOk(task) && inRange(task) && (!keyword || task.title.toLowerCase().includes(keyword)));
   const shown = filtered(statusFilter)
     .sort((a, b) => TASK_ORDER[a.status] - TASK_ORDER[b.status] || Number(a.ended) - Number(b.ended) || (Date.parse(b.createdAt ?? "") || 0) - (Date.parse(a.createdAt ?? "") || 0));
@@ -489,7 +490,7 @@ export default function AdminTasks({ csrfToken, superAdmin = false }: { csrfToke
       <BackfillTool csrfToken={csrfToken} onAdded={() => void loadTasks()} />
       <TaskAttention attention={tasksData.data?.attention} ctl={ctl} afterChange={afterAttentionChange} />
       <div className="toolbar">
-        <p className="section-intro">先建立任務（固定班次或彈性時段），再新增班次或時段（可一次建立多個日期）；按「發布」後志工才看得到。按「展開」可看名單、標出勤、代排、編輯與複製。</p>
+        <p className="section-intro">先建立任務（固定班次、彈性時段、增能課程或活動），再新增班次或時段（可一次建立多個日期）；按「發布」後志工才看得到。按「展開」可看名單、標出勤、代排、編輯與複製。</p>
         <div className="actions">
           <button className="btn" type="button" disabled={busy} onClick={openMultiPromo}>{multiPromo ? "收起 LINE 宣傳" : "LINE 宣傳（多個任務）"}</button>
           {finished.length > 0 ? <button className="btn" type="button" disabled={busy} onClick={() => archiveFinished(finished)}>一鍵封存已完成的任務（{finished.length}）</button> : null}
@@ -506,6 +507,11 @@ export default function AdminTasks({ csrfToken, superAdmin = false }: { csrfToke
               <span><strong>固定班次</strong>：每個班次有固定的開始時間與名額，例如 14:00～17:00 4 位。</span></label>
             <label className="check"><input type="radio" name="new-task-kind" checked={newTask.kind === "flexible"} onChange={() => setNewTask({ ...newTask, kind: "flexible" })} />
               <span><strong>彈性時段</strong>：整個任務設合計名額，志工在時段內（例如 08:30～12:00）自選開始時間，值勤時數為一個區間。</span></label>
+            {/* R41 (D-082): courses and events, set like 固定班次 (several sessions are several shifts) */}
+            <label className="check"><input type="radio" name="new-task-kind" checked={newTask.kind === "training"} onChange={() => setNewTask({ ...newTask, kind: "training" })} />
+              <span><strong>增能課程</strong>：固定的開始與結束時間（分梯次就建多個班次），出席記為<strong>訓練時數</strong>，不算服務時數。</span></label>
+            <label className="check"><input type="radio" name="new-task-kind" checked={newTask.kind === "event"} onChange={() => setNewTask({ ...newTask, kind: "event" })} />
+              <span><strong>活動</strong>：非值勤的活動（例如聚會、說明會），固定的開始與結束時間；要點名，出席只記次數，<strong>不記時數</strong>。</span></label>
           </fieldset>
           <label className="field">任務名稱
             <input className="input" maxLength={60} value={newTask.title} onChange={event => setNewTask({ ...newTask, title: event.target.value })} />
@@ -552,7 +558,8 @@ export default function AdminTasks({ csrfToken, superAdmin = false }: { csrfToke
         <div className="filter-fields">
           <label className="field field-inline">類型
             <select className="input" value={kindFilter} onChange={event => setKindFilter(event.target.value as KindFilter)}>
-              <option value="all">全部類型</option><option value="fixed">固定班次</option><option value="flexible">彈性時段</option>
+              <option value="all">全部類型</option>
+              {(["fixed", "flexible", "training", "event"] as const).map(kind => <option key={kind} value={kind}>{KIND_LABEL[kind]}</option>)}
             </select>
           </label>
           <label className="field field-inline">從<input className="input" type="date" value={dateFrom} onChange={event => setDateFrom(event.target.value)} /></label>
@@ -582,7 +589,7 @@ export default function AdminTasks({ csrfToken, superAdmin = false }: { csrfToke
                 {(task.pendingAttendance ?? 0) > 0 ? <StatusChip tone="amber">待確認出勤 {task.pendingAttendance} 人</StatusChip> : null}
                 {(task.totalOver ?? 0) > 0 ? <StatusChip tone="red">合計超 {task.totalOver}</StatusChip> : null}
                 {!isFlexible(task) && (task.overShifts ?? 0) > 0 ? <StatusChip tone="red">{task.overShifts} 班超額</StatusChip> : null}
-                {isFlexible(task) ? <StatusChip tone="blue">彈性時段</StatusChip> : null}
+                {kindOf(task.kind) !== "fixed" ? <StatusChip tone="blue">{KIND_LABEL[kindOf(task.kind)]}</StatusChip> : null}
                 <StatusChip tone={TASK_TONE[task.status]}>{TASK_STATUS[task.status]}</StatusChip>
               </span>
             </div>
