@@ -9,6 +9,7 @@ import { handleAnnouncementRequest } from "./announcements";
 import { handleIssueRequest } from "./issues";
 import { handleSheetsRequest } from "./sheets";
 import { handleBackupRequest, runAutoBackupStep } from "./backup";
+import { handleBackfillRequest } from "./backfill";
 import { handleSiteSettingsRequest } from "./siteSettings";
 import { handleLineBotRequest } from "./line-bot";
 import { INVITE_TOKEN, decideLogin, handleInviteRequest, inviteHash, inviteTokenValid, loginPaths } from "./invites";
@@ -528,6 +529,11 @@ async function route(request: Request, env: Env, url: URL, exec?: ScheduledConte
   if (url.pathname.startsWith("/api/admin/reports/")) {
     const sheetsResponse = await handleSheetsRequest(request, env, url);
     if (sheetsResponse) return sheetsResponse;
+  }
+  // R39: 補登服務紀錄 (pasted from a spreadsheet; off unless a super admin turns it on)
+  if (url.pathname === "/api/admin/backfill" || url.pathname.startsWith("/api/admin/backfill/")) {
+    const backfillResponse = await handleBackfillRequest(request, env, url);
+    if (backfillResponse) return backfillResponse;
   }
 
   // R32: invitation links (admins) and checking a link (public)

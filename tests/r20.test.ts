@@ -289,7 +289,8 @@ check("min hours longer than a slot -> SLOT_TOO_SHORT", await errOf(post(ADM, `/
 // task list and copy
 const tl = (await J(get(ADM, "/api/admin/tasks"))).body.items.find((i: any) => i.id === X);
 check("task list: kind, total, hours, people signed up (all slots)", tl.kind === "flexible" && tl.totalCapacity === 10 && tl.activeTotal === activeNow && typeof tl.minHours === "number", tl);
-const cp = await J(post(ADM, `/api/admin/tasks/${X}/copy`, { startDate: twDate(nowMs + 20 * DAY) }));
+// R39: to 2/1 of next year, so the copied slots stay in one year whatever day the tests run (D-080)
+const cp = await J(post(ADM, `/api/admin/tasks/${X}/copy`, { startDate: (new Date(nowMs + 8 * 3600e3).getUTCFullYear() + 1) + "-02-01" }));
 const copied = store.get("tasks/" + cp.body.id)!.fields;
 const copiedShifts = shiftsOfTask(cp.body.id);
 check("copy keeps kind, total, hours; slots flexible with the same limits and no sign-ups", cp.status === 201 && copied.kind.stringValue === "flexible" && copied.totalCapacity.integerValue === "10" &&

@@ -6,6 +6,7 @@ import { AnnouncementBoard, PublicNews } from "./AnnouncementViews";
 import { IssueReportDialog, IssueReportList } from "./IssueReport";
 import DrivePanel from "./DrivePanel";
 import LineBotPanel from "./LineBotPanel";
+import { BackfillSwitch } from "./BackfillPanel";
 import PhotoUpload from "./PhotoUpload";
 import { Feedback, useFeedback } from "./Feedback";
 import Reports from "./Reports";
@@ -645,6 +646,10 @@ export default function App() {
                     <section className="settings-section">
                       <h2 className="section-title">LINE 機器人</h2>
                       <LineBotPanel csrfToken={account.csrfToken} />
+                    </section>
+                    <section className="settings-section" id="backfill">
+                      <h2 className="section-title">補登服務紀錄</h2>
+                      <BackfillSwitch csrfToken={account.csrfToken} />
                     </section>
                     <section className="settings-section" id="issue-reports">
                       <h2 className="section-title">問題回報{issueCount > 0 ? `（${issueCount} 筆未處理）` : ""}</h2>

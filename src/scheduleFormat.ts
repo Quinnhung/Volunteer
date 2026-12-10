@@ -226,6 +226,13 @@ export const ERROR_TEXT: Record<string, string> = {
   BACKUP_TOO_LARGE: "資料量超過分批備份的上限（或排程時間內讀不完），請聯絡開發者",
   SYNC_JOB_INVALID: "同步已逾時或中斷，請重新同步",
   TOO_MANY_STEPS: "同步步驟太多而停止，請聯絡開發者",
+  // R39
+  TASK_YEAR_MIXED: "同一個任務的班次要在同一個年度（依開始時間，1 月 1 日到 12 月 31 日）。跨年的活動請分成兩個任務。",
+  BACKFILL_DISABLED: "補登服務紀錄目前關閉，請超級管理員到「{tab:system}」開啟",
+  BACKFILL_INVALID: "補登資料的格式不正確，請重新檢查後再匯入",
+  BACKFILL_NOT_STARTED: "有還沒開始的班次，不能補登",
+  BACKFILL_DUPLICATE: "同一個班次有重複的志工，請重新檢查後再匯入",
+  INVALID_SWITCH: "設定不正確，請重新整理後再試",
 };
 
 export function errorText(code: string): string {

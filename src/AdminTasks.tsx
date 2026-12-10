@@ -9,6 +9,7 @@ import type { PromoOption } from "./LinePromo";
 import ShiftForm from "./ShiftForm";
 import type { ShiftPayload } from "./ShiftForm";
 import TaskAttention from "./TaskAttention";
+import { BackfillTool } from "./BackfillPanel";
 import type { Attention } from "./TaskAttention";
 import { addDays, errorOf, errorText, formatDate, formatTime, postJson, taipeiParts, todayTaipei } from "./scheduleFormat";
 import { fetchData, peekData, useData } from "./dataCache";
@@ -485,6 +486,7 @@ export default function AdminTasks({ csrfToken, superAdmin = false }: { csrfToke
 
   return (
     <div className="stack">
+      <BackfillTool csrfToken={csrfToken} onAdded={() => void loadTasks()} />
       <TaskAttention attention={tasksData.data?.attention} ctl={ctl} afterChange={afterAttentionChange} />
       <div className="toolbar">
         <p className="section-intro">先建立任務（固定班次或彈性時段），再新增班次或時段（可一次建立多個日期）；按「發布」後志工才看得到。按「展開」可看名單、標出勤、代排、編輯與複製。</p>
