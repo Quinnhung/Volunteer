@@ -1,11 +1,13 @@
 import type { Env } from "./env";
 import type { FirestoreContext, FsValue } from "./firestore";
-import { commit, fromFields, getDocument, runQuery, toFields } from "./firestore";
+import { FirestoreError, commit, fromFields, getDocument, runQuery, runQueryPage, toFields } from "./firestore";
 import { getFirestoreContext } from "./gcp";
 import { DRIVE_FILES_URL, DRIVE_UPLOAD_URL, DriveFolderError, INTEGRATION_PATH, ensureSubfolder, getDriveAccessToken } from "./drive";
 import { auditWrite, checkWrite, docName, fail, getCaller, json, randomId, readJson } from "./access";
-import type { Cell, Tab } from "./sheets";
-import { ExportError, ensureSpreadsheet, writeTabs } from "./sheets";
+import type { Cell } from "./sheets";
+import { ExportError, appendRows, ensureSpreadsheet, prepareTabs, writeHeaders } from "./sheets";
+import { JobConflict, deleteJobWrite, loadJob, saveJob } from "./batchJobs";
+import { kvGetBytes, kvPutBytes } from "./kv";
 import { privacyOf } from "./siteSettings";
 import { fieldOf } from "../src/siteConfig";
 import { logEntry } from "./requestLog";
@@ -13,14 +15,19 @@ import { logEntry } from "./requestLog";
 // R24 (2026-12-05): system log spreadsheet (for viewing) and JSON backups (for restoring). Super admin only.
 //
 // - GET  /api/admin/backup/status         last automatic and manual backups, backup files, system log spreadsheet
-// - POST /api/admin/backup/sheet          rewrites the "系統紀錄" spreadsheet (summary, 12 months of the audit log,
-//                                         one tab per kind of data) in the "系統紀錄與備份" folder
-// - POST /api/admin/backup/manual/start   starts a manual backup; returns a signed job
-// - POST /api/admin/backup/manual/part    reads one page (up to 1000 documents) of one collection; the browser keeps
-//                                         the signed pages, so no request reads the whole database
-// - POST /api/admin/backup/manual/finish  checks every page signature and that no page is missing, then saves one
-//                                         JSON file
-// - scheduled (wrangler.jsonc crons)      automatic backup every Sunday 03:00 Taiwan time (Saturday 19:00 UTC)
+// - POST /api/admin/backup/sheet/start    R37: starts rewriting the "系統紀錄" spreadsheet (summary, 12 months of the
+//                                         audit log, one tab per kind of data) in the "系統紀錄與備份" folder
+// - POST /api/admin/backup/sheet/step     R37: writes the next part (one page of one kind of data, or of the audit
+//                                         log); the page asks again until it says done
+// - POST /api/admin/backup/manual/start   starts a manual backup
+// - POST /api/admin/backup/manual/step    R37: reads the next part (up to 2 pages of 500 documents) into Workers KV
+// - POST /api/admin/backup/manual/finish  R37: joins the parts and saves one JSON file
+// - scheduled (wrangler.jsonc crons)      R37: automatic backup every Sunday 03:00～04:00 Taiwan time, one step every
+//                                         2 minutes (Saturday 19:00～19:58 UTC); the run after the last part saves it
+//
+// R37 (D-078): nothing reads or writes the whole database in one request any more (the free plan allows 10 ms of CPU
+// and 50 outside calls per request). Where a job has got to is kept in batchJobs (batchJobs.ts). A backup's parts are
+// the exact bytes of the file, kept in Workers KV for 2 hours; the last step only joins them (no JSON is parsed).
 //
 // A backup keeps every field exactly as Firestore stores it ({"integerValue": "3"}, {"timestampValue": "…"}), so a
 // restore can write the documents back unchanged. Each backup is a new file named with its date; automatic and
@@ -29,9 +36,16 @@ import { logEntry } from "./requestLog";
 
 export const STATUS_PATH = "system/backupStatus";
 export const KEEP_FILES = 4;
-export const PAGE_SIZE = 1000;
+export const PAGE_SIZE = 500;
 const JOB_TTL_MS = 60 * 60_000;
-const AUTO_MAX_PAGES = 30; // subrequest budget of one scheduled run on the free plan (50 in total)
+/** R37: one step reads at most 2 pages or about 1.5 MB */
+export const STEP_PAGES = 2;
+const STEP_BYTES = 1_500_000;
+/** R37: a backup has at most 30 parts (the step that saves the file reads them all: outside-call budget) */
+export const MAX_PIECES = 30;
+export const PIECE_TTL_SECONDS = 2 * 3600;
+/** R37: cron "*\/2 19 * * 6" — the run at 19:58 UTC is the last chance to finish this week's backup */
+export const AUTO_LAST_MINUTE = 58;
 const ATTENTION_MS = 8 * 24 * 3600_000;
 const TAIPEI_MS = 8 * 3600_000;
 const SHEET_NAME = "系統紀錄";
@@ -116,40 +130,27 @@ export const ERROR_LABELS: Record<string, string> = {
   DRIVE_REQUEST_FAILED: "雲端硬碟暫時無法連線",
   DRIVE_STORAGE_FULL: "雲端硬碟空間已滿",
   BACKUP_UPLOAD_FAILED: "備份檔上傳失敗",
-  BACKUP_TOO_LARGE: "資料量超過免費方案單次排程的上限",
+  BACKUP_TOO_LARGE: "資料量超過分批備份的上限（或排程時間內讀不完）",
   BACKUP_READ_FAILED: "讀取資料庫失敗",
   BACKUP_FAILED: "備份失敗",
+  // R37
+  BACKUP_STORAGE_UNAVAILABLE: "暫存空間（Workers KV）無法使用",
+  BACKUP_TEMP_MISSING: "暫存的備份資料不完整",
+  BACKUP_INCOMPLETE: "排程時間內沒有完成",
 };
 
 type RawDoc = { id: string; fields: Record<string, FsValue> };
 type Kind = "auto" | "manual";
 type FileInfo = { id: string; name: string; createdAt: string; size: number };
+type Values = ReturnType<typeof fromFields>;
 
 class BackupError extends Error {
   constructor(readonly code: string, readonly status: number) { super(code); }
 }
 
 function str(value: unknown): string { return typeof value === "string" ? value : ""; }
-function b64url(bytes: Uint8Array): string {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
-}
-function fromB64url(value: string): string {
-  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
-  const binary = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
-  return new TextDecoder().decode(Uint8Array.from(binary, (ch) => ch.charCodeAt(0)));
-}
-async function hmac(env: Env, message: string): Promise<string> {
-  const key = await crypto.subtle.importKey("raw", encoder.encode(env.SESSION_HASH_SECRET ?? ""), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  return b64url(new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(message))));
-}
-/** Compares two signatures without stopping at the first different character. */
-function same(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
+function taipeiDate(ms: number): string {
+  return new Date(ms + TAIPEI_MS).toISOString().slice(0, 10);
 }
 function taipeiText(ms: number): string {
   const iso = new Date(ms + TAIPEI_MS).toISOString();
@@ -174,24 +175,7 @@ async function readPage(ctx: FirestoreContext, collection: string, after: string
   const docs = rows.filter((row) => !skip?.has(row.id)).map((row) => ({ id: row.id, fields: row.fields ?? {} }));
   return { docs, last: rows.length ? rows[rows.length - 1].id : after, done: rows.length < PAGE_SIZE };
 }
-function pageText(docs: RawDoc[]): string {
-  return docs.map((doc) => JSON.stringify({ id: doc.id, fields: doc.fields })).join(",");
-}
-
-/** The JSON file: header, counts, then every collection as an array of {id, fields}. */
-function assemble(kind: Kind, now: Date, parts: Map<string, string[]>, counts: Record<string, number>): string {
-  const header = {
-    format: "volunteer-flow-sync-backup",
-    version: 1,
-    kind,
-    createdAt: now.toISOString(),
-    note: "每筆文件的 fields 是 Firestore REST API 的原始格式（數字、時間未轉換），還原時直接寫回同名集合的同一個文件 ID。",
-    counts,
-  };
-  const head = JSON.stringify(header);
-  const body = BACKUP_COLLECTIONS.map((c) => JSON.stringify(c.id) + ":[" + (parts.get(c.id) ?? []).filter(Boolean).join(",") + "]").join(",");
-  return head.slice(0, -1) + ',"collections":{' + body + "}}";
-}
+const NOTE = "每筆文件的 fields 是 Firestore REST API 的原始格式（數字、時間未轉換），還原時直接寫回同名集合的同一個文件 ID。";
 
 // ---------- Drive ----------
 
@@ -213,7 +197,7 @@ async function backupFolder(ctx: FirestoreContext, token: string): Promise<{ fol
   }
 }
 /** Saves the file with a resumable upload (no 5 MB limit), tagged so old backups can be found and deleted. */
-async function uploadBackup(token: string, folderId: string, kind: Kind, name: string, text: string): Promise<FileInfo> {
+async function uploadBackup(token: string, folderId: string, kind: Kind, name: string, body: Blob): Promise<FileInfo> {
   const start = await fetch(DRIVE_UPLOAD_URL + "?uploadType=resumable&fields=id,name,createdTime,size", {
     method: "POST",
     headers: { Authorization: "Bearer " + token, "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Type": "application/json" },
@@ -223,12 +207,12 @@ async function uploadBackup(token: string, folderId: string, kind: Kind, name: s
   if (start.status === 403 && /storageQuotaExceeded/.test(await start.text().catch(() => ""))) throw new BackupError("DRIVE_STORAGE_FULL", 507);
   const location = start.headers.get("Location");
   if (!start.ok || !location) throw new BackupError("BACKUP_UPLOAD_FAILED", 502);
-  const bytes = encoder.encode(text);
-  const put = await fetch(location, { method: "PUT", headers: { "Content-Type": "application/json" }, body: bytes });
+  // R37: the body is a Blob of the stored parts, so the file is never turned into one big string here
+  const put = await fetch(location, { method: "PUT", headers: { "Content-Type": "application/json" }, body });
   if (!put.ok) throw new BackupError("BACKUP_UPLOAD_FAILED", 502);
   const file = await put.json() as { id?: string; name?: string; createdTime?: string; size?: string };
   if (!file.id) throw new BackupError("BACKUP_UPLOAD_FAILED", 502);
-  return { id: file.id, name: file.name ?? name, createdAt: file.createdTime ?? new Date().toISOString(), size: Number(file.size ?? bytes.length) };
+  return { id: file.id, name: file.name ?? name, createdAt: file.createdTime ?? new Date().toISOString(), size: Number(file.size ?? body.size) };
 }
 /** Keeps the newest KEEP_FILES backups of one kind in the folder and deletes the rest. */
 async function prune(token: string, folderId: string, kind: Kind): Promise<FileInfo[] | null> {
@@ -252,6 +236,9 @@ async function prune(token: string, folderId: string, kind: Kind): Promise<FileI
 
 type StatusUpdate = { ok: boolean; error?: string; file?: FileInfo; files?: FileInfo[] | null; by?: string };
 async function recordStatus(ctx: FirestoreContext, kind: Kind, now: Date, update: StatusUpdate): Promise<void> {
+  await commit(ctx, [statusWrite(ctx, kind, now, update)]);
+}
+function statusWrite(ctx: FirestoreContext, kind: Kind, now: Date, update: StatusUpdate): Record<string, unknown> {
   const fields: Record<string, string | boolean | Date | null> = {
     [kind + "At"]: now, [kind + "Ok"]: update.ok, [kind + "Error"]: update.ok ? "" : (update.error ?? "BACKUP_FAILED"),
   };
@@ -261,7 +248,7 @@ async function recordStatus(ctx: FirestoreContext, kind: Kind, now: Date, update
   }
   if (update.files) fields[kind + "Files"] = JSON.stringify(update.files.map((f) => ({ name: f.name, createdAt: f.createdAt, size: f.size })));
   if (update.by) fields[kind + "By"] = update.by;
-  await commit(ctx, [{ update: { name: docName(ctx, STATUS_PATH), fields: toFields(fields) }, updateMask: { fieldPaths: Object.keys(fields) } }]);
+  return { update: { name: docName(ctx, STATUS_PATH), fields: toFields(fields) }, updateMask: { fieldPaths: Object.keys(fields) } };
 }
 function filesOf(value: unknown): Array<{ name: string; createdAt: string; size: number }> {
   try {
@@ -296,7 +283,7 @@ function kindStatus(values: ReturnType<typeof fromFields>, kind: Kind) {
 }
 
 async function statusResponse(ctx: FirestoreContext): Promise<Response> {
-  const [integration, stored] = await Promise.all([getDocument(ctx, INTEGRATION_PATH), getDocument(ctx, STATUS_PATH)]);
+  const [integration, stored, autoJob] = await Promise.all([getDocument(ctx, INTEGRATION_PATH), getDocument(ctx, STATUS_PATH), loadJob<BackupState>(ctx, "backupAuto")]);
   const drive = fromFields(integration.fields);
   const values = fromFields(stored.fields);
   const folder = str(drive.backupFolderId);
@@ -304,152 +291,222 @@ async function statusResponse(ctx: FirestoreContext): Promise<Response> {
     driveConnected: integration.exists && drive.status === "connected" && Boolean(str(drive.folderId)),
     folderUrl: folder ? "https://drive.google.com/drive/folders/" + encodeURIComponent(folder) : null,
     sheet: { url: str(values.sheetUrl) || null, syncedAt: values.sheetSyncedAt ?? null },
-    auto: kindStatus(values, "auto"),
+    // R37: this week's automatic backup is still being read (Sunday 03:00～04:00)
+    auto: { ...kindStatus(values, "auto"), running: Boolean(autoJob && !autoJob.state.result && autoJob.state.key === taipeiDate(Date.now())) },
     manual: kindStatus(values, "manual"),
     attention: needsAttention(values, Date.now()),
     keep: KEEP_FILES,
   });
 }
 
-// ---------- automatic backup ----------
+// ---------- backups in steps (R37) ----------
 
-/** Reads every collection page by page in one run; stops before the free plan's subrequest limit. */
-async function readAll(ctx: FirestoreContext): Promise<{ parts: Map<string, string[]>; counts: Record<string, number> }> {
-  const parts = new Map<string, string[]>();
-  const counts: Record<string, number> = {};
-  let pages = 0;
-  for (const collection of BACKUP_COLLECTIONS) {
-    let after = "";
-    const texts: string[] = [];
-    counts[collection.id] = 0;
-    for (;;) {
-      pages += 1;
-      if (pages > AUTO_MAX_PAGES) throw new BackupError("BACKUP_TOO_LARGE", 507);
-      const page = await readPage(ctx, collection.id, after);
-      texts.push(pageText(page.docs));
-      counts[collection.id] += page.docs.length;
-      if (page.done) break;
-      after = page.last;
-    }
-    parts.set(collection.id, texts);
-  }
-  return { parts, counts };
+/** Where a backup has got to. The parts in KV are the exact bytes of the file between its header and its end. */
+type BackupState = {
+  id: string; kind: Kind; by?: string;
+  /** automatic: the Taiwan date of the Sunday run, so one job per week */
+  key?: string;
+  startedAt: string;
+  /** collection being read (index into BACKUP_COLLECTIONS), the last document ID read in it, whether its "[" and a
+   * first document have been written */
+  c: number; after: string; open: boolean; first: boolean;
+  counts: Record<string, number>;
+  pieces: string[]; bytes: number;
+  /** every collection read */
+  done: boolean;
+  /** automatic: this week's result is recorded */
+  result?: "ok" | "failed";
+};
+
+function newBackupState(kind: Kind, now: Date, by?: string, key?: string): BackupState {
+  return {
+    id: randomId(16), kind, ...(by ? { by } : {}), ...(key ? { key } : {}), startedAt: now.toISOString(),
+    c: 0, after: "", open: false, first: true,
+    counts: Object.fromEntries(BACKUP_COLLECTIONS.map((c) => [c.id, 0])), pieces: [], bytes: 0, done: false,
+  };
 }
 
-/** Weekly automatic backup (scheduled handler). Never throws; the result goes to system/backupStatus. */
-export async function runAutoBackup(env: Env, now = new Date()): Promise<{ ok: boolean; error?: string }> {
+/** Drive must be connected and KV available before a backup starts. */
+async function checkReady(env: Env, ctx: FirestoreContext): Promise<void> {
+  const drive = fromFields((await getDocument(ctx, INTEGRATION_PATH)).fields);
+  if (drive.status !== "connected" || !str(drive.folderId)) {
+    throw new BackupError(drive.status === "reauth_required" ? "DRIVE_REAUTH_REQUIRED" : "DRIVE_NOT_CONNECTED", 409);
+  }
+  if (!env.VFS_CACHE) throw new BackupError("BACKUP_STORAGE_UNAVAILABLE", 503);
+}
+
+/** Reads the next part (at most STEP_PAGES pages) and keeps its bytes in KV. */
+async function readStep(env: Env, ctx: FirestoreContext, state: BackupState): Promise<BackupState> {
+  if (state.done) return state;
+  if (state.pieces.length >= MAX_PIECES) throw new BackupError("BACKUP_TOO_LARGE", 507);
+  const next: BackupState = { ...state, counts: { ...state.counts }, pieces: [...state.pieces] };
+  const out: string[] = [];
+  let size = 0, pages = 0;
+  const emit = (text: string) => { out.push(text); size += text.length; };
+  while (!next.done && pages < STEP_PAGES && size < STEP_BYTES) {
+    const collection = BACKUP_COLLECTIONS[next.c];
+    if (!next.open) {
+      emit((next.c > 0 ? "," : "") + JSON.stringify(collection.id) + ":[");
+      next.open = true;
+      next.first = true;
+    }
+    const page = await readPage(ctx, collection.id, next.after);
+    pages += 1;
+    for (const doc of page.docs) {
+      emit((next.first ? "" : ",") + JSON.stringify({ id: doc.id, fields: doc.fields }));
+      next.first = false;
+    }
+    next.counts[collection.id] = (next.counts[collection.id] ?? 0) + page.docs.length;
+    if (page.done) {
+      emit("]");
+      next.c += 1;
+      next.after = "";
+      next.open = false;
+      if (next.c >= BACKUP_COLLECTIONS.length) next.done = true;
+    } else {
+      next.after = page.last;
+    }
+  }
+  const bytes = encoder.encode(out.join(""));
+  // a random ending: a step that loses the race to save the job leaves its own part behind, never overwrites one
+  const key = "backup:v1:" + state.id + ":" + state.pieces.length + ":" + randomId(8);
+  if (!(await kvPutBytes(env, key, bytes, PIECE_TTL_SECONDS))) throw new BackupError("BACKUP_STORAGE_UNAVAILABLE", 503);
+  next.pieces.push(key);
+  next.bytes += bytes.length;
+  return next;
+}
+
+/** Joins the parts (header + parts + counts) and saves the file; keeps the newest 4 of its kind. */
+async function saveBackupFile(env: Env, ctx: FirestoreContext, state: BackupState): Promise<{ file: FileInfo; files: FileInfo[] | null }> {
+  const pieces = await Promise.all(state.pieces.map((key) => kvGetBytes(env, key)));
+  // a part written moments ago in another Cloudflare location may not be visible yet: try again shortly
+  if (pieces.some((piece) => piece === null)) throw new BackupError("BACKUP_TEMP_MISSING", 503);
+  const head = '{"format":"volunteer-flow-sync-backup","version":1,"kind":' + JSON.stringify(state.kind) +
+    ',"createdAt":' + JSON.stringify(state.startedAt) + ',"note":' + JSON.stringify(NOTE) + ',"collections":{';
+  const tail = '},"counts":' + JSON.stringify(state.counts) + "}";
+  const body = new Blob([head, ...(pieces as ArrayBuffer[]), tail], { type: "application/json" });
+  const token = await driveToken(env, ctx);
+  const { folderId } = await backupFolder(ctx, token);
+  const name = "備份-" + (state.kind === "auto" ? "自動" : "手動") + "-" + fileStamp(new Date(state.startedAt)) + ".json";
+  const file = await uploadBackup(token, folderId, state.kind, name, body);
+  const files = await prune(token, folderId, state.kind);
+  return { file, files };
+}
+
+function cronLog(status: number, started: number, error?: string): void {
+  const line = JSON.stringify(logEntry("CRON", "/cron/backup", status, Date.now() - started, error));
+  if (status >= 500) console.error(line); else console.log(line);
+}
+
+/**
+ * One scheduled run of the weekly automatic backup (cron every 2 minutes, Sunday 03:00～03:58 Taiwan time). The first
+ * run of the day starts this week's job, each run reads one part, the run after the last part saves the file. Never
+ * throws; the result goes to system/backupStatus. `now` is the scheduled time of the run.
+ */
+export async function runAutoBackupStep(env: Env, now = new Date()): Promise<{ ok: boolean; stage: string; error?: string }> {
   const started = Date.now();
   let ctx: FirestoreContext;
   try { ctx = await getFirestoreContext(env); }
   catch {
-    console.error(JSON.stringify(logEntry("CRON", "/cron/backup", 500, Date.now() - started, "FIRESTORE_UNAVAILABLE")));
-    return { ok: false, error: "FIRESTORE_UNAVAILABLE" };
+    cronLog(500, started, "FIRESTORE_UNAVAILABLE");
+    return { ok: false, stage: "failed", error: "FIRESTORE_UNAVAILABLE" };
   }
+  const key = taipeiDate(now.getTime());
+  const last = now.getUTCMinutes() >= AUTO_LAST_MINUTE;
   try {
-    const token = await driveToken(env, ctx);
-    const { folderId } = await backupFolder(ctx, token);
-    const { parts, counts } = await readAll(ctx);
-    const file = await uploadBackup(token, folderId, "auto", "備份-自動-" + fileStamp(now) + ".json", assemble("auto", now, parts, counts));
-    const files = await prune(token, folderId, "auto");
-    await recordStatus(ctx, "auto", now, { ok: true, file, files });
-    console.log(JSON.stringify(logEntry("CRON", "/cron/backup", 200, Date.now() - started)));
-    return { ok: true };
+    const loaded = await loadJob<BackupState>(ctx, "backupAuto");
+    if (loaded && loaded.state.key === key && loaded.state.result) return { ok: loaded.state.result === "ok", stage: "skipped" };
+    if (!loaded || loaded.state.key !== key) {
+      // an earlier week's job that never finished (runs skipped, or too much data) is recorded as failed
+      if (loaded && !loaded.state.result) {
+        try { await recordStatus(ctx, "auto", new Date(loaded.state.startedAt), { ok: false, error: "BACKUP_INCOMPLETE" }); } catch { /* best effort */ }
+      }
+      await checkReady(env, ctx);
+      const state = await readStep(env, ctx, newBackupState("auto", now, undefined, key));
+      await saveJob(ctx, "backupAuto", state, null);
+      cronLog(200, started);
+      return { ok: true, stage: "read" };
+    }
+    const state = loaded.state;
+    if (!state.done) {
+      // reading the last part now would leave no run to save the file
+      if (last) throw new BackupError("BACKUP_TOO_LARGE", 507);
+      await saveJob(ctx, "backupAuto", await readStep(env, ctx, state), loaded.updateTime);
+      cronLog(200, started);
+      return { ok: true, stage: "read" };
+    }
+    try {
+      const { file, files } = await saveBackupFile(env, ctx, state);
+      await saveJob(ctx, "backupAuto", { ...state, result: "ok" }, loaded.updateTime, [statusWrite(ctx, "auto", now, { ok: true, file, files })]);
+      cronLog(200, started);
+      return { ok: true, stage: "saved" };
+    } catch (error) {
+      if (error instanceof BackupError && error.code === "BACKUP_TEMP_MISSING" && !last) {
+        cronLog(503, started, error.code);
+        return { ok: false, stage: "waiting", error: error.code };
+      }
+      throw error;
+    }
   } catch (error) {
+    // another run saved the job first: it is doing the work
+    if (error instanceof JobConflict) return { ok: true, stage: "busy" };
     const code = error instanceof BackupError ? error.code : "BACKUP_FAILED";
-    try { await recordStatus(ctx, "auto", now, { ok: false, error: code }); } catch { /* logged below */ }
-    console.error(JSON.stringify(logEntry("CRON", "/cron/backup", 500, Date.now() - started, code)));
-    return { ok: false, error: code };
+    try {
+      const failed: BackupState = { ...newBackupState("auto", now, undefined, key), result: "failed" };
+      await saveJob(ctx, "backupAuto", failed, null, [statusWrite(ctx, "auto", now, { ok: false, error: code })]);
+    } catch { /* the log line below still shows it */ }
+    cronLog(500, started, code);
+    return { ok: false, stage: "failed", error: code };
   }
-}
-
-// ---------- manual backup in batches ----------
-
-type Job = { id: string; sub: string; at: number };
-type Part = { c: string; p: number; a: string; l: string; d: boolean; n: number; t: string; s: string };
-
-async function signJob(env: Env, job: Job): Promise<string> {
-  const body = b64url(encoder.encode(JSON.stringify(job)));
-  return body + "." + await hmac(env, "vfs-backup-job:v1\n" + body);
-}
-async function readJob(env: Env, token: unknown, sub: string): Promise<Job | null> {
-  if (typeof token !== "string" || token.length > 600) return null;
-  const [body, sig, extra] = token.split(".");
-  if (!body || !sig || extra !== undefined) return null;
-  if (!same(sig, await hmac(env, "vfs-backup-job:v1\n" + body))) return null;
-  try {
-    const job = JSON.parse(fromB64url(body)) as Job;
-    if (typeof job.id !== "string" || job.sub !== sub || typeof job.at !== "number" || Date.now() - job.at > JOB_TTL_MS || job.at > Date.now() + 60_000) return null;
-    return job;
-  } catch { return null; }
-}
-function partMessage(jobId: string, part: Omit<Part, "s">): string {
-  return ["vfs-backup-part:v1", jobId, part.c, String(part.p), part.a, part.l, part.d ? "1" : "0", String(part.n), part.t].join("\n");
 }
 
 async function manualStart(env: Env, ctx: FirestoreContext, sub: string): Promise<Response> {
-  const drive = fromFields((await getDocument(ctx, INTEGRATION_PATH)).fields);
-  if (drive.status !== "connected" || !str(drive.folderId)) return fail(drive.status === "reauth_required" ? "DRIVE_REAUTH_REQUIRED" : "DRIVE_NOT_CONNECTED", 409);
-  const job = await signJob(env, { id: randomId(16), sub, at: Date.now() });
-  return json({ job, collections: BACKUP_COLLECTIONS, pageSize: PAGE_SIZE });
+  await checkReady(env, ctx);
+  const state = newBackupState("manual", new Date(), sub);
+  await saveJob(ctx, "backupManual", state, null);
+  return json({ job: state.id, collections: BACKUP_COLLECTIONS, pageSize: PAGE_SIZE });
 }
 
-async function manualPart(env: Env, ctx: FirestoreContext, sub: string, body: Record<string, unknown>): Promise<Response> {
-  const job = await readJob(env, body.job, sub);
-  if (!job) return fail("BACKUP_JOB_INVALID", 409);
-  const collection = str(body.collection), after = str(body.after), page = body.page;
-  if (!COLLECTION_IDS.has(collection) || typeof page !== "number" || !Number.isInteger(page) || page < 0 || page > 999 ||
-    after.length > 1500 || after.includes("/") || (page === 0) !== (after === "")) return fail("BACKUP_PART_INVALID", 400);
-  const read = await readPage(ctx, collection, after);
-  const part = { c: collection, p: page, a: after, l: read.last, d: read.done, n: read.docs.length, t: pageText(read.docs) };
-  return json({ part: { ...part, s: await hmac(env, partMessage(job.id, part)) } });
+async function loadManual(ctx: FirestoreContext, sub: string, job: unknown) {
+  const loaded = await loadJob<BackupState>(ctx, "backupManual");
+  if (!loaded || typeof job !== "string" || loaded.state.id !== job || loaded.state.by !== sub || loaded.state.result) return null;
+  const age = Date.now() - Date.parse(loaded.state.startedAt);
+  return age >= 0 && age <= JOB_TTL_MS ? loaded : null;
 }
 
-/** Checks that the pages are complete and unchanged: every collection from its first page to a last page, each
- * page starting where the previous one ended, every signature valid. */
-async function checkParts(env: Env, jobId: string, value: unknown): Promise<{ parts: Map<string, string[]>; counts: Record<string, number> } | null> {
-  if (!Array.isArray(value) || value.length > 20000) return null;
-  const parts = new Map<string, string[]>();
-  const counts: Record<string, number> = {};
-  let i = 0;
-  for (const collection of BACKUP_COLLECTIONS) {
-    const texts: string[] = [];
-    counts[collection.id] = 0;
-    let expectedAfter = "", page = 0, done = false;
-    while (!done) {
-      const raw = value[i] as Partial<Part> | undefined;
-      i += 1;
-      if (!raw || typeof raw !== "object" || raw.c !== collection.id || raw.p !== page || raw.a !== expectedAfter ||
-        typeof raw.l !== "string" || typeof raw.d !== "boolean" || typeof raw.n !== "number" || typeof raw.t !== "string" || typeof raw.s !== "string") return null;
-      const part = raw as Part;
-      if (!same(part.s, await hmac(env, partMessage(jobId, part)))) return null;
-      texts.push(part.t);
-      counts[collection.id] += part.n;
-      expectedAfter = part.l;
-      done = part.d;
-      page += 1;
-    }
-    parts.set(collection.id, texts);
-  }
-  return i === value.length ? { parts, counts } : null;
+function progressOf(state: BackupState) {
+  const docs = Object.values(state.counts).reduce((a, b) => a + b, 0);
+  return { done: state.done, index: state.c, total: BACKUP_COLLECTIONS.length, label: BACKUP_COLLECTIONS[state.c]?.label ?? null, docs };
+}
+
+async function manualStep(env: Env, ctx: FirestoreContext, sub: string, body: Record<string, unknown>): Promise<Response> {
+  const loaded = await loadManual(ctx, sub, body.job);
+  if (!loaded) return fail("BACKUP_JOB_INVALID", 409);
+  if (loaded.state.done) return json(progressOf(loaded.state));
+  const next = await readStep(env, ctx, loaded.state);
+  await saveJob(ctx, "backupManual", next, loaded.updateTime);
+  return json(progressOf(next));
 }
 
 async function manualFinish(env: Env, ctx: FirestoreContext, sub: string, body: Record<string, unknown>): Promise<Response> {
-  const job = await readJob(env, body.job, sub);
-  if (!job) return fail("BACKUP_JOB_INVALID", 409);
-  const checked = await checkParts(env, job.id, body.parts);
-  if (!checked) return fail("BACKUP_PART_INVALID", 400);
+  const loaded = await loadManual(ctx, sub, body.job);
+  if (!loaded) return fail("BACKUP_JOB_INVALID", 409);
+  if (!loaded.state.done) return fail("BACKUP_NOT_READY", 409);
   const now = new Date();
   try {
-    const token = await driveToken(env, ctx);
-    const { folderId } = await backupFolder(ctx, token);
-    const file = await uploadBackup(token, folderId, "manual", "備份-手動-" + fileStamp(now) + ".json", assemble("manual", now, checked.parts, checked.counts));
-    const files = await prune(token, folderId, "manual");
-    await recordStatus(ctx, "manual", now, { ok: true, file, files, by: sub });
-    await commit(ctx, [auditWrite(ctx, sub, "backup_manual", STATUS_PATH, now)]);
-    return json({ file: { name: file.name, createdAt: file.createdAt, size: file.size }, counts: checked.counts });
+    const { file, files } = await saveBackupFile(env, ctx, loaded.state);
+    await saveJob(ctx, "backupManual", { ...loaded.state, result: "ok" }, loaded.updateTime, [
+      statusWrite(ctx, "manual", now, { ok: true, file, files, by: sub }),
+      auditWrite(ctx, sub, "backup_manual", STATUS_PATH, now),
+    ]);
+    return json({ file: { name: file.name, createdAt: file.createdAt, size: file.size }, counts: loaded.state.counts });
   } catch (error) {
     if (!(error instanceof BackupError)) throw error;
-    try { await recordStatus(ctx, "manual", now, { ok: false, error: error.code, by: sub }); } catch { /* the response still says what failed */ }
+    // the page tries again a few seconds later; the job is kept
+    if (error.code === "BACKUP_TEMP_MISSING") return fail(error.code, error.status);
+    try {
+      await saveJob(ctx, "backupManual", { ...loaded.state, result: "failed" }, null, [statusWrite(ctx, "manual", now, { ok: false, error: error.code, by: sub })]);
+    } catch { /* the response still says what failed */ }
     return fail(error.code, error.status);
   }
 }
@@ -516,15 +573,6 @@ const FIELD_LABELS: Record<string, string> = {
 };
 const FIRST_FIELDS = ["status", "realName", "displayName", "volunteerCode", "title", "role", "startAt", "date", "createdAt"];
 
-/** One tab per kind of data: the document ID, then every field that appears (known fields first). */
-function dataTab(title: string, docs: RawDoc[], people: People): Tab {
-  const keys = new Set<string>();
-  for (const doc of docs) for (const key of Object.keys(doc.fields)) keys.add(key);
-  const ordered = [...FIRST_FIELDS.filter((k) => keys.has(k)), ...[...keys].filter((k) => !FIRST_FIELDS.includes(k)).sort()];
-  const header: Cell[] = ["文件 ID", ...ordered.map((k) => FIELD_LABELS[k] ? FIELD_LABELS[k] + "（" + k + "）" : k)];
-  const rows: Cell[][] = docs.map((doc) => [doc.id, ...ordered.map((k) => (doc.fields[k] ? cell(k, doc.fields[k], people) : ""))]);
-  return { title, sheetId: 0, frozen: true, rows: [header, ...rows] };
-}
 function settingLabel(key: string): string {
   if (/^(tab|group)[A-Z]/.test(key)) return "功能表名稱（預設「" + (fieldOf(key)?.def ?? key) + "」）";
   const labels: Record<string, string> = { theme: "主題色", privacyVersion: "個資告知版本", privacyHtml: "個資告知全文", privacySeq: "個資告知序號",
@@ -553,42 +601,176 @@ function targetText(target: string, targetSub: string, people: People, names: Ma
   }
 }
 
-async function buildLogTabs(ctx: FirestoreContext, now: Date, status: ReturnType<typeof fromFields>, drive: ReturnType<typeof fromFields>): Promise<Tab[]> {
-  const since = new Date(now.getTime() - 365 * 24 * 3600_000);
-  const others = BACKUP_COLLECTIONS.filter((c) => c.id !== "auditLogs");
-  const [lists, audit] = await Promise.all([
-    Promise.all(others.map((c) => runQuery(ctx, c.id, { limit: 50000 }))),
-    runQuery(ctx, "auditLogs", { filters: [{ field: "createdAt", op: "GREATER_THAN_OR_EQUAL", value: since }], limit: 50000 }),
+// ---------- system log spreadsheet in steps (R37) ----------
+
+const LOG_COLLECTIONS = BACKUP_COLLECTIONS.filter((c) => c.id !== "auditLogs");
+const SETTINGS_HEADER: Cell[] = ["文件", "欄位", "說明", "內容"];
+const AUDIT_HEADER: Cell[] = ["時間", "操作人", "動作", "對象"];
+const LOG_TABS = [
+  { title: "摘要", sheetId: 201, frozen: true },
+  { title: "操作紀錄", sheetId: 202, frozen: true },
+  ...LOG_COLLECTIONS.map((c, i) => ({ title: c.label, sheetId: 203 + i, frozen: true })),
+];
+
+type LogState = {
+  id: string; by: string; startedAt: string;
+  sheetId: string; url: string; created: boolean;
+  phase: "data" | "audit" | "summary";
+  /** data: collection being written (index into LOG_COLLECTIONS) and the last document ID written */
+  c: number; after: string;
+  /** columns of each data tab so far (a field seen later is added at the end; earlier rows leave it empty) */
+  columns: Record<string, string[]>;
+  counts: Record<string, number>;
+  /** LINE ID -> [name, volunteer number], for the 操作人 and *By columns */
+  people: Record<string, [string, string]>;
+  /** "tasks/ID", "shifts/ID", "announcements/ID" -> readable name, for the 操作紀錄 targets */
+  names: Record<string, string>;
+  auditAfter: { value: string; id: string } | null;
+  auditCount: number;
+  privacy: string;
+};
+
+function peopleOf(state: LogState): People {
+  return new Map(Object.entries(state.people).map(([sub, [name, code]]) => [sub, { name, code }]));
+}
+
+/** Columns of a data tab: on its first page the known fields first, then the others by name; later pages add any
+ * new field at the end (so rows already written keep their places). */
+export function growColumns(columns: string[], docs: Array<{ fields: Record<string, FsValue> }>): string[] {
+  const keys = new Set<string>();
+  for (const doc of docs) for (const key of Object.keys(doc.fields)) keys.add(key);
+  const known = new Set(columns);
+  const fresh = [...keys].filter((k) => !known.has(k)).sort();
+  if (columns.length === 0) return [...FIRST_FIELDS.filter((k) => keys.has(k)), ...fresh.filter((k) => !FIRST_FIELDS.includes(k))];
+  return [...columns, ...fresh];
+}
+function headerOf(columns: string[]): Cell[] {
+  return ["文件 ID", ...columns.map((k) => FIELD_LABELS[k] ? FIELD_LABELS[k] + "（" + k + "）" : k)];
+}
+
+async function logStart(env: Env, ctx: FirestoreContext, sub: string): Promise<Response> {
+  const now = new Date();
+  const token = await driveToken(env, ctx);
+  const { folderId } = await backupFolder(ctx, token);
+  const status = fromFields((await getDocument(ctx, STATUS_PATH)).fields);
+  const sheet = await ensureSpreadsheet(token, str(status.sheetId), str(status.sheetUrl), folderId, SHEET_NAME);
+  await prepareTabs(token, sheet.id, LOG_TABS, sheet.created);
+  await writeHeaders(token, sheet.id, [
+    { title: "摘要", rows: [["項目", "內容"], ["同步中…", ""]] },
+    { title: "操作紀錄", rows: [AUDIT_HEADER] },
+    ...LOG_COLLECTIONS.map((c) => ({ title: c.label, rows: [c.id === "system" ? SETTINGS_HEADER : ["文件 ID"] as Cell[]] })),
+  ], "RAW");
+  // names for the 操作人 and *By columns (three small collections, only the fields needed)
+  const [users, applications, volunteers] = await Promise.all([
+    runQuery(ctx, "users", { select: ["displayName"], limit: 5000 }),
+    runQuery(ctx, "volunteerApplications", { select: ["realName"], limit: 5000 }),
+    runQuery(ctx, "volunteers", { select: ["realName", "volunteerCode"], limit: 5000 }),
   ]);
-  const data = new Map<string, RawDoc[]>();
-  others.forEach((c, i) => {
-    const skip = SKIP_IDS[c.id];
-    data.set(c.id, lists[i].filter((row) => !skip?.has(row.id)).map((row) => ({ id: row.id, fields: row.fields ?? {} })));
-  });
-  const people: People = new Map();
+  const people: Record<string, [string, string]> = {};
+  const text = (fields: Record<string, FsValue> | undefined, key: string) => str(plain(fields?.[key]));
+  for (const doc of users) people[doc.id] = [text(doc.fields, "displayName"), ""];
+  for (const doc of applications) people[doc.id] = [text(doc.fields, "realName") || people[doc.id]?.[0] || "", ""];
+  for (const doc of volunteers) people[doc.id] = [text(doc.fields, "realName") || people[doc.id]?.[0] || "", text(doc.fields, "volunteerCode")];
+  const state: LogState = {
+    id: randomId(16), by: sub, startedAt: now.toISOString(), sheetId: sheet.id, url: sheet.url, created: sheet.created,
+    phase: "data", c: 0, after: "", columns: {}, counts: {}, people, names: {}, auditAfter: null, auditCount: 0,
+    privacy: privacyText(privacyOf({})),
+  };
+  // the spreadsheet is remembered at once, so a sync that stops half-way does not make another one next time
+  const sheetFields = { sheetId: sheet.id, sheetUrl: sheet.url };
+  await saveJob(ctx, "systemLog", state, null, [
+    { update: { name: docName(ctx, STATUS_PATH), fields: toFields(sheetFields) }, updateMask: { fieldPaths: Object.keys(sheetFields) } },
+  ]);
+  return json({ job: state.id, total: LOG_COLLECTIONS.length + 2, url: sheet.url, created: sheet.created });
+}
+
+function privacyText(privacy: ReturnType<typeof privacyOf>): string {
+  return privacy.version + (privacy.isDefault ? "（內建）" : "");
+}
+
+type SheetWrite = { title: string; header?: Cell[]; rows: Cell[][] };
+
+/** One page of one kind of data. */
+async function logDataStep(ctx: FirestoreContext, state: LogState): Promise<{ next: LogState; writes: SheetWrite[] }> {
+  const collection = LOG_COLLECTIONS[state.c];
+  const page = await readPage(ctx, collection.id, state.after);
+  const people = peopleOf(state);
+  const next: LogState = { ...state, counts: { ...state.counts }, columns: { ...state.columns }, names: { ...state.names } };
+  const writes: SheetWrite[] = [];
   const text = (doc: RawDoc, key: string) => str(plain(doc.fields[key]));
-  for (const doc of data.get("users") ?? []) people.set(doc.id, { name: text(doc, "displayName"), code: "" });
-  for (const doc of data.get("volunteerApplications") ?? []) people.set(doc.id, { name: text(doc, "realName") || people.get(doc.id)?.name || "", code: "" });
-  for (const doc of data.get("volunteers") ?? []) people.set(doc.id, { name: text(doc, "realName") || people.get(doc.id)?.name || "", code: text(doc, "volunteerCode") });
-  const names = new Map<string, string>();
-  for (const doc of data.get("tasks") ?? []) names.set("tasks/" + doc.id, text(doc, "title"));
-  for (const doc of data.get("announcements") ?? []) names.set("announcements/" + doc.id, text(doc, "title"));
-  for (const doc of data.get("shifts") ?? []) {
-    const start = Date.parse(text(doc, "startAt"));
-    names.set("shifts/" + doc.id, (names.get("tasks/" + text(doc, "taskId")) ?? "") + (Number.isNaN(start) ? "" : " " + taipeiText(start)));
+  if (collection.id === "system") {
+    const rows: Cell[][] = [];
+    for (const doc of page.docs) {
+      for (const key of Object.keys(doc.fields).sort()) rows.push([doc.id, key, settingLabel(key), cell(key, doc.fields[key], people)]);
+      if (doc.id === "siteSettings") next.privacy = privacyText(privacyOf(fromFields(doc.fields)));
+    }
+    writes.push({ title: collection.label, rows });
+  } else {
+    const columns = growColumns(next.columns[collection.id] ?? [], page.docs);
+    next.columns[collection.id] = columns;
+    writes.push({ title: collection.label, rows: page.docs.map((doc) => [doc.id, ...columns.map((k) => (doc.fields[k] ? cell(k, doc.fields[k], people) : ""))]) });
+    for (const doc of page.docs) {
+      if (collection.id === "tasks") next.names["tasks/" + doc.id] = text(doc, "title");
+      if (collection.id === "announcements") next.names["announcements/" + doc.id] = text(doc, "title");
+      if (collection.id === "shifts") {
+        const start = Date.parse(text(doc, "startAt"));
+        next.names["shifts/" + doc.id] = (next.names["tasks/" + text(doc, "taskId")] ?? "") + (Number.isNaN(start) ? "" : " " + taipeiText(start));
+      }
+    }
   }
+  next.counts[collection.id] = (next.counts[collection.id] ?? 0) + page.docs.length;
+  if (page.done) {
+    // the header is written last, when every field of this kind of data is known
+    if (collection.id !== "system") writes[0].header = headerOf(next.columns[collection.id] ?? []);
+    next.c += 1;
+    next.after = "";
+    if (next.c >= LOG_COLLECTIONS.length) next.phase = "audit";
+  } else {
+    next.after = page.last;
+  }
+  return { next, writes };
+}
 
-  const auditRows = audit.map((row) => ({ id: row.id, fields: row.fields ?? {} }))
-    .map((doc) => ({ at: Date.parse(text(doc, "createdAt")), doc }))
-    .sort((a, b) => b.at - a.at)
-    .map(({ at, doc }) => {
-      const action = text(doc, "action");
-      return [Number.isNaN(at) ? "" : taipeiText(at), personText(people, text(doc, "actorSub")), ACTION_LABELS[action] ?? action,
-        targetText(text(doc, "target"), text(doc, "targetSub"), people, names, text(doc, "targetName"))] as Cell[];
-    });
+/** One page of the last 12 months of the audit log, newest first. */
+async function logAuditStep(ctx: FirestoreContext, state: LogState): Promise<{ next: LogState; writes: SheetWrite[] }> {
+  const since = new Date(Date.parse(state.startedAt) - 365 * 24 * 3600_000);
+  const page = await runQueryPage(ctx, "auditLogs", {
+    orderBy: "createdAt", direction: "DESCENDING", limit: PAGE_SIZE, after: state.auditAfter,
+    filters: [{ field: "createdAt", op: "GREATER_THAN_OR_EQUAL", value: since }],
+  });
+  const people = peopleOf(state);
+  const names = new Map(Object.entries(state.names));
+  const docs = page.map((row) => ({ id: row.id, fields: row.fields ?? {} }));
+  const text = (doc: RawDoc, key: string) => str(plain(doc.fields[key]));
+  const rows = docs.map((doc) => {
+    const at = Date.parse(text(doc, "createdAt"));
+    const action = text(doc, "action");
+    return [Number.isNaN(at) ? "" : taipeiText(at), personText(people, text(doc, "actorSub")), ACTION_LABELS[action] ?? action,
+      targetText(text(doc, "target"), text(doc, "targetSub"), people, names, text(doc, "targetName"))] as Cell[];
+  });
+  const next: LogState = { ...state, auditCount: state.auditCount + docs.length };
+  if (docs.length < PAGE_SIZE) {
+    next.phase = "summary";
+  } else {
+    const last = docs[docs.length - 1];
+    next.auditAfter = { value: text(last, "createdAt"), id: last.id };
+  }
+  return { next, writes: [{ title: "操作紀錄", rows }] };
+}
 
-  const settings = (data.get("system") ?? []).find((d) => d.id === "siteSettings");
-  const privacy = privacyOf(fromFields(settings?.fields));
+async function writeLog(env: Env, ctx: FirestoreContext, state: LogState, writes: SheetWrite[]): Promise<void> {
+  if (!writes.some((w) => w.rows.length || w.header)) return;
+  const token = await driveToken(env, ctx);
+  for (const w of writes) if (w.rows.length) await appendRows(token, state.sheetId, w.title, w.rows, "RAW");
+  const headers = writes.filter((w) => w.header).map((w) => ({ title: w.title, rows: [w.header!] }));
+  if (headers.length) await writeHeaders(token, state.sheetId, headers, "RAW");
+}
+
+async function logSummary(env: Env, ctx: FirestoreContext, state: LogState, updateTime: string, sub: string): Promise<Response> {
+  const now = new Date();
+  const [statusDoc, integration] = await Promise.all([getDocument(ctx, STATUS_PATH), getDocument(ctx, INTEGRATION_PATH)]);
+  const status = fromFields(statusDoc.fields);
+  const drive = fromFields(integration.fields);
   const result = (kind: Kind) => {
     const at = ms(status[kind + "At"]);
     if (!at) return "尚未執行";
@@ -598,56 +780,53 @@ async function buildLogTabs(ctx: FirestoreContext, now: Date, status: ReturnType
   const driveText = drive.status === "connected" ? "已連線" : drive.status === "reauth_required" ? "需要重新連線" : "未連線";
   const summary: Cell[][] = [
     ["項目", "內容"],
-    ["匯出時間", taipeiText(now.getTime())],
+    ["匯出時間", taipeiText(Date.parse(state.startedAt))],
     ["", ""],
     ["資料筆數", ""],
-    ...others.map((c) => [c.label, (data.get(c.id) ?? []).length] as Cell[]),
-    ["操作紀錄（最近 12 個月）", auditRows.length],
+    ...LOG_COLLECTIONS.map((c) => [c.label, state.counts[c.id] ?? 0] as Cell[]),
+    ["操作紀錄（最近 12 個月）", state.auditCount],
     ["", ""],
-    ["目前個資告知版本", privacy.version + (privacy.isDefault ? "（內建）" : "")],
+    ["目前個資告知版本", state.privacy],
     ["雲端硬碟連線狀態", driveText],
     ["上次自動備份", result("auto")],
     ["上次手動備份", result("manual")],
     ["", ""],
     ["說明", "這份試算表只供查看，每次同步會整個覆寫；要還原資料，請用同一個資料夾裡的 JSON 備份檔。"],
   ];
-  const settingRows: Cell[][] = [["文件", "欄位", "說明", "內容"]];
-  for (const doc of data.get("system") ?? []) {
-    for (const key of Object.keys(doc.fields).sort()) settingRows.push([doc.id, key, settingLabel(key), cell(key, doc.fields[key], people)]);
-  }
-  const tabs: Tab[] = [
-    { title: "摘要", sheetId: 201, frozen: true, rows: summary },
-    { title: "操作紀錄", sheetId: 202, frozen: true, rows: [["時間", "操作人", "動作", "對象"], ...auditRows] },
-  ];
-  let sheetId = 203;
-  for (const c of others) {
-    if (c.id === "system") { tabs.push({ title: c.label, sheetId: sheetId++, frozen: true, rows: settingRows }); continue; }
-    const tab = dataTab(c.label, data.get(c.id) ?? [], people);
-    tab.sheetId = sheetId++;
-    tabs.push(tab);
-  }
-  return tabs;
-}
-
-async function syncSheet(env: Env, ctx: FirestoreContext, sub: string): Promise<Response> {
-  const now = new Date();
+  const fields = { sheetId: state.sheetId, sheetUrl: state.url, sheetSyncedAt: now, sheetSyncedBy: sub };
+  const token = await driveToken(env, ctx);
+  await writeHeaders(token, state.sheetId, [{ title: "摘要", rows: summary }], "RAW");
+  // the job ends with the status and the audit entry (only once, even if two pages asked at the same moment)
   try {
-    const token = await driveToken(env, ctx);
-    const { folderId, values: drive } = await backupFolder(ctx, token);
-    const status = fromFields((await getDocument(ctx, STATUS_PATH)).fields);
-    const tabs = await buildLogTabs(ctx, now, status, drive);
-    const sheet = await ensureSpreadsheet(token, str(status.sheetId), str(status.sheetUrl), folderId, SHEET_NAME);
-    await writeTabs(token, sheet.id, tabs, sheet.created, "RAW");
-    const fields = { sheetId: sheet.id, sheetUrl: sheet.url, sheetSyncedAt: now, sheetSyncedBy: sub };
     await commit(ctx, [
+      { ...deleteJobWrite(ctx, "systemLog"), currentDocument: { updateTime } },
       { update: { name: docName(ctx, STATUS_PATH), fields: toFields(fields) }, updateMask: { fieldPaths: Object.keys(fields) } },
       auditWrite(ctx, sub, "system_log_sync", STATUS_PATH, now),
     ]);
-    return json({ url: sheet.url, syncedAt: now.toISOString(), created: sheet.created, tabs: tabs.length, auditCount: tabs[1].rows.length - 1 });
   } catch (error) {
-    if (error instanceof BackupError || error instanceof ExportError) return fail(error.code, error.status);
+    if (error instanceof FirestoreError && (error.grpcStatus === "FAILED_PRECONDITION" || error.status === 409)) throw new JobConflict();
     throw error;
   }
+  return json({ done: true, url: state.url, syncedAt: now.toISOString(), created: state.created, tabs: LOG_TABS.length, auditCount: state.auditCount });
+}
+
+async function logStep(env: Env, ctx: FirestoreContext, sub: string, body: Record<string, unknown>): Promise<Response> {
+  const loaded = await loadJob<LogState>(ctx, "systemLog");
+  const age = loaded ? Date.now() - Date.parse(loaded.state.startedAt) : Infinity;
+  if (!loaded || loaded.state.id !== body.job || loaded.state.by !== sub || age < 0 || age > JOB_TTL_MS) return fail("SYNC_JOB_INVALID", 409);
+  const state = loaded.state;
+  if (state.phase === "summary") return await logSummary(env, ctx, state, loaded.updateTime, sub);
+  const { next, writes } = state.phase === "data" ? await logDataStep(ctx, state) : await logAuditStep(ctx, state);
+  // saved before writing, so a step that loses the race never writes the same rows twice; a failed write ends the job
+  await saveJob(ctx, "systemLog", next, loaded.updateTime);
+  try {
+    await writeLog(env, ctx, next, writes);
+  } catch (error) {
+    try { await commit(ctx, [deleteJobWrite(ctx, "systemLog")]); } catch { /* the job expires after an hour anyway */ }
+    throw error;
+  }
+  const label = next.phase === "data" ? LOG_COLLECTIONS[next.c].label : next.phase === "audit" ? "操作紀錄" : "摘要";
+  return json({ done: false, index: next.phase === "data" ? next.c : LOG_COLLECTIONS.length + (next.phase === "audit" ? 0 : 1), total: LOG_COLLECTIONS.length + 2, label });
 }
 
 // ---------- routes ----------
@@ -657,9 +836,10 @@ export async function handleBackupRequest(request: Request, env: Env, url: URL):
   if (!path.startsWith("/api/admin/backup/")) return null;
   const routes: Record<string, "GET" | "POST"> = {
     "/api/admin/backup/status": "GET",
-    "/api/admin/backup/sheet": "POST",
+    "/api/admin/backup/sheet/start": "POST",
+    "/api/admin/backup/sheet/step": "POST",
     "/api/admin/backup/manual/start": "POST",
-    "/api/admin/backup/manual/part": "POST",
+    "/api/admin/backup/manual/step": "POST",
     "/api/admin/backup/manual/finish": "POST",
   };
   const method = routes[path];
@@ -673,14 +853,18 @@ export async function handleBackupRequest(request: Request, env: Env, url: URL):
     if (method === "GET") return await statusResponse(ctx);
     const blocked = await checkWrite(request, env, url, caller);
     if (blocked) return blocked;
-    if (path === "/api/admin/backup/sheet") return await syncSheet(env, ctx, caller.userSub);
+    if (path === "/api/admin/backup/sheet/start") return await logStart(env, ctx, caller.userSub);
     if (path === "/api/admin/backup/manual/start") return await manualStart(env, ctx, caller.userSub);
     const body = await readJson(request);
     if (!body) return fail("INVALID_JSON", 400);
-    if (path === "/api/admin/backup/manual/part") return await manualPart(env, ctx, caller.userSub, body);
+    if (path === "/api/admin/backup/sheet/step") return await logStep(env, ctx, caller.userSub, body);
+    if (path === "/api/admin/backup/manual/step") return await manualStep(env, ctx, caller.userSub, body);
     return await manualFinish(env, ctx, caller.userSub, body);
   } catch (error) {
-    if (error instanceof BackupError) return fail(error.code, error.status);
+    if (error instanceof BackupError || error instanceof ExportError) return fail(error.code, error.status);
+    if (error instanceof DriveFolderError) return fail(error.code, error.status);
+    // R37: another step of the same job saved first
+    if (error instanceof JobConflict) return fail("BUSY_TRY_AGAIN", 409);
     return fail("BACKUP_INTERNAL_ERROR", 500);
   }
 }

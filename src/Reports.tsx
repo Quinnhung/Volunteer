@@ -3,6 +3,7 @@ import { Feedback, StatusChip, useFeedback } from "./Feedback";
 import { errorOf, formatDateTime, getJson, postJson } from "./scheduleFormat";
 import { tabName } from "./siteState";
 import SystemBackup from "./SystemBackup";
+import { runSteps } from "./steps";
 
 type Status = { driveConnected: boolean; url: string | null; lastSyncedAt: string | null };
 type SyncResult = { url: string; syncedAt: string; created: boolean; counts: { volunteers: number; registrations: number; shifts: number; photos?: number } };
@@ -11,6 +12,7 @@ type SyncResult = { url: string; syncedAt: string; created: boolean; counts: { v
 export default function Reports({ csrfToken, superAdmin = false, onBackupChanged = () => {} }: { csrfToken: string; superAdmin?: boolean; onBackupChanged?: () => void }) {
   const [status, setStatus] = useState<Status | null>(null);
   const [busy, setBusy] = useState(false);
+  const [step, setStep] = useState("");
   const fb = useFeedback();
 
   const load = useCallback(async () => {
@@ -24,13 +26,23 @@ export default function Reports({ csrfToken, superAdmin = false, onBackupChanged
     setBusy(true);
     fb.clear();
     try {
-      const result = await postJson("/api/admin/reports/sheets/sync", csrfToken) as unknown as SyncResult;
+      // R37: in steps (steps.ts): start, then the next part until done
+      setStep("準備試算表");
+      const start = await postJson("/api/admin/reports/sheets/start", csrfToken) as { job: string };
+      const result = await runSteps("/api/admin/reports/sheets/step", csrfToken, start.job, answer => {
+        // the answer names the part written next; counts are what has been written so far
+        const counts = answer.counts as SyncResult["counts"] | undefined;
+        const done = answer.phase === "shifts" ? `・已寫入登記紀錄 ${counts?.registrations ?? 0} 筆`
+          : answer.phase === "photos" ? `・已寫入照片 ${counts?.photos ?? 0} 個` : "";
+        if (answer.done !== true) setStep(String(answer.label ?? "") + done);
+      }) as unknown as SyncResult;
       await load();
       fb.ok("sync", `${result.created ? "已建立試算表並同步" : "已同步"}：志工 ${result.counts.volunteers} 位、登記紀錄 ${result.counts.registrations} 筆、班次 ${result.counts.shifts} 個、照片 ${result.counts.photos ?? 0} 個。`);
     } catch (caught) {
       fb.error("sync", errorOf(caught));
     } finally {
       setBusy(false);
+      setStep("");
     }
   }
 
@@ -49,6 +61,7 @@ export default function Reports({ csrfToken, superAdmin = false, onBackupChanged
         <div className="actions">
           <button className="btn btn-primary" type="button" disabled={busy || !status?.driveConnected} onClick={() => void sync()}>{busy ? "同步中…" : "立即同步"}</button>
         </div>
+        {busy && step ? <p className="hint" role="status" aria-live="polite">正在寫入：{step}。請不要關閉這個頁面；中途關閉的話，再按一次「立即同步」即可。</p> : null}
         <Feedback state={fb.feedback} at="sync" />
         {status && !status.driveConnected ? <p className="hint">請超級管理員先到「{tabName("system")}」分頁連線 Google Drive。</p> : null}
       </article>

@@ -220,7 +220,7 @@ store.delete("volunteers/" + EXTRA[1]);
 r = await J(get(ADM, `/api/admin/shifts/${A}/registrations`));
 check("no roster record -> name saved at sign-up", r.body.items.some((i: any) => i.volunteerId === EXTRA[1] && i.realName === "志工1"));
 const sheets = readFile(joinPath(root, "worker", "sheets.ts"), "utf8");
-check("report 登記紀錄 uses the current roster name first", sheets.includes("const realName = safeText(volunteerById.get(sub)?.realName) || safeText(reg.realName);"));
+check("report 登記紀錄 uses the current roster name first (R37: kept in the sync job)", sheets.includes("const realName = safeText(state.volunteers[sub]?.realName) || safeText(reg.realName);"));
 
 // ================================================================ 5. listDocuments follows pages
 for (let i = 0; i < 650; i++) set("users/U" + String(i).padStart(4, "0") + "z".repeat(28), { displayName: "路人" + i, createdAt: new Date() });

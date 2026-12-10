@@ -2,20 +2,19 @@ import { useCallback, useEffect, useState } from "react";
 import { Feedback, StatusChip, useFeedback } from "./Feedback";
 import { errorOf, formatDateTime, getJson, postJson } from "./scheduleFormat";
 import { tabName } from "./siteState";
+import { postWithRetry, runSteps } from "./steps";
 
 // R24: 系統紀錄與備份 (super admin only, on the 報表 page). The system log spreadsheet is for viewing; the JSON
-// backup files are for restoring. A manual backup is read in batches: one request per page of one kind of data,
-// then one request that saves the file.
+// backup files are for restoring. R37: both are done in steps (steps.ts) — the server keeps where the job has got to
+// (a backup's parts in Workers KV), the page only asks for the next step and shows how far it is.
 
 type FileItem = { name: string; createdAt: string; size: number };
-type KindStatus = { at: string | null; ok: boolean | null; error: string | null; errorText: string | null; file: string | null; successAt: string | null; files: FileItem[] };
+type KindStatus = { at: string | null; ok: boolean | null; error: string | null; errorText: string | null; file: string | null; successAt: string | null; files: FileItem[]; running?: boolean };
 type Status = {
   driveConnected: boolean; folderUrl: string | null; sheet: { url: string | null; syncedAt: string | null };
   auto: KindStatus; manual: KindStatus; attention: boolean; keep: number;
 };
-type Collection = { id: string; label: string };
-type Part = { c: string; p: number; a: string; l: string; d: boolean; n: number; t: string; s: string };
-type Progress = { index: number; total: number; label: string; page: number; docs: number };
+type Progress = { index: number; total: number; label: string; docs: number | null; saving?: boolean };
 
 function sizeText(bytes: number): string {
   if (bytes >= 1024 * 1024) return (bytes / 1024 / 1024).toFixed(1) + " MB";
@@ -42,7 +41,7 @@ function FileList({ title, files }: { title: string; files: FileItem[] }) {
 
 export default function SystemBackup({ csrfToken, onChanged }: { csrfToken: string; onChanged: () => void }) {
   const [status, setStatus] = useState<Status | null>(null);
-  const [syncing, setSyncing] = useState(false);
+  const [syncing, setSyncing] = useState<Progress | null>(null);
   const [progress, setProgress] = useState<Progress | null>(null);
   const fb = useFeedback();
 
@@ -52,42 +51,38 @@ export default function SystemBackup({ csrfToken, onChanged }: { csrfToken: stri
   }, []);
   useEffect(() => { void load(); }, [load]);
 
-  const busy = syncing || progress !== null;
+  const busy = syncing !== null || progress !== null;
 
   async function syncSheet() {
-    setSyncing(true);
     fb.clear();
     try {
-      const result = await postJson("/api/admin/backup/sheet", csrfToken) as { created?: boolean; auditCount?: number };
+      setSyncing({ index: 0, total: 1, label: "準備試算表", docs: null });
+      const start = await postJson("/api/admin/backup/sheet/start", csrfToken) as { job: string; total: number };
+      const result = await runSteps("/api/admin/backup/sheet/step", csrfToken, start.job, answer => {
+        if (answer.done !== true) setSyncing({ index: Number(answer.index ?? 0), total: Number(answer.total ?? start.total), label: String(answer.label ?? ""), docs: null });
+      }) as { created?: boolean; auditCount?: number };
       await load();
       fb.ok("sheet", `${result.created ? "已建立「系統紀錄」試算表並同步" : "已同步「系統紀錄」試算表"}：最近 12 個月的操作紀錄 ${result.auditCount ?? 0} 筆。`);
     } catch (caught) {
       fb.error("sheet", errorOf(caught));
     } finally {
-      setSyncing(false);
+      setSyncing(null);
     }
   }
 
   async function backupNow() {
     fb.clear();
-    const parts: Part[] = [];
     try {
-      const start = await postJson("/api/admin/backup/manual/start", csrfToken) as { job: string; collections: Collection[] };
+      const start = await postJson("/api/admin/backup/manual/start", csrfToken) as { job: string; collections: Array<{ label: string }> };
+      const total = start.collections.length;
+      setProgress({ index: 0, total, label: start.collections[0]?.label ?? "", docs: 0 });
       let docs = 0;
-      for (const [index, collection] of start.collections.entries()) {
-        let page = 0, after = "", done = false;
-        while (!done) {
-          setProgress({ index, total: start.collections.length, label: collection.label, page: page + 1, docs });
-          const result = await postJson("/api/admin/backup/manual/part", csrfToken, { job: start.job, collection: collection.id, page, after }) as { part: Part };
-          parts.push(result.part);
-          docs += result.part.n;
-          after = result.part.l;
-          done = result.part.d;
-          page += 1;
-        }
-      }
-      setProgress({ index: start.collections.length, total: start.collections.length, label: "存到雲端硬碟", page: 0, docs });
-      const saved = await postJson("/api/admin/backup/manual/finish", csrfToken, { job: start.job, parts }) as { file: FileItem };
+      await runSteps("/api/admin/backup/manual/step", csrfToken, start.job, answer => {
+        docs = Number(answer.docs ?? docs);
+        setProgress({ index: Number(answer.index ?? 0), total, label: String(answer.label ?? ""), docs });
+      });
+      setProgress({ index: total, total, label: "存到雲端硬碟", docs, saving: true });
+      const saved = await postWithRetry("/api/admin/backup/manual/finish", csrfToken, { job: start.job }, 3000) as { file: FileItem };
       fb.ok("backup", `已備份 ${docs} 筆資料：${saved.file.name}（${sizeText(saved.file.size)}）。`);
     } catch (caught) {
       fb.error("backup", errorOf(caught));
@@ -112,10 +107,11 @@ export default function SystemBackup({ csrfToken, onChanged }: { csrfToken: stri
       ) : null}
 
       <h3 className="section-title">資料庫備份（JSON，還原用）</h3>
-      <p className="hint">每週日凌晨 3 點（台灣時間）自動備份一次；也可以隨時手動備份。每次都另存一個帶日期的新檔，自動和手動各保留最近 {status?.keep ?? 4} 份，更舊的會自動刪除。</p>
+      <p className="hint">每週日凌晨 3～4 點（台灣時間）自動分批備份一次；也可以隨時手動備份。每次都另存一個帶日期的新檔，自動和手動各保留最近 {status?.keep ?? 4} 份，更舊的會自動刪除。</p>
       <dl className="facts">
         <dt>上次自動備份</dt>
-        <dd>{auto?.at ? formatDateTime(auto.at) : "—"} {auto ? <ResultChip kind={auto} /> : null}{auto?.ok === false && auto.errorText ? <span className="hint">　{auto.errorText}</span> : null}</dd>
+        <dd>{auto?.at ? formatDateTime(auto.at) : "—"} {auto ? <ResultChip kind={auto} /> : null}{auto?.ok === false && auto.errorText ? <span className="hint">　{auto.errorText}</span> : null}
+          {auto?.running ? <span className="hint">　本週的自動備份進行中（凌晨 3～4 點分批讀取）</span> : null}</dd>
         <dt>上次手動備份</dt>
         <dd>{manual?.at ? formatDateTime(manual.at) : "—"} {manual ? <ResultChip kind={manual} /> : null}{manual?.ok === false && manual.errorText ? <span className="hint">　{manual.errorText}</span> : null}</dd>
         <dt>備份資料夾</dt>
@@ -127,7 +123,7 @@ export default function SystemBackup({ csrfToken, onChanged }: { csrfToken: stri
       {progress ? (
         <div className="backup-progress" role="status" aria-live="polite">
           <progress className="photo-progress" max={progress.total} value={progress.index} />
-          <p className="hint">{progress.index < progress.total ? `正在讀取：${progress.label}（第 ${progress.page} 批）・已讀 ${progress.docs} 筆` : `正在存到雲端硬碟・共 ${progress.docs} 筆`}。請不要關閉這個頁面。</p>
+          <p className="hint">{progress.saving ? `正在存到雲端硬碟・共 ${progress.docs ?? 0} 筆` : `正在讀取：${progress.label}・已讀 ${progress.docs ?? 0} 筆`}。請不要關閉這個頁面。</p>
         </div>
       ) : null}
       <Feedback state={fb.feedback} at="backup" />
@@ -147,6 +143,12 @@ export default function SystemBackup({ csrfToken, onChanged }: { csrfToken: stri
       <div className="actions">
         <button className="btn" type="button" disabled={busy || !status?.driveConnected} onClick={() => void syncSheet()}>{syncing ? "同步中…" : "同步系統紀錄"}</button>
       </div>
+      {syncing ? (
+        <div className="backup-progress" role="status" aria-live="polite">
+          <progress className="photo-progress" max={syncing.total} value={syncing.index} />
+          <p className="hint">正在寫入：{syncing.label}。請不要關閉這個頁面；中途關閉的話，再按一次「同步系統紀錄」即可。</p>
+        </div>
+      ) : null}
       <Feedback state={fb.feedback} at="sheet" />
 
       {status && !status.driveConnected ? <p className="hint">請先到「{tabName("system")}」分頁連線 Google Drive。</p> : null}

@@ -18,9 +18,11 @@
   "kv_namespaces": [
     { "binding": "VFS_CACHE", "id": "61f022f7c837467a8ebf0a1bfea73d03" }
   ],
-  // R24: automatic JSON backup every Sunday 03:00 Taiwan time. Cron times are UTC: Saturday 19:00 UTC.
+  // R24: automatic JSON backup every Sunday, Taiwan time. Cron times are UTC.
+  // R37: one small step every 2 minutes from Saturday 19:00 to 19:58 UTC (Sunday 03:00～03:58 Taiwan time), so no run
+  // goes past the free plan's limits; the run after the last part saves the file (worker/backup.ts).
   "triggers": {
-    "crons": ["0 19 * * 6"]
+    "crons": ["*/2 19 * * 6"]
   },
   // R21: Workers Logs for the pilot. Cloudflare's invocation logs are off because they record full
   // URLs (LINE sub values in admin paths, one-time login codes in callback query strings); the
