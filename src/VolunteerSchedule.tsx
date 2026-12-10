@@ -2,15 +2,16 @@ import { useCallback, useEffect, useState } from "react";
 import { Feedback, StatusChip, useFeedback } from "./Feedback";
 import { errorOf, formatDate, formatTime, getJson, postJson } from "./scheduleFormat";
 import { fetchData, peekData } from "./dataCache";
-import ServiceHistory from "./ServiceHistory";
+import ServiceHistory, { KindTag } from "./ServiceHistory";
+import { emptyTotals, totalsLine, type KindTotals } from "./taskKinds";
 
 // R27 (D-067): one volunteer's shifts, opened from the 志工名冊. Shifts that have not ended (signed up or
 // waitlisted) can be cancelled here; the last 12 months of ended shifts show attendance and hours.
 
-type Base = { shiftId: string; taskTitle: string; taskStatus: string; location: string; startAt: string | null; endAt: string | null; myStartAt: string | null; flexible: boolean };
+type Base = { shiftId: string; taskTitle: string; taskStatus: string; taskKind?: string; location: string; startAt: string | null; endAt: string | null; myStartAt: string | null; flexible: boolean };
 type Upcoming = Base & { status: "active" | "waitlisted"; started: boolean };
 type History = Base & { attendance: "present" | "absent" | null; serviceHours: number | null };
-type Result = { upcoming: Upcoming[]; history: History[]; historyCount: number; presentCount: number; totalHours: number; historyDays: number };
+type Result = { upcoming: Upcoming[]; history: History[]; historyCount: number; presentCount: number; totalHours: number; totals?: KindTotals; historyDays: number };
 
 function when(item: Base): string {
   const start = item.myStartAt ?? item.startAt;
@@ -67,14 +68,15 @@ export default function VolunteerSchedule({ sub, name, csrfToken, onChanged }: {
         </ul>
       )}
       <Feedback state={fb.feedback} at="schedule" />
-      <h3 className="schedule-title">最近 12 個月的出勤（出席 {data.presentCount} 次，{data.totalHours} 小時）</h3>
+      {/* R41 (D-082): by type — 值勤, 增能課程 (training hours), 活動 (times) */}
+      <h3 className="schedule-title">最近 12 個月的出勤（{totalsLine(data.totals ?? { ...emptyTotals(), dutyCount: data.presentCount, dutyHours: data.totalHours })}）</h3>
       {data.history.length === 0 ? <p className="hint">沒有紀錄</p> : (
         <ul className="schedule-list">
           {data.history.map(item => (
             <li key={item.shiftId}>
-              <span className="schedule-main"><strong>{when(item)}</strong> {item.taskTitle}{item.taskStatus === "closed" ? <span className="hint">（已封存）</span> : null}</span>
+              <span className="schedule-main"><strong>{when(item)}</strong> {item.taskTitle}<KindTag kind={item.taskKind} />{item.taskStatus === "closed" ? <span className="hint">（已封存）</span> : null}</span>
               <span className="schedule-side">
-                {item.attendance === "present" ? <StatusChip tone="green">出席 {item.serviceHours ?? 0} 小時</StatusChip>
+                {item.attendance === "present" ? <StatusChip tone="green">{item.taskKind === "event" ? "出席活動" : `出席 ${item.serviceHours ?? 0} 小時`}</StatusChip>
                   : item.attendance === "absent" ? <StatusChip tone="red">缺席</StatusChip> : <StatusChip tone="gray">未確認</StatusChip>}
               </span>
             </li>

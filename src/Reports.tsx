@@ -4,13 +4,41 @@ import { errorOf, formatDateTime, getJson, postJson } from "./scheduleFormat";
 import { tabName } from "./siteState";
 import SystemBackup from "./SystemBackup";
 import ArchivePanel from "./ArchivePanel";
+import Fold from "./Fold";
 import { runSteps } from "./steps";
 
 type Status = { driveConnected: boolean; url: string | null; lastSyncedAt: string | null };
 type SyncResult = { url: string; syncedAt: string; created: boolean; counts: { volunteers: number; registrations: number; shifts: number; photos?: number } };
 
+/** R41: what the closed folds say (from /api/admin/backup/status, super admin only) */
+export type SuperNotes = { driveStatus: string; archive: { year: string; state: "unfinished" | "ready" } | null };
+
+/** R41: 資料報表 in three folds, each drawn (and its data read) only when opened; the backup and the annual archive open
+ * by themselves when they need the super admin. */
+export default function Reports({ csrfToken, superAdmin = false, backupAlert = false, notes = { driveStatus: "", archive: null }, onBackupChanged = () => {} }: {
+  csrfToken: string; superAdmin?: boolean; backupAlert?: boolean; notes?: SuperNotes; onBackupChanged?: () => void;
+}) {
+  const archive = superAdmin ? notes.archive : null;
+  return (
+    <div className="stack">
+      <Fold title="同步到 Google 試算表">
+        <SheetSync csrfToken={csrfToken} />
+      </Fold>
+      {superAdmin ? (
+        <Fold title="系統紀錄與備份" note={backupAlert ? "! 備份需要處理" : undefined} tone="red" openWhen={backupAlert}>
+          <SystemBackup csrfToken={csrfToken} onChanged={onBackupChanged} inFold />
+        </Fold>
+      ) : null}
+      <Fold title="年度封存" tone="amber" openWhen={archive?.state === "unfinished"}
+        note={archive ? archive.year + (archive.state === "unfinished" ? " 年封存未完成" : " 年封存檔待確認") : undefined}>
+        <ArchivePanel csrfToken={csrfToken} superAdmin={superAdmin} inFold onChanged={onBackupChanged} />
+      </Fold>
+    </div>
+  );
+}
+
 /** Sync all data to one Google Sheets spreadsheet; reports are then built in the spreadsheet. */
-export default function Reports({ csrfToken, superAdmin = false, onBackupChanged = () => {} }: { csrfToken: string; superAdmin?: boolean; onBackupChanged?: () => void }) {
+function SheetSync({ csrfToken }: { csrfToken: string }) {
   const [status, setStatus] = useState<Status | null>(null);
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState("");
@@ -48,10 +76,9 @@ export default function Reports({ csrfToken, superAdmin = false, onBackupChanged
   }
 
   return (
-    <div className="stack">
+    <>
       <article className="card">
         <div className="card-head">
-          <strong className="card-title-lg">同步到 Google 試算表</strong>
           {!status ? <StatusChip tone="gray">載入中</StatusChip> : status.driveConnected ? <StatusChip tone="green">雲端硬碟已連線</StatusChip> : <StatusChip tone="red">雲端硬碟未連線</StatusChip>}
         </div>
         <p className="hint">把志工名冊、登記紀錄、每月服務時數、任務班次、照片上傳紀錄整理成一份 Google 試算表，放在網站連線的雲端硬碟主資料夾裡的報表資料夾。每按一次就更新成最新資料。</p>
@@ -79,9 +106,6 @@ export default function Reports({ csrfToken, superAdmin = false, onBackupChanged
         <p className="hint">只含網站上還有的資料：年度封存後，已封存年度的紀錄在下面「年度封存」的試算表裡。</p>
         <p className="hint">試算表建立在超級管理員的雲端硬碟。其他管理員要打開，請超級管理員在雲端硬碟把這份試算表共用給他們。</p>
       </article>
-      {superAdmin ? <SystemBackup csrfToken={csrfToken} onChanged={onBackupChanged} /> : null}
-      {/* R40 (D-081): 年度封存 (super admin) and the archived years' summaries (every admin) */}
-      <ArchivePanel csrfToken={csrfToken} superAdmin={superAdmin} />
-    </div>
+    </>
   );
 }

@@ -293,8 +293,20 @@ function kindStatus(values: ReturnType<typeof fromFields>, kind: Kind) {
   };
 }
 
+/** R41: what the folded sections of 系統設定 and 資料報表 say while closed — an annual archive waiting for its second half
+ * to finish (or for its files to be confirmed). */
+type ArchiveNote = { year: string; state: "unfinished" | "ready" } | null;
+function archiveNoteOf(job: { phase?: string; year?: string; builtAt?: string } | null | undefined): ArchiveNote {
+  if (!job || typeof job.year !== "string") return null;
+  if (job.phase === "history" || job.phase === "delete" || job.phase === "finish") return { year: job.year, state: "unfinished" };
+  const built = typeof job.builtAt === "string" ? Date.parse(job.builtAt) : NaN;
+  if (job.phase === "ready" && Date.now() - built <= 24 * 3600_000) return { year: job.year, state: "ready" };
+  return null;
+}
+
 async function statusResponse(ctx: FirestoreContext): Promise<Response> {
-  const [integration, stored, autoJob] = await Promise.all([getDocument(ctx, INTEGRATION_PATH), getDocument(ctx, STATUS_PATH), loadJob<BackupState>(ctx, "backupAuto")]);
+  const [integration, stored, autoJob, archiveJob] = await Promise.all([getDocument(ctx, INTEGRATION_PATH), getDocument(ctx, STATUS_PATH),
+    loadJob<BackupState>(ctx, "backupAuto"), loadJob<{ phase?: string; year?: string; builtAt?: string }>(ctx, "annualArchive")]);
   const drive = fromFields(integration.fields);
   const values = fromFields(stored.fields);
   const folder = str(drive.backupFolderId);
@@ -307,6 +319,9 @@ async function statusResponse(ctx: FirestoreContext): Promise<Response> {
     manual: kindStatus(values, "manual"),
     attention: needsAttention(values, Date.now()),
     keep: KEEP_FILES,
+    // R41: shown on the folded sections — Drive needs connecting again, an annual archive is waiting
+    driveStatus: integration.exists ? str(drive.status) || "not_connected" : "not_connected",
+    archive: archiveNoteOf(archiveJob?.state),
   });
 }
 

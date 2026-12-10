@@ -4,6 +4,7 @@ import { FirestoreError, batchGet, commit, fromFields, getDocument, runQuery, to
 import { getFirestoreContext } from "./gcp";
 import { auditWrite, checkWrite, cleanText, docName, fail, getCaller, json, readJson } from "./access";
 import { keyHash, kvDelete, kvGetJson, kvPutJson } from "./kv";
+import { addPresent, emptyTotals, kindOf, type KindTotals } from "../src/taskKinds";
 
 // R13 (2026-12-04): volunteer roster for admins — list all approved volunteers with service totals,
 // suspend / restore, and correct the real name. Any admin (admin or super_admin) may use it.
@@ -22,55 +23,69 @@ export function taipeiYearRange(nowMs = Date.now()): { year: string; from: Date;
   const y = new Date(nowMs + TAIPEI_MS).getUTCFullYear();
   return { year: String(y), from: new Date(Date.UTC(y, 0, 1) - TAIPEI_MS), to: new Date(Date.UTC(y + 1, 0, 1) - TAIPEI_MS) };
 }
-/** R40 (D-081): 出席／時數 of this year only (shifts starting this year, Taiwan time); earlier years are in 歷年服務紀錄. */
-export async function serviceTotals(ctx: FirestoreContext): Promise<Map<string, { count: number; hours: number }>> {
+/** R40 (D-081): 出席／時數 of this year only (shifts starting this year, Taiwan time); earlier years are in 歷年服務紀錄.
+ * R41 (D-082): added up by the task's type — 值勤 (count, service hours), 增能課程 (count, training hours), 活動 (count). */
+export async function serviceTotals(ctx: FirestoreContext): Promise<Map<string, KindTotals>> {
   const range = taipeiYearRange();
   const [regs, shifts] = await Promise.all([
     runQuery(ctx, "registrations", { filters: [{ field: "attendance", op: "EQUAL", value: "present" }], select: ["status", "volunteerSub", "serviceHours", "shiftId"], limit: 20000 }),
     runQuery(ctx, "shifts", { filters: [{ field: "startAt", op: "GREATER_THAN_OR_EQUAL", value: range.from }, { field: "startAt", op: "LESS_THAN", value: range.to }], select: ["taskId"], limit: 20000 }),
   ]);
-  const thisYear = new Set(shifts.map((doc) => doc.id));
-  const totals = new Map<string, { count: number; hours: number }>();
+  const taskOfShift = new Map(shifts.map((doc) => [doc.id, str(fromFields(doc.fields).taskId)]));
+  // the type of each of this year's tasks (only the ones with present sign-ups are read)
+  const used = new Set<string>();
   for (const reg of regs) {
     const values = fromFields(reg.fields);
-    if (values.status !== "active" || !thisYear.has(str(values.shiftId))) continue;
+    const taskId = taskOfShift.get(str(values.shiftId));
+    if (values.status === "active" && taskId) used.add(taskId);
+  }
+  const ids = [...used];
+  const kinds = new Map<string, ReturnType<typeof kindOf>>();
+  for (let i = 0; i < ids.length; i += 100) {
+    const docs = await batchGet(ctx, ids.slice(i, i + 100).map((id) => "tasks/" + id));
+    for (const id of ids.slice(i, i + 100)) kinds.set(id, kindOf(fromFields(docs.get("tasks/" + id)?.fields).kind));
+  }
+  const totals = new Map<string, KindTotals>();
+  for (const reg of regs) {
+    const values = fromFields(reg.fields);
+    const taskId = taskOfShift.get(str(values.shiftId));
+    if (values.status !== "active" || !taskId) continue;
     const sub = str(values.volunteerSub);
-    const item = totals.get(sub) ?? { count: 0, hours: 0 };
-    item.count += 1;
-    item.hours += typeof values.serviceHours === "number" ? values.serviceHours : 0;
-    totals.set(sub, item);
+    totals.set(sub, addPresent(totals.get(sub) ?? emptyTotals(), kinds.get(taskId) ?? "fixed", typeof values.serviceHours === "number" ? values.serviceHours : 0));
   }
   return totals;
 }
 
 // R36 (D-077): the totals above read every present registration, a number that only grows. They are kept in Workers KV
-// for 10 minutes ("roster-totals:v1"; keyed by a hash of the LINE ID, never the ID itself) and cleared when an admin
-// marks attendance or cancels a sign-up (scheduling.ts). KV may take up to a minute to show the clearing in other
-// Cloudflare locations; without KV (or when its daily write limit is reached) the totals are read every time, as before.
-const TOTALS_KEY = "roster-totals:v1";
+// for 10 minutes (keyed by a hash of the LINE ID, never the ID itself) and cleared when an admin marks attendance or
+// cancels a sign-up (scheduling.ts). KV may take up to a minute to show the clearing in other Cloudflare locations;
+// without KV (or when its daily write limit is reached) the totals are read every time, as before.
+// R41: "v2" holds [值勤次數, 值勤時數, 課程次數, 訓練時數, 活動次數] (v1 had [次數, 時數] and is no longer read).
+const TOTALS_KEY = "roster-totals:v2";
 const TOTALS_TTL_SECONDS = 600;
-type CachedTotals = Record<string, [number, number]>;
+type CachedTotals = Record<string, [number, number, number, number, number]>;
 const totalsKey = (sub: string) => keyHash("roster-sub:" + sub);
 
 export async function forgetServiceTotals(env: Env): Promise<void> {
   await kvDelete(env, TOTALS_KEY);
 }
 
-async function rosterTotals(env: Env, ctx: FirestoreContext): Promise<(sub: string) => Promise<{ count: number; hours: number }>> {
+async function rosterTotals(env: Env, ctx: FirestoreContext): Promise<(sub: string) => Promise<KindTotals>> {
   const cached = await kvGetJson<CachedTotals>(env, TOTALS_KEY);
   if (cached && typeof cached === "object") {
     return async (sub) => {
       const item = cached[await totalsKey(sub)];
-      return Array.isArray(item) && typeof item[0] === "number" && typeof item[1] === "number" ? { count: item[0], hours: item[1] } : { count: 0, hours: 0 };
+      return Array.isArray(item) && item.length === 5 && item.every((n) => typeof n === "number")
+        ? { dutyCount: item[0], dutyHours: item[1], trainingCount: item[2], trainingHours: item[3], eventCount: item[4] } : emptyTotals();
     };
   }
   const totals = await serviceTotals(ctx);
   if (env.VFS_CACHE) {
     const value: CachedTotals = {};
-    for (const [sub, item] of totals) value[await totalsKey(sub)] = [item.count, item.hours];
+    for (const [sub, t] of totals) value[await totalsKey(sub)] = [t.dutyCount, t.dutyHours, t.trainingCount, t.trainingHours, t.eventCount];
     await kvPutJson(env, TOTALS_KEY, value, TOTALS_TTL_SECONDS);
   }
-  return async (sub) => totals.get(sub) ?? { count: 0, hours: 0 };
+  return async (sub) => totals.get(sub) ?? emptyTotals();
 }
 
 async function listRoster(env: Env, ctx: FirestoreContext, selfSub: string): Promise<Response> {
@@ -96,11 +111,17 @@ async function listRoster(env: Env, ctx: FirestoreContext, selfSub: string): Pro
       displayName: str(user.displayName) || str(v.displayName),
       status: v.status === "suspended" ? "suspended" : "active",
       approvedAt: v.approvedAt ?? null,
+      // R41: the date shown after 「停權」 (older suspended records; R18 replaced suspending with revoking)
+      suspendedAt: v.status === "suspended" ? v.suspendedAt ?? null : null,
       lastLoginAt: user.lastLoginAt ?? null,
       volunteerCode: str(v.volunteerCode),
       autoCode: doc.id.slice(-4).toUpperCase(),
-      presentCount: total.count,
-      serviceHours: total.hours,
+      // R41 (D-082): this year's 值勤 times and hours, 增能課程 hours, 活動 times
+      presentCount: total.dutyCount,
+      serviceHours: total.dutyHours,
+      trainingHours: total.trainingHours,
+      trainingCount: total.trainingCount,
+      eventCount: total.eventCount,
       isSelf: doc.id === selfSub,
       isSuperAdmin: users.get("admins/" + doc.id)?.role === "super_admin",
     };

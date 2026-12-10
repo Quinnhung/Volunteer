@@ -4,14 +4,15 @@ import { durationText, errorOf, errorText, formatDate, formatDateTime, formatTim
 import { tabName } from "./siteState";
 import { fetchData, updateData, useData } from "./dataCache";
 import { Refreshing } from "./Feedback";
-import ServiceHistory, { type PendingYear } from "./ServiceHistory";
+import ServiceHistory, { KindTag, type PendingYear } from "./ServiceHistory";
+import { emptyTotals, type KindTotals, type TaskKind } from "./taskKinds";
 
 type ServiceRecord = {
   shiftId: string; taskTitle: string; startAt: string; durationHours: number; durationMaxHours: number | null;
-  attendance: "present" | "absent" | null; serviceHours: number | null;
+  attendance: "present" | "absent" | null; serviceHours: number | null; kind?: TaskKind;
 };
 // R40 (D-081): this year only (Taiwan time); earlier years still online come as `pending`, archived years from /api/shifts/history
-type Records = { year: string; items: ServiceRecord[]; presentCount: number; totalHours: number; pending?: PendingYear[] };
+type Records = { year: string; items: ServiceRecord[]; presentCount: number; totalHours: number; totals?: KindTotals; pending?: PendingYear[] };
 
 type Shift = {
   id: string;
@@ -36,6 +37,8 @@ type Shift = {
   cancelDeadline: string;
   // R20: flexible slots (彈性時段)
   kind?: "fixed" | "flexible";
+  /** R41 (D-082): the task's type (固定班次／彈性時段／增能課程／活動) */
+  taskKind?: TaskKind;
   taskCapacity?: number | null;
   taskRemaining?: number | null;
   latestStartAt?: string | null;
@@ -116,6 +119,7 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
   const shiftsData = useData<ShiftList>(SHIFTS_URL);
   const items = shiftsData.data?.items ?? [];
   const records = useData<Records>(view === "mine" ? "/api/shifts/records" : null, RECORDS_MAX_AGE_MS).data ?? null;
+  const totals: KindTotals = records?.totals ?? { ...emptyTotals(), dutyCount: records?.presentCount ?? 0, dutyHours: records?.totalHours ?? 0 };
   const [busyId, setBusyId] = useState("");
   const [mode, setMode] = useState<OpenMode>(() => savedMode(window.location.hash));
   const [dateFrom, setDateFrom] = useState("");
@@ -317,7 +321,7 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
       <article className={"shift-row" + (item.status === "cancelled" ? " card-muted" : "")} key={item.id}>
         <div className="shift-row-main">
           <span className="shift-row-time">{timeOnly(item)}</span>
-          <strong className="shift-row-title">{item.taskTitle}{isFlexible(item) ? <span className="tag tag-inline">彈性時段</span> : null}</strong>
+          <strong className="shift-row-title">{item.taskTitle}{isFlexible(item) ? <span className="tag tag-inline">彈性時段</span> : <KindTag kind={item.taskKind} />}</strong>
           <span className="shift-row-meta">
             {[item.location, isFlexible(item) ? `值勤 ${hoursOf(item)} 小時` : "", gapView ? "" : shortPlaces(item), item.note, deadline].filter(Boolean).join("・")}
           </span>
@@ -399,17 +403,25 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
         {records ? (
           <section className="task-group">
             <h3>{records.year}年服務紀錄</h3>
-            <p className="section-intro">{records.items.length > 0 ? `今年出席 ${records.presentCount} 次，共 ${records.totalHours} 小時（以管理員確認出席為準）。` : "今年還沒有服務紀錄。"}</p>
+            {records.items.length > 0 ? (
+              // R41 (D-082): 值勤 (service hours), 增能課程 (training hours) and 活動 (times) are counted apart
+              <dl className="facts record-totals">
+                <dt>值勤</dt><dd>出席 {totals.dutyCount} 次，共 {totals.dutyHours} 小時</dd>
+                <dt>增能課程</dt><dd>出席 {totals.trainingCount} 次，共 {totals.trainingHours} 小時</dd>
+                <dt>活動</dt><dd>出席 {totals.eventCount} 次</dd>
+              </dl>
+            ) : <p className="section-intro">今年還沒有服務紀錄。</p>}
+            {records.items.length > 0 ? <p className="hint">以管理員確認出席為準。</p> : null}
             {records.items.length > 0 ? <div className="record-list">
               {records.items.map(record => (
                 <div className="record-row" key={record.shiftId}>
-                  <span className="record-main"><strong>{record.taskTitle}</strong><span className="hint">{shiftTimeText(record)}</span></span>
-                  {record.attendance === "present" ? <StatusChip tone="green">出席 {record.serviceHours} 小時</StatusChip>
+                  <span className="record-main"><strong>{record.taskTitle}<KindTag kind={record.kind} /></strong><span className="hint">{shiftTimeText(record)}</span></span>
+                  {record.attendance === "present" ? <StatusChip tone="green">{record.kind === "event" ? "出席活動" : `出席 ${record.serviceHours} 小時`}</StatusChip>
                     : record.attendance === "absent" ? <StatusChip tone="red">缺席</StatusChip> : <StatusChip tone="gray">待確認</StatusChip>}
                 </div>
               ))}
             </div> : null}
-            <ServiceHistory url="/api/shifts/history" pending={records.pending ?? []} current={{ year: records.year, count: records.presentCount, hours: records.totalHours }} />
+            <ServiceHistory url="/api/shifts/history" pending={records.pending ?? []} current={{ year: records.year, totals }} />
           </section>
         ) : null}
       </div>
@@ -447,11 +459,11 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
     );
   }
 
-  const groups: Array<{ taskId: string; title: string; description: string; flexible: boolean; shifts: Shift[] }> = [];
+  const groups: Array<{ taskId: string; title: string; description: string; flexible: boolean; taskKind?: TaskKind; shifts: Shift[] }> = [];
   for (const item of visible) {
     let group = groups.find(g => g.taskId === item.taskId);
     if (!group) {
-      group = { taskId: item.taskId, title: item.taskTitle, description: item.taskDescription, flexible: isFlexible(item), shifts: [] };
+      group = { taskId: item.taskId, title: item.taskTitle, description: item.taskDescription, flexible: isFlexible(item), taskKind: item.taskKind, shifts: [] };
       groups.push(group);
     }
     group.shifts.push(item);
@@ -462,7 +474,7 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
       {toolbar}
       {groups.length === 0 ? <p className="empty">{emptyText}</p> : groups.map(group => (
         <section className="task-group" key={group.taskId}>
-          <h3>{group.title}{group.flexible ? <span className="tag tag-inline">彈性時段</span> : null}</h3>
+          <h3>{group.title}{group.flexible ? <span className="tag tag-inline">彈性時段</span> : <KindTag kind={group.taskKind} />}</h3>
           {group.flexible && group.shifts[0].taskCapacity != null ? (
             <p className="task-description">合計 {group.shifts[0].taskCapacity} 人次，目前剩 {group.shifts[0].taskRemaining ?? 0}；在時段內自選開始時間，值勤 {hoursOf(group.shifts[0])} 小時。</p>
           ) : null}

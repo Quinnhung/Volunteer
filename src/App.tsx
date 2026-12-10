@@ -9,7 +9,8 @@ import LineBotPanel from "./LineBotPanel";
 import { BackfillSwitch } from "./BackfillPanel";
 import PhotoUpload from "./PhotoUpload";
 import { Feedback, useFeedback } from "./Feedback";
-import Reports from "./Reports";
+import Reports, { type SuperNotes } from "./Reports";
+import Fold from "./Fold";
 import VolunteerRoster from "./VolunteerRoster";
 import VolunteerShifts from "./VolunteerShifts";
 import SiteSettingsPage from "./SiteSettings";
@@ -267,17 +268,22 @@ export default function App() {
 
   // R24: reminder on the 報表 menu item when the weekly automatic backup failed (super admin only)
   const [backupAlert, setBackupAlert] = useState(false);
+  // R41: the same request also says whether Drive must be connected again and whether an annual archive is waiting,
+  // shown on the folded sections of 系統設定 and 資料報表
+  const [superNotes, setSuperNotes] = useState<SuperNotes>({ driveStatus: "", archive: null });
   const refreshBackup = useCallback(async () => {
     try {
       const response = await fetch("/api/admin/backup/status", { credentials: "same-origin" });
       if (!response.ok) return;
-      const result = await response.json() as { attention?: boolean };
+      const result = await response.json() as { attention?: boolean; driveStatus?: string; archive?: SuperNotes["archive"] };
       setBackupAlert(result.attention === true);
+      setSuperNotes({ driveStatus: result.driveStatus ?? "", archive: result.archive ?? null });
     } catch {
       // the reminder is only a hint
     }
   }, []);
-  useEffect(() => { if (isSuper) void refreshBackup(); else setBackupAlert(false); }, [isSuper, refreshBackup]);
+  useEffect(() => { if (isSuper) void refreshBackup(); else { setBackupAlert(false); setSuperNotes({ driveStatus: "", archive: null }); } }, [isSuper, refreshBackup]);
+  const driveNote = superNotes.driveStatus === "reauth_required" ? "需要重新連線" : superNotes.driveStatus === "not_connected" ? "尚未連線" : "";
 
   useEffect(() => {
     const query = new URLSearchParams(window.location.search);
@@ -626,35 +632,30 @@ export default function App() {
                     <VolunteerRoster csrfToken={account.csrfToken} onChanged={async () => { await refreshMe(); await refreshPending(); }} />
                   </>
                 ) : null}
-                {active === "reports" ? <Reports csrfToken={account.csrfToken} superAdmin={isSuper} onBackupChanged={() => void refreshBackup()} /> : null}
+                {active === "reports" ? <Reports csrfToken={account.csrfToken} superAdmin={isSuper} backupAlert={backupAlert} notes={superNotes} onBackupChanged={() => void refreshBackup()} /> : null}
                 {active === "tasks" ? <AdminTasks csrfToken={account.csrfToken} superAdmin={isSuper} /> : null}
                 {active === "system" ? (
                   <>
-                    <section className="settings-section">
-                      <h2 className="section-title">管理員</h2>
+                    {/* R41: every part is folded; a part is drawn (and its data read) only when opened */}
+                    <Fold title="管理員">
                       <AdminAccounts csrfToken={account.csrfToken} />
-                    </section>
-                    <section className="settings-section" id="member-access">
-                      <h2 className="section-title">新成員門禁與邀請連結</h2>
+                    </Fold>
+                    <Fold id="member-access" title="新成員門禁與邀請連結" note={site.memberGate === "closed" ? "門禁：關閉" : "門禁：開放"}>
                       <MemberGatePanel csrfToken={account.csrfToken} settings={site} onChanged={settings => { markSiteSaved(); showSettings(settings); }} />
                       <InvitePanel key={site.memberGate} csrfToken={account.csrfToken} scope="all" />
-                    </section>
-                    <section className="settings-section">
-                      <h2 className="section-title">雲端硬碟（照片與報表）</h2>
+                    </Fold>
+                    <Fold title="雲端硬碟（照片與報表）" note={driveNote || undefined} tone="red" openWhen={driveNote !== ""}>
                       <DrivePanel csrfToken={account.csrfToken} />
-                    </section>
-                    <section className="settings-section">
-                      <h2 className="section-title">LINE 機器人</h2>
+                    </Fold>
+                    <Fold title="LINE 機器人">
                       <LineBotPanel csrfToken={account.csrfToken} />
-                    </section>
-                    <section className="settings-section" id="backfill">
-                      <h2 className="section-title">補登服務紀錄</h2>
+                    </Fold>
+                    <Fold id="backfill" title="補登服務紀錄">
                       <BackfillSwitch csrfToken={account.csrfToken} />
-                    </section>
-                    <section className="settings-section" id="issue-reports">
-                      <h2 className="section-title">問題回報{issueCount > 0 ? `（${issueCount} 筆未處理）` : ""}</h2>
+                    </Fold>
+                    <Fold id="issue-reports" title="問題回報" note={issueCount > 0 ? `${issueCount} 筆未處理` : undefined} tone="amber">
                       <IssueReportList csrfToken={account.csrfToken} onChanged={() => void refreshIssues()} />
-                    </section>
+                    </Fold>
                   </>
                 ) : null}
                 {active === "site" ? <SiteSettingsPage csrfToken={account.csrfToken} onSaved={showSettings} /> : null}

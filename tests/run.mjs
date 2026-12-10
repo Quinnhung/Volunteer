@@ -29,9 +29,10 @@ if (unknown.length > 0) {
 }
 
 // R40: since R39 the shifts of one task must start in one year (D-080). These suites build tasks with shifts from now to
-// a few weeks ahead, so from mid-December to 2 January (Taiwan time) they run as of 40 days earlier (tests/clock-shift.mjs);
+// a few weeks ahead (R41: r41 marks attendance a few hours back and adds shifts a few days ahead, both in this year),
+// so from mid-December to 2 January (Taiwan time) they run as of 40 days earlier (tests/clock-shift.mjs);
 // the year boundary itself is tested in r39 and r40.
-const YEAR_END_SUITES = new Set(["scheduling", "r20", "r23", "r25"]);
+const YEAR_END_SUITES = new Set(["scheduling", "r20", "r23", "r25", "r41"]);
 const taipei = new Date(Date.now() + 8 * 3600_000);
 const nearYearEnd = (taipei.getUTCMonth() === 11 && taipei.getUTCDate() >= 15) || (taipei.getUTCMonth() === 0 && taipei.getUTCDate() <= 2);
 const CLOCK_SHIFT_MS = nearYearEnd ? -40 * 86400_000 : 0;

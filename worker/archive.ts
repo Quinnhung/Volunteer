@@ -10,6 +10,7 @@ import { ExportError, appendRows, ensureSpreadsheet, prepareTabs, safeText, writ
 import { forgetServiceTotals, taipeiYearRange } from "./roster";
 import { parseHistory, type ServiceYear } from "./scheduling";
 import { DAYS, STATE_PATH, USER_DAYS } from "./photos";
+import { KIND_LABEL, kindOf, type TaskKind } from "../src/taskKinds";
 
 // R40 (2026-12-10, D-081): 年度封存 — once a year (in January) the super admin moves last year's service out of the
 // live database, so the free Firestore quota is not used up by data that only grows. Super admin only, on 資料報表,
@@ -71,10 +72,12 @@ const PHASE_LABEL: Record<Phase, string> = {
   blocked: "需要先處理的事項", history: "寫入志工的歷年服務紀錄", delete: "刪除線上資料", finish: "完成",
 };
 
-type Counts = { tasks: number; shifts: number; registrations: number; present: number; hours: number; people: number; photos: number; photoDays: number; auditLogs: number };
+/** R41 (D-082): present = every attendance; hours = service hours (值勤); trainingHours = 增能課程; events = 活動 attended */
+type Counts = { tasks: number; shifts: number; registrations: number; present: number; hours: number; trainingHours: number; events: number; people: number; photos: number; photoDays: number; auditLogs: number };
 type ShiftInfo = [taskId: string, startAt: string, endAt: string, status: string, location: string, hours: number, capacity: number | "", registered: number];
 type TaskInfo = { title: string; location: string; status: string; kind: string };
-type Person = { name: string; count: number; hours: number; items: Array<[date: string, task: string, hours: number]> };
+/** count / hours: 值勤; R41: courses and events apart (an item's type comes from its task) */
+type Person = { name: string; count: number; hours: number; trainingCount?: number; trainingHours?: number; eventCount?: number; items: Array<[date: string, task: string, hours: number]> };
 type Cursor = { value: string; id: string; text?: boolean } | null;
 export type ArchiveState = {
   id: string; by: string; year: string; startedAt: string; builtAt?: string; confirmedAt?: string;
@@ -132,8 +135,9 @@ function taskTitle(state: ArchiveState, taskId: string): string {
   return state.tasks[taskId]?.title || "（已刪除的任務）";
 }
 function emptyCounts(): Counts {
-  return { tasks: 0, shifts: 0, registrations: 0, present: 0, hours: 0, people: 0, photos: 0, photoDays: 0, auditLogs: 0 };
+  return { tasks: 0, shifts: 0, registrations: 0, present: 0, hours: 0, trainingHours: 0, events: 0, people: 0, photos: 0, photoDays: 0, auditLogs: 0 };
 }
+const kindOfTask = (state: ArchiveState, taskId: string): TaskKind => kindOf(state.tasks[taskId]?.kind);
 function clone(state: ArchiveState): ArchiveState {
   return JSON.parse(JSON.stringify(state)) as ArchiveState;
 }
@@ -271,12 +275,24 @@ async function regStep(ctx: FirestoreContext, state: ArchiveState, out: string[]
   for (const row of rows) {
     const shift = state.shifts[row.shiftId];
     const person = state.people[row.sub] ?? { name: names.get(row.sub) || row.savedName || "（未知）", count: 0, hours: 0, items: [] };
-    person.count += 1;
-    person.hours = round1(person.hours + row.hours);
-    person.items.push([taipei(shift[1]).date, shift[0], row.hours]);
+    // R41 (D-082): by the task's type — 值勤 hours, 增能課程 training hours, 活動 times (no hours)
+    const kind = kindOfTask(state, shift[0]);
+    const hours = kind === "event" ? 0 : row.hours;
+    if (kind === "event") {
+      person.eventCount = (person.eventCount ?? 0) + 1;
+      state.counts.events += 1;
+    } else if (kind === "training") {
+      person.trainingCount = (person.trainingCount ?? 0) + 1;
+      person.trainingHours = round1((person.trainingHours ?? 0) + hours);
+      state.counts.trainingHours = round1(state.counts.trainingHours + hours);
+    } else {
+      person.count += 1;
+      person.hours = round1(person.hours + hours);
+      state.counts.hours = round1(state.counts.hours + hours);
+    }
+    person.items.push([taipei(shift[1]).date, shift[0], hours]);
     state.people[row.sub] = person;
     state.counts.present += 1;
-    state.counts.hours = round1(state.counts.hours + row.hours);
   }
   for (const [shiftId, n] of pending) {
     const shift = state.shifts[shiftId];
@@ -401,20 +417,21 @@ const ARCHIVE_TABS = [
   { title: "志工時數", sheetId: 205, frozen: true },
   { title: "照片日期", sheetId: 206, frozen: true },
 ];
-const TASK_HEADER: Cell[] = ["任務", "地點", "第一天", "最後一天", "班次數", "出席人數", "出席人次", "服務時數"];
+const TASK_HEADER: Cell[] = ["任務", "任務類型", "地點", "第一天", "最後一天", "班次數", "出席人數", "出席人次", "時數（值勤＝服務時數、增能課程＝訓練時數）"];
 const SHIFT_HEADER: Cell[] = ["日期", "開始時間", "結束時間", "任務", "地點", "時間長度（小時）", "名額", "已登記", "班次狀態"];
-const RECORD_HEADER: Cell[] = ["日期", "任務", "志工姓名", "服務時數"];
-const PEOPLE_HEADER: Cell[] = ["志工姓名", "出席次數", "服務時數"];
+const RECORD_HEADER: Cell[] = ["日期", "任務", "任務類型", "志工姓名", "時數"];
+const PEOPLE_HEADER: Cell[] = ["志工姓名", "值勤出席次數", "服務時數", "增能課程次數", "訓練時數", "活動次數"];
 const PHOTO_HEADER: Cell[] = ["活動日期", "檔案數", "雲端資料夾"];
 
-export type TaskSummary = { title: string; location: string; first: string; last: string; shifts: number; people: number; times: number; hours: number; attendees: Array<[name: string, count: number, hours: number]> };
+/** R41: kind is the task's type label (固定班次／彈性時段／增能課程／活動); an event's hours are 0 */
+export type TaskSummary = { title: string; kind: string; location: string; first: string; last: string; shifts: number; people: number; times: number; hours: number; attendees: Array<[name: string, count: number, hours: number]> };
 /** The year's tasks with their dates, shifts, attendees and hours (the 年度摘要 admins see after the archive). */
 export function taskSummaries(state: ArchiveState): TaskSummary[] {
   const byTask = new Map<string, TaskSummary & { subs: Map<string, [string, number, number]> }>();
   for (const [, shift] of Object.entries(state.shifts)) {
     const [taskId, startAt, , status, location] = shift;
     const date = taipei(startAt).date;
-    const t = byTask.get(taskId) ?? { title: taskTitle(state, taskId), location: state.tasks[taskId]?.location || location, first: date, last: date,
+    const t = byTask.get(taskId) ?? { title: taskTitle(state, taskId), kind: KIND_LABEL[kindOfTask(state, taskId)], location: state.tasks[taskId]?.location || location, first: date, last: date,
       shifts: 0, people: 0, times: 0, hours: 0, attendees: [], subs: new Map() };
     if (status !== "cancelled") t.shifts += 1;
     if (date < t.first) t.first = date;
@@ -449,17 +466,19 @@ async function sheetStep(env: Env, ctx: FirestoreContext, state: ArchiveState): 
       { title: "說明", rows: [
         [state.year + " 年度服務紀錄（年度封存）"],
         ["產生時間（台灣時間）", taipei(new Date().toISOString()).dateTime],
-        ["任務", state.counts.tasks], ["班次", state.counts.shifts], ["出席人次", state.counts.present], ["服務時數", state.counts.hours],
+        ["任務", state.counts.tasks], ["班次", state.counts.shifts], ["出席人次（全部類型）", state.counts.present], ["服務時數（值勤）", state.counts.hours],
+        ["訓練時數（增能課程）", state.counts.trainingHours], ["活動出席人次", state.counts.events],
         ["志工人數", state.counts.people], ["照片與影片", state.counts.photos], ["操作紀錄", state.counts.auditLogs],
         [""],
-        ["一年是 1 月 1 日到 12 月 31 日（台灣時間），以班次的開始時間決定年份；服務時數只計算管理員標記「出席」的登記。"],
+        ["一年是 1 月 1 日到 12 月 31 日（台灣時間），以班次的開始時間決定年份；時數只計算管理員標記「出席」的登記。"],
+        ["增能課程的出席記為訓練時數、活動只記次數，都不算進服務時數。"],
         ["完整的原始資料在同一個資料夾的 JSON 檔：" + (state.files?.jsonName ?? "")],
       ] },
       { title: "任務", rows: [TASK_HEADER] },
       { title: "班次", rows: [SHIFT_HEADER] },
       { title: "照片日期", rows: [PHOTO_HEADER] },
     ]);
-    await appendRows(token, sheet.id, "任務", taskSummaries(state).map((t) => [safeText(t.title), safeText(t.location), t.first, t.last, t.shifts, t.people, t.times, t.hours]));
+    await appendRows(token, sheet.id, "任務", taskSummaries(state).map((t) => [safeText(t.title), t.kind, safeText(t.location), t.first, t.last, t.shifts, t.people, t.times, t.hours]));
     await appendRows(token, sheet.id, "班次", shifts.map(([taskId, startAt, endAt, status, location, hours, capacity, registered]) => [
       taipei(startAt).date, taipei(startAt).time, taipei(endAt).time, safeText(taskTitle(state, taskId)), safeText(location || state.tasks[taskId]?.location),
       hours, capacity === "" ? "不限" : capacity, registered, SHIFT_STATUS[status] ?? "",
@@ -479,7 +498,8 @@ async function recordStep(env: Env, ctx: FirestoreContext, state: ArchiveState):
   const records: Cell[][] = [];
   for (const person of people) {
     for (const [date, taskId, hours] of [...person.items].sort((a, b) => a[0].localeCompare(b[0]))) {
-      records.push([date, safeText(taskTitle(state, taskId)), safeText(person.name), hours]);
+      const kind = kindOfTask(state, taskId);
+      records.push([date, safeText(taskTitle(state, taskId)), KIND_LABEL[kind], safeText(person.name), kind === "event" ? "" : hours]);
     }
   }
   records.sort((a, b) => String(a[0]).localeCompare(String(b[0])));
@@ -487,7 +507,7 @@ async function recordStep(env: Env, ctx: FirestoreContext, state: ArchiveState):
     // written from A1 with the header (not appended), so the same step run again writes the same rows
     await writeHeaders(token, state.files!.sheetId, [
       { title: "服務紀錄", rows: [RECORD_HEADER, ...records] },
-      { title: "志工時數", rows: [PEOPLE_HEADER, ...people.map((p) => [safeText(p.name), p.count, p.hours])] },
+      { title: "志工時數", rows: [PEOPLE_HEADER, ...people.map((p) => [safeText(p.name), p.count, p.hours, p.trainingCount ?? 0, p.trainingHours ?? 0, p.eventCount ?? 0])] },
     ]);
   } catch (error) {
     if (error instanceof ExportError) throw new ArchiveError(error.code, error.status);
@@ -501,8 +521,17 @@ async function recordStep(env: Env, ctx: FirestoreContext, state: ArchiveState):
 
 /** What a volunteer sees for this year in 歷年服務紀錄 (newest first). */
 function yearOfPerson(state: ArchiveState, person: Person): ServiceYear {
-  const items = [...person.items].sort((a, b) => b[0].localeCompare(a[0])).map(([date, taskId, hours]) => [date, taskTitle(state, taskId), hours] as [string, string, number]);
-  return { year: state.year, count: person.count, hours: person.hours, items };
+  // R41: an item's fourth value is its type when it is a course or an event
+  const items = [...person.items].sort((a, b) => b[0].localeCompare(a[0])).map(([date, taskId, hours]): ServiceYear["items"][number] => {
+    const kind = kindOfTask(state, taskId);
+    return kind === "training" || kind === "event" ? [date, taskTitle(state, taskId), hours, kind] : [date, taskTitle(state, taskId), hours];
+  });
+  return {
+    year: state.year, count: person.count, hours: person.hours,
+    ...(person.trainingCount ? { trainingCount: person.trainingCount, trainingHours: person.trainingHours ?? 0 } : {}),
+    ...(person.eventCount ? { eventCount: person.eventCount } : {}),
+    items,
+  };
 }
 /** Adds (or replaces) one year in a volunteer's history; running it twice gives the same result. */
 export function mergeHistory(raw: unknown, entry: ServiceYear): string {
@@ -581,6 +610,7 @@ function yearDocument(state: ArchiveState, status: "archiving" | "done", now: Da
   return {
     year: state.year, status, summary: JSON.stringify(summary),
     tasks: state.counts.tasks, shifts: state.counts.shifts, present: state.counts.present, hours: state.counts.hours,
+    trainingHours: state.counts.trainingHours, events: state.counts.events,
     people: state.counts.people, photos: state.counts.photos, auditLogs: state.counts.auditLogs,
     jsonUrl: state.files?.jsonUrl ?? "", sheetUrl: state.files?.sheetUrl ?? "", archivedAt: now,
   };
@@ -608,13 +638,14 @@ function view(state: ArchiveState | null) {
 async function status(ctx: FirestoreContext, superAdmin: boolean): Promise<Response> {
   const current = taipeiYearRange().year;
   const [years, job, earliest] = await Promise.all([
-    runQuery(ctx, YEARS, { select: ["year", "status", "tasks", "shifts", "present", "hours", "people", "photos", "auditLogs", "jsonUrl", "sheetUrl", "archivedAt", "doneAt"], limit: 100 }),
+    runQuery(ctx, YEARS, { select: ["year", "status", "tasks", "shifts", "present", "hours", "trainingHours", "events", "people", "photos", "auditLogs", "jsonUrl", "sheetUrl", "archivedAt", "doneAt"], limit: 100 }),
     superAdmin ? loadJob<ArchiveState>(ctx, JOB) : Promise.resolve(null),
     superAdmin ? runQueryPage(ctx, "shifts", { orderBy: "startAt", limit: 1, select: ["startAt"] }) : Promise.resolve([]),
   ]);
   const list = years.map((doc) => {
     const y = fromFields(doc.fields);
     return { year: str(y.year) || doc.id, status: y.status === "done" ? "done" : "archiving", tasks: num(y.tasks), shifts: num(y.shifts), present: num(y.present), hours: num(y.hours),
+      trainingHours: num(y.trainingHours), events: num(y.events),
       people: num(y.people), photos: num(y.photos), auditLogs: num(y.auditLogs), jsonUrl: str(y.jsonUrl) || null, sheetUrl: str(y.sheetUrl) || null,
       archivedAt: y.archivedAt ?? null, doneAt: y.doneAt ?? null };
   }).sort((a, b) => b.year.localeCompare(a.year));

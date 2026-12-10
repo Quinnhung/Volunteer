@@ -490,7 +490,9 @@ const logText = requestLogs.join("\n");
 check("request and cron logs: no LINE sub, token or file content", !logText.includes(SUPER) && !logText.includes(V2) && !/drive-tok|fs-tok|SECRET/.test(logText) &&
   logText.includes('{"method":"CRON","path":"/cron/backup","status":200') && logText.includes('"path":"/cron/backup","status":500') && logText.includes('"error":"DRIVE_TOKEN_REFRESH_FAILED"') && logText.includes("/api/admin/backup/manual/step"), logText.slice(-400));
 const reports = readFileSync(join(root, "src", "Reports.tsx"), "utf8"), app = readFileSync(join(root, "src", "App.tsx"), "utf8"), panel = readFileSync(join(root, "src", "SystemBackup.tsx"), "utf8");
-check("page: backup section only for the super admin; reminder on the 報表 menu item", reports.includes("{superAdmin ? <SystemBackup") && app.includes("superAdmin={isSuper}") &&
+// R41: the backup section is a fold (only for the super admin), opened by itself when the backup needs attention
+check("page: backup section only for the super admin; reminder on the 報表 menu item", reports.includes("{superAdmin ? (") && reports.includes("<SystemBackup") &&
+  reports.includes("openWhen={backupAlert}") && app.includes("superAdmin={isSuper}") &&
   app.includes('key === "reports" && backupAlert') && app.includes("/api/admin/backup/status") && panel.includes("/api/admin/backup/manual/step") && panel.includes("/api/admin/backup/manual/finish") && panel.includes("/api/admin/backup/sheet/step"));
 
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nALL CHECKS PASSED");

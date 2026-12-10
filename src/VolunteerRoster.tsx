@@ -10,6 +10,8 @@ import VolunteerSchedule from "./VolunteerSchedule";
 type Member = {
   id: string; realName: string; displayName: string; status: "active" | "suspended";
   approvedAt: string | null; lastLoginAt: string | null; presentCount: number; serviceHours: number; isSelf: boolean;
+  /** R41 (D-082): this year's 增能課程 hours and 活動 times; suspendedAt for 「停權」 */
+  trainingHours?: number; eventCount?: number; suspendedAt?: string | null;
   volunteerCode: string; autoCode: string; isSuperAdmin?: boolean;
 };
 type Application = {
@@ -167,10 +169,12 @@ export default function VolunteerRoster({ csrfToken, onChanged }: { csrfToken: s
       {loading ? <p className="hint">載入中…</p> : shown.length === 0 ? (
         <p className="empty">{active === "pending" && !keyword ? "目前沒有待審核的申請" : "沒有符合的資料"}</p>
       ) : (
+        <>
+        {year ? <p className="hint roster-year">時數與次數只算 {year} 年（值勤出席次數與歷年紀錄請按「排班」）。</p> : null}
         <div className="table-wrap roster-wrap">
           <table className="data-table roster-table">
             <thead>
-              <tr><th>姓名</th><th>志工編號</th><th>LINE 名稱</th><th>狀態</th><th>日期</th><th>最近登入</th><th className="num">{year ? year + " 出席" : "出席"}</th><th className="num">{year ? year + " 時數" : "時數"}</th><th>操作</th></tr>
+              <tr><th>姓名</th><th>志工編號</th><th>LINE 名稱</th><th>狀態</th><th>最近登入</th><th className="num">值勤時數</th><th className="num">訓練時數</th><th className="num">活動次數</th><th>操作</th></tr>
             </thead>
             <tbody>
               {shown.map(row => {
@@ -186,22 +190,24 @@ export default function VolunteerRoster({ csrfToken, onChanged }: { csrfToken: s
                       {m ? editable(row, "code", m.volunteerCode || m.autoCode + "（自動）", m.autoCode) : <span className="cell-fixed">—</span>}
                     </td>
                     <td data-label="LINE 名稱"><span className="cell-fixed">{row.displayName || "—"}</span></td>
+                    {/* R41: status and its date in one cell — 待審 申請日、啟用 核准日、停權 停權日、退件 審核日 */}
                     <td data-label="狀態">
-                      {row.status === "pending" ? <StatusChip tone="amber">待審核</StatusChip>
-                        : row.status === "active" ? <StatusChip tone="green">啟用中</StatusChip>
-                        : row.status === "suspended" ? <StatusChip tone="red">已停權</StatusChip>
-                        : <StatusChip tone="gray">未通過</StatusChip>}
-                    </td>
-                    <td data-label="日期">
-                      <span className="cell-fixed">
-                        {m ? "核准 " + day(m.approvedAt) : a?.status === "pending" ? "申請 " + day(a.appliedAt) : "審核 " + day(a?.reviewedAt ?? null)}
+                      <span className="status-date">
+                        {row.status === "pending" ? <StatusChip tone="amber">待審</StatusChip>
+                          : row.status === "active" ? <StatusChip tone="green">啟用</StatusChip>
+                          : row.status === "suspended" ? <StatusChip tone="red">停權</StatusChip>
+                          : <StatusChip tone="gray">退件</StatusChip>}
+                        <span className="cell-fixed">
+                          {m ? day(row.status === "suspended" ? m.suspendedAt ?? m.approvedAt : m.approvedAt) : a?.status === "pending" ? day(a.appliedAt) : day(a?.reviewedAt ?? null)}
+                        </span>
                       </span>
-                      {a && a.rejectedCount > 0 && a.status === "pending" ? <span className="hint">（曾未通過 {a.rejectedCount} 次）</span> : null}
+                      {a && a.rejectedCount > 0 && a.status === "pending" ? <span className="hint">（曾退件 {a.rejectedCount} 次）</span> : null}
                       {a?.status === "rejected" && a.reviewNote ? <span className="hint">備註：{a.reviewNote}</span> : null}
                     </td>
                     <td data-label="最近登入"><span className="cell-fixed">{m ? day(m.lastLoginAt) : "—"}</span></td>
-                    <td className="num" data-label="出席"><span className="cell-fixed">{m ? m.presentCount : "—"}</span></td>
-                    <td className="num" data-label="時數"><span className="cell-fixed">{m ? m.serviceHours : "—"}</span></td>
+                    <td className="num" data-label="值勤時數"><span className="cell-fixed">{m ? m.serviceHours : "—"}</span></td>
+                    <td className="num" data-label="訓練時數"><span className="cell-fixed">{m ? m.trainingHours ?? 0 : "—"}</span></td>
+                    <td className="num" data-label="活動次數"><span className="cell-fixed">{m ? m.eventCount ?? 0 : "—"}</span></td>
                     <td className="cell-actions">
                       {row.status === "pending" ? (
                         rejecting?.key === row.key ? (
@@ -243,6 +249,7 @@ export default function VolunteerRoster({ csrfToken, onChanged }: { csrfToken: s
             </tbody>
           </table>
         </div>
+        </>
       )}
     </div>
   );

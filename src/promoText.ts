@@ -7,6 +7,9 @@
 //   🕣 值勤時段：上午8:30起 或 下午15:00起
 //   👥 合計6個名額。
 // Pure functions (no React, no browser APIs) so they can be tested in Node.
+// R41 (D-082): 增能課程 and 活動 read 【12月份增能課程】／【12月份活動】 when every task is that type; when types are
+// mixed the header stays 值勤任務 and those tasks are labelled 【增能課程】／【活動】 before their name. Their wording
+// leaves out 「值勤」 (時段, 內容).
 
 export type PromoShift = {
   startAt: string; durationHours: number; durationMaxHours: number | null; capacity: number | null; registeredCount: number;
@@ -76,10 +79,13 @@ function sentence(text: string): string {
   return /[。！？!?.]$/.test(text) ? text : text + "。";
 }
 
-/** The lines for one task (without the header and the link). */
-export function taskLines(item: PromoItem, number: number | null, now = Date.now()): string[] {
+const TYPE_WORD: Record<string, string> = { training: "增能課程", event: "活動" };
+/** The lines for one task (without the header and the link). `labelled`: put 【增能課程】／【活動】 before the name. */
+export function taskLines(item: PromoItem, number: number | null, now = Date.now(), labelled = false): string[] {
   const shifts = promotable(item.shifts, now);
-  const lines = [`📌 ${number === null ? "" : number + ". "}${item.task.title}`];
+  const typeWord = TYPE_WORD[item.task.kind ?? ""];
+  const duty = !typeWord;
+  const lines = [`📌 ${number === null ? "" : number + ". "}${labelled && typeWord ? `【${typeWord}】` : ""}${item.task.title}`];
   if (shifts.length === 0) {
     lines.push("📅 目前沒有開放登記的班次");
     return lines;
@@ -91,7 +97,7 @@ export function taskLines(item: PromoItem, number: number | null, now = Date.now
     lines.push(`📅 ${mdw(dates[0])} ${slots[0]}`);
   } else {
     lines.push(`📅 ${dateRangesText(dates)}`);
-    lines.push(`🕣 值勤時段：${slots.join(" 或 ")}`);
+    lines.push(`🕣 ${duty ? "值勤時段" : "時段"}：${slots.join(" 或 ")}`);
   }
   if (flexible) {
     // R20: the task total (people × days for the whole period), not the sum of the slots
@@ -109,13 +115,13 @@ export function taskLines(item: PromoItem, number: number | null, now = Date.now
   const notes = [...new Set(shifts.map(shift => shift.note.trim()).filter(Boolean))];
   const extra = flexible
     ? ["可自行安排到場時間", `值勤至少${item.task.minHours ?? shifts[0].durationHours}小時`, ...notes]
-    : [...notes, ...(ranges.length === 1 ? [`每次值勤約${ranges[0]}小時`] : [])];
+    : [...notes, ...(ranges.length === 1 ? [`每次${duty ? "值勤" : ""}約${ranges[0]}小時`] : [])];
   if (extra.length) lines.push(`⏰ ${sentence(extra.map(text => text.replace(/[。．.]$/, "")).join("，"))}`);
   const places = [...new Set(shifts.map(shift => shift.location.trim()).filter(Boolean))];
   const place = places.length ? places.join("、") : item.task.location.trim();
   if (place) lines.push(`📍 地點：${place}`);
   const description = item.task.description.trim();
-  if (description) lines.push(/^服務內容/.test(description) ? description : `服務內容：${description}`);
+  if (description) lines.push(/^(服務)?內容/.test(description) ? description : `${duty ? "服務內容" : "內容"}：${description}`);
   return lines;
 }
 
@@ -125,9 +131,11 @@ export function buildPromo(items: PromoItem[], link: string, now = Date.now()): 
   const months = [...new Set(dates.map(date => Number(date.slice(5, 7))))];
   if (months.length === 0) months.push(Number(local(new Date(now).toISOString()).date.slice(5, 7)));
   const monthText = months.length === 1 ? `${months[0]}月份` : `${months[0]}～${months[months.length - 1]}月份`;
-  const blocks = items.map((item, index) => taskLines(item, items.length > 1 ? index + 1 : null, now).join("\n"));
+  const words = [...new Set(items.map(item => TYPE_WORD[item.task.kind ?? ""] ?? "值勤任務"))];
+  const headerWord = words.length === 1 ? words[0] : "值勤任務";
+  const blocks = items.map((item, index) => taskLines(item, items.length > 1 ? index + 1 : null, now, words.length > 1).join("\n"));
   return [
-    `📢【${monthText}值勤任務】`,
+    `📢【${monthText}${headerWord}】`,
     ...blocks,
     `👉 登記班次（請用 LINE 登入）：\n${link}`,
     "🌱 歡迎大家踴躍參與，謝謝！",

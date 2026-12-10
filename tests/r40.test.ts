@@ -324,7 +324,8 @@ let rows = yearRows(r.body.records.pending, r.body.years);
 check("the fold: 整理中 years first by year, then archived years, newest first; 歷年合計 includes this year",
   JSON.stringify(rows.map((x) => x.label)) === JSON.stringify([LAST + "年（整理中）", OLD + "年（整理中）", EARLY + "年"]) &&
   rows[0].items[0].date === LAST + "/12/31" && rows[2].items[0].date === EARLY + "/05/02" &&
-  JSON.stringify(grandTotal(rows, { year: String(CUR), count: 1, hours: 4 })) === JSON.stringify({ count: 1 + 3 + 1 + 2, hours: 4 + 6 + 2 + 3 }), rows);
+  JSON.stringify(grandTotal(rows, { year: String(CUR), totals: { dutyCount: 1, dutyHours: 4, trainingCount: 0, trainingHours: 0, eventCount: 0 } })) ===
+    JSON.stringify({ dutyCount: 1 + 3 + 1 + 2, dutyHours: 4 + 6 + 2 + 3, trainingCount: 0, trainingHours: 0, eventCount: 0 }), rows);
 
 // ---------------------------------------------------------------- 2. who may use it
 r = await J(get(ADM, "/api/admin/archive"));
@@ -382,7 +383,7 @@ b = await build(LAST);
 const ready = b.last.body;
 const PRESENT = 6 + 320, HOURS = 3 + 1.5 + 2 + 2 + 2 + 1 + 320;
 check("ready: the year's counts (tasks, shifts, sign-ups, times present, hours, people, photos, photo dates, audit entries)", b.last.status === 200 && ready.done === true && ready.phase === "ready" &&
-  JSON.stringify(ready.counts) === JSON.stringify({ tasks: 4, shifts: 325, registrations: 329, present: PRESENT, hours: HOURS, people: 3, photos: 599, photoDays: 3, auditLogs: 1101 }), ready);
+  JSON.stringify(ready.counts) === JSON.stringify({ tasks: 4, shifts: 325, registrations: 329, present: PRESENT, hours: HOURS, trainingHours: 0, events: 0, people: 3, photos: 599, photoDays: 3, auditLogs: 1101 }), ready);
 check("in steps: every step within the free plan's limits (≤ 25 outside calls), several steps", b.maxSub <= 25 && b.steps.length >= 8, { maxSub: b.maxSub, steps: b.steps.length });
 const folder = archiveFolder();
 check("the Drive folder 年度封存 is made in the main folder and remembered", !!folder && integ().archiveFolderId === folder![0], integ());
@@ -403,7 +404,7 @@ const tab = (t: string) => tabs.find((s) => s.title === t)?.values ?? [];
 check("spreadsheet 「" + LAST + "年度服務紀錄」 in 年度封存 with six tabs", !!book && book[1].parents[0] === folder![0] &&
   JSON.stringify(tabs.map((s) => s.title)) === JSON.stringify(["說明", "任務", "班次", "服務紀錄", "志工時數", "照片日期"]), tabs.map((s) => s.title));
 const taskRow = tab("任務").find((x) => x[0] === "淨灘");
-check("任務: dates, shifts (a cancelled shift left out), people, times, hours", tab("任務").length === 5 && JSON.stringify(taskRow) === JSON.stringify(["淨灘", "福隆海灘", day(LAST, 3, 15), day(LAST, 12, 31), 2, 3, 4, 8.5]), tab("任務"));
+check("任務: dates, shifts (a cancelled shift left out), people, times, hours", tab("任務").length === 5 && JSON.stringify(taskRow) === JSON.stringify(["淨灘", "固定班次", "福隆海灘", day(LAST, 3, 15), day(LAST, 12, 31), 2, 3, 4, 8.5]), tab("任務"));
 check("班次, 服務紀錄 and 照片日期: one row each (with the folder links)", tab("班次").length === 326 && tab("服務紀錄").length === PRESENT + 1 && tab("照片日期").length === 4 &&
   tab("照片日期")[1][2] === "https://drive.google.com/drive/folders/pf1" && tab("服務紀錄")[1][0] === day(LAST, 3, 15), { shifts: tab("班次").length, records: tab("服務紀錄").length, photos: tab("照片日期") });
 const people = tab("志工時數");
@@ -478,7 +479,7 @@ check("我的班表: this year unchanged; the archived year no longer online (th
 const archived = (await J(get(V1, "/api/shifts/history"))).body.years;
 rows = yearRows(r.body.pending, archived);
 check("歷年服務紀錄: " + LAST + " now from the archive, between the years", JSON.stringify(rows.map((x) => x.label)) === JSON.stringify([LAST + "年", OLD + "年（整理中）", EARLY + "年"]) &&
-  rows[0].items.length === 3 && rows[0].items[0].date === LAST + "/12/31" && grandTotal(rows, { year: String(CUR), count: 1, hours: 4 }).hours === 15, rows);
+  rows[0].items.length === 3 && rows[0].items[0].date === LAST + "/12/31" && grandTotal(rows, { year: String(CUR), totals: { dutyCount: 1, dutyHours: 4, trainingCount: 0, trainingHours: 0, eventCount: 0 } }).dutyHours === 15, rows);
 roster = await J(get(ADM, "/api/admin/volunteer-roster"));
 check("志工名冊: still this year's totals", rowOf(roster, V1).presentCount === 1 && rowOf(roster, V1).serviceHours === 4);
 r = await J(get(ADM, "/api/admin/archive"));
