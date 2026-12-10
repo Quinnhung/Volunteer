@@ -28,6 +28,7 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const val = (v: any) => v?.stringValue ?? v?.timestampValue ?? (v?.integerValue !== undefined ? Number(v.integerValue) : v?.booleanValue ?? null);
 function matches(fields: any, f: any): boolean {
   const left = fields?.[f.field.fieldPath]; if (!left) return false;
+  if (f.op === "IN") return f.value.arrayValue.values.some((x: any) => x.stringValue === left.stringValue);
   const rv = f.value.timestampValue ?? f.value.stringValue;
   const lv = left.timestampValue ?? left.stringValue;
   if (f.op === "EQUAL") return lv === rv;
@@ -80,7 +81,22 @@ function matches(fields: any, f: any): boolean {
     const q = body.structuredQuery; const coll = q.from[0].collectionId;
     const filters = q.where?.compositeFilter ? q.where.compositeFilter.filters.map((f: any) => f.fieldFilter) : q.where ? [q.where.fieldFilter] : [];
     let docs = [...store.entries()].filter(([p]) => p.startsWith(coll + "/") && p.split("/").length === 2).filter(([, d]) => filters.every((f: any) => matches(d.fields, f)));
-    if (q.orderBy) { const k = q.orderBy[0].field.fieldPath; docs.sort((a, b) => String(val(a[1].fields[k])).localeCompare(String(val(b[1].fields[k])))); }
+    // R37: orderBy [field, __name__] with a direction, and startAt [value, reference] (runQueryPage)
+    const orders = (q.orderBy ?? []).map((o: any) => ({ k: o.field.fieldPath, desc: o.direction === "DESCENDING" }));
+    const keyOf = (entry: [string, any], k: string) => k === "__name__" ? entry[0] : String(val(entry[1].fields[k]) ?? "");
+    if (orders.length && orders[0].k !== "__name__") docs = docs.filter(([, d]) => d.fields[orders[0].k] !== undefined);
+    const cmp = (a: [string, any], b: [string, any]) => {
+      for (const o of orders) { const x = keyOf(a, o.k), y = keyOf(b, o.k); if (x !== y) return (x < y ? -1 : 1) * (o.desc ? -1 : 1); }
+      return 0;
+    };
+    if (orders.length) docs.sort(cmp);
+    if (q.startAt) {
+      const vals = q.startAt.values;
+      const cursor: [string, any] = vals.length === 1
+        ? [vals[0].referenceValue.slice(PREFIX.length), { fields: {} }]
+        : [vals[1].referenceValue.slice(PREFIX.length), { fields: { [orders[0].k]: vals[0] } }];
+      docs = docs.filter((entry) => { const c = cmp(entry, cursor); return q.startAt.before ? c >= 0 : c > 0; });
+    }
     docs = docs.slice(0, q.limit ?? 1e9);
     return res(200, docs.length ? docs.map(([p, d]) => ({ document: { name: PREFIX + p, fields: d.fields }, readTime: "t" })) : [{ readTime: "t" }]);
   }
@@ -149,7 +165,16 @@ const fsFetch = (globalThis as any).fetch;
     if (rest.includes("/values:batchClear")) { for (const r of body.ranges) { const sh = byTitle(r); if (!sh) return res(400, { error: "range" }); sh.values = []; } return res(200, {}); }
     if (rest.includes("/values:batchUpdate")) {
       if (body.valueInputOption !== "USER_ENTERED") return res(400, { error: "vio" });
-      for (const d of body.data) { const sh = byTitle(d.range); if (!sh || !d.range.endsWith("!A1")) return res(400, { error: "range" }); sh.values = d.values; }
+      // R37: rows from A1 (a header, or a whole small tab); rows below are kept
+      for (const d of body.data) { const sh = byTitle(d.range); if (!sh || !d.range.endsWith("!A1")) return res(400, { error: "range" }); d.values.forEach((row: any, i: number) => { sh.values[i] = row; }); }
+      return res(200, {});
+    }
+    if (rest.includes(":append")) {
+      // R37: rows added below the table (the tab grows as needed)
+      const u = new URL(url); const range = decodeURIComponent(rest.split("/values/")[1].split(":append")[0]);
+      const sh = byTitle(range);
+      if (!sh || u.searchParams.get("valueInputOption") !== "USER_ENTERED" || u.searchParams.get("insertDataOption") !== "OVERWRITE") return res(400, { error: "append" });
+      sh.values.push(...body.values);
       return res(200, {});
     }
     return res(200, { sheets: book.map(s => ({ properties: { sheetId: s.sheetId, title: s.title } })) });
@@ -264,22 +289,37 @@ check("delete -> gone, audit", (await post(ADM, `/api/admin/announcements/${A2}/
 check("delete missing -> 404, bad id -> 404", (await post(ADM, `/api/admin/announcements/${A2}/delete`)).status === 404 && (await post(ADM, "/api/admin/announcements/x/delete")).status === 404);
 check("announcement CSRF required", (await call("POST", "/api/admin/announcements", { Cookie: acct[ADM].ck, Origin: ORIGIN }, JSON.stringify({ title: "t", body: "b" }))).status === 403);
 
+// R37: the report is written in steps: start, then step until done (as the page does)
+let syncMaxSub = 0, syncSteps = 0;
+async function syncReport(s = ADM): Promise<{ status: number; body: any }> {
+  syncMaxSub = 0; syncSteps = 0;
+  const start = await J(post(s, "/api/admin/reports/sheets/start"));
+  syncMaxSub = Math.max(syncMaxSub, sub);
+  if (start.status !== 200) return start;
+  for (let i = 0; i < 100; i++) {
+    const step = await J(post(s, "/api/admin/reports/sheets/step", { job: start.body.job }));
+    syncMaxSub = Math.max(syncMaxSub, sub); syncSteps++;
+    if (step.status !== 200 || step.body.done) return step;
+  }
+  return { status: 0, body: "too many steps" };
+}
+
 // ================================================================ Google Sheets export
 let st = await J(get(ADM, "/api/admin/reports/sheets"));
 check("sheets status: drive not connected yet", st.body.driveConnected === false && st.body.url === null);
-check("sync without Drive -> DRIVE_NOT_CONNECTED", (await J(post(ADM, "/api/admin/reports/sheets/sync"))).body.error === "DRIVE_NOT_CONNECTED");
+check("sync without Drive -> DRIVE_NOT_CONNECTED", (await syncReport()).body.error === "DRIVE_NOT_CONNECTED");
 set("systemIntegrations/googleDrive", { status: "connected", refreshTokenEncrypted: await encrypt(env, "refresh-1"), folderId: "folder1", folderName: "Volunteer Flow Sync 照片" });
 driveFiles.set("folder1", { name: "Volunteer Flow Sync 照片", mimeType: "application/vnd.google-apps.folder", parents: ["root"], trashed: false });
-check("volunteer cannot sync -> 403", (await post(V1, "/api/admin/reports/sheets/sync")).status === 403);
-check("sync needs CSRF", (await call("POST", "/api/admin/reports/sheets/sync", { Cookie: acct[ADM].ck, Origin: ORIGIN })).status === 403);
+check("volunteer cannot sync -> 403", (await post(V1, "/api/admin/reports/sheets/start")).status === 403 && (await post(V1, "/api/admin/reports/sheets/step", { job: "x" })).status === 403);
+check("sync needs CSRF", (await call("POST", "/api/admin/reports/sheets/start", { Cookie: acct[ADM].ck, Origin: ORIGIN })).status === 403);
 set("photoUploads/P1", { fileName: "=IMG_1_V002.jpg", originalFileName: "=IMG_1.jpg", kind: "photo", sizeBytes: 2621440, date: "2026-11-20", uploaderName: "王曉華", uploaderCode: "V002", uploadedBy: V2, uploadedAt: new Date("2026-11-20T03:00:00Z"), status: "completed" });
 set("photoUploads/P2", { fileName: "x.jpg", kind: "photo", sizeBytes: 1, date: "2026-11-21", status: "failed", uploadedAt: new Date() });
 sheetsDisabled = true;
-r = await J(post(ADM, "/api/admin/reports/sheets/sync"));
+r = await syncReport();
 check("Sheets API disabled -> SHEETS_API_DISABLED (409)", r.status === 409 && r.body.error === "SHEETS_API_DISABLED", r);
 sheetsDisabled = false;
 googleLog.length = 0;
-r = await J(post(ADM, "/api/admin/reports/sheets/sync"));
+r = await syncReport();
 const sheetIdOf = (u: string) => u.split("/d/")[1].split("/")[0];
 const first = r.body.url ? sheetIdOf(r.body.url) : "";
 const book = () => spreadsheets.get(first)!;
@@ -307,18 +347,22 @@ check("任務班次: 3 shifts incl. cancelled", tab("任務班次").values.lengt
 check("export doc saved, audit sheets_sync", store.get("systemIntegrations/googleSheetsExport")?.fields.spreadsheetId.stringValue === first && audits("sheets_sync") === 1);
 st = await J(get(ADM, "/api/admin/reports/sheets"));
 check("status shows link and last sync", st.body.driveConnected === true && st.body.url === r.body.url && !!st.body.lastSyncedAt);
-check("Google calls: check 報表 folder, drive create, sheets get/batchUpdate/clear/update", googleLog.join("|") === "GET drive|POST drive|GET sheets |POST sheets :batchUpdate|POST sheets /values:batchClear|POST sheets /values:batchUpdate", googleLog);
+// R37: tabs prepared and headers written at the start; rows added by the steps; 說明／志工名冊／服務時數 at the end
+const appendOf = (title: string) => "POST sheets /values/" + encodeURIComponent("'" + title + "'!A1") + ":append";
+check("[R37] Google calls: 報表 folder, spreadsheet, tabs + clear + headers, rows per step (shifts, sign-ups, photos), summary tabs",
+  googleLog.join("|") === ["GET drive", "POST drive", "GET sheets ", "POST sheets :batchUpdate", "POST sheets /values:batchClear", "POST sheets /values:batchUpdate",
+    appendOf("任務班次"), appendOf("登記紀錄"), appendOf("照片上傳"), "POST sheets /values:batchUpdate", appendOf("志工名冊"), appendOf("服務時數")].join("|"), googleLog);
 // user adds own report tab; data shrinks; second sync reuses the same spreadsheet
 book().push({ sheetId: 999, title: "我的報表", values: [["=SUM('服務時數'!E:E)"]], frozen: 0 });
 store.delete(`registrations/${S2}__${SUPER}`);
 googleLog.length = 0;
 let maxSub = 0;
-r = await J(post(ADM, "/api/admin/reports/sheets/sync")); maxSub = sub;
+r = await syncReport(); maxSub = syncMaxSub;
 check("second sync reuses spreadsheet, keeps own tab, rewrites data", r.body.created === false && sheetIdOf(r.body.url) === first && tab("我的報表").values[0][0] === "=SUM('服務時數'!E:E)" &&
   tab("登記紀錄").values.length === 5 && googleLog[0] === "GET drive" && !googleLog.includes("POST drive"), { r, googleLog });
-check("subrequests per sync <= 25", maxSub <= 25, maxSub);
+check("[R37] each request of a sync stays small (subrequests <= 20)", maxSub <= 20, maxSub);
 driveFiles.get(first)!.trashed = true;
-r = await J(post(ADM, "/api/admin/reports/sheets/sync"));
+r = await syncReport();
 check("trashed spreadsheet -> new one created", r.body.created === true && sheetIdOf(r.body.url) !== first && store.get("systemIntegrations/googleSheetsExport")?.fields.spreadsheetId.stringValue === sheetIdOf(r.body.url));
 // R24: a spreadsheet made before R24 in the main folder is moved into 報表
 const legacyId = "legacy1";
@@ -326,16 +370,16 @@ driveFiles.set(legacyId, { name: "Volunteer Flow Sync 資料", mimeType: "applic
 spreadsheets.set(legacyId, [{ sheetId: 0, title: "說明", values: [], frozen: 0 }]);
 set("systemIntegrations/googleSheetsExport", { spreadsheetId: legacyId, url: "https://docs.google.com/spreadsheets/d/legacy1/edit" });
 googleLog.length = 0;
-r = await J(post(ADM, "/api/admin/reports/sheets/sync"));
+r = await syncReport();
 check("[R24] old spreadsheet in the main folder is moved into 報表, not recreated", r.status === 200 && r.body.created === false && sheetIdOf(r.body.url) === legacyId &&
   JSON.stringify(driveFiles.get(legacyId)?.parents) === JSON.stringify([reportsDir]) && googleLog.includes("PATCH drive"), { r, googleLog, parents: driveFiles.get(legacyId)?.parents });
 // R24: 報表 deleted in Drive -> made again, spreadsheet moved into the new one
 driveFiles.get(reportsDir)!.trashed = true;
-r = await J(post(ADM, "/api/admin/reports/sheets/sync"));
+r = await syncReport();
 const reportsDir2 = store.get("systemIntegrations/googleDrive")?.fields.reportsFolderId?.stringValue ?? "";
 check("[R24] trashed 報表 folder -> new 報表 folder, spreadsheet moved there", r.status === 200 && reportsDir2 !== reportsDir && driveFiles.get(reportsDir2)?.name === "報表" &&
   driveFiles.get(legacyId)?.parents.includes(reportsDir2) === true, { reportsDir2, parents: driveFiles.get(legacyId)?.parents });
 set("systemIntegrations/googleDrive", { status: "reauth_required", refreshTokenEncrypted: await encrypt(env, "refresh-1"), folderId: "folder1" });
-check("Drive needs re-auth -> DRIVE_NOT_CONNECTED", (await J(post(ADM, "/api/admin/reports/sheets/sync"))).body.error === "DRIVE_NOT_CONNECTED");
+check("Drive needs re-auth -> DRIVE_NOT_CONNECTED", (await syncReport()).body.error === "DRIVE_NOT_CONNECTED");
 check("unknown report path -> 404", (await get(ADM, "/api/admin/reports/other")).status === 404);
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nALL CHECKS PASSED");

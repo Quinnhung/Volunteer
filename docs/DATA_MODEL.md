@@ -33,6 +33,7 @@
 | `driveUploadSessions` | 進行中的分段上傳工作階段 |
 | `sessions` | 網站 Session |
 | `system` | 初始化紀錄（bootstrap）、網站設定（siteSettings）、備份狀態（backupStatus，R24） |
+| `batchJobs` | 分批工作的進度（R37）：自動備份、手動備份、系統紀錄試算表、資料報表同步各一份 |
 | `privacyNotices` | 個資告知每個版本的全文 |
 | `systemIntegrations` | 雲端硬碟連線（googleDrive）與試算表匯出狀態（googleSheetsExport） |
 | `invites` | 一次性邀請連結（R32，只存連結的雜湊） |
@@ -315,6 +316,19 @@ Drive 上傳工作階段網址視為敏感資料，只在 Worker 使用，不回
 
 自動與手動各自用 updateMask 只更新自己的欄位。這份文件不放進備份（D-064）。
 
+### 3.13d batchJobs/{name}（R37）
+
+四份文件：`backupAuto`、`backupManual`、`systemLog`、`reportSheet`（D-078）。
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| state | string | 工作進度（JSON 文字）：工作代號、開始的人（LINE sub）與時間、讀到哪一類資料與最後一筆的文件 ID（或時間＋文件 ID）、已讀筆數；備份另記 KV 片段的鍵名與台灣日期（自動），系統紀錄與報表另記同步需要的名稱對照（姓名、志工編號、任務名稱）與累計時數 |
+| updatedAt | timestamp | 最近一次更新 |
+
+- 每一步以文件的 `updateTime` 為前置條件存回，兩個請求同時做同一步時只有一個算數（另一個回 409 `BUSY_TRY_AGAIN`）。
+- 系統紀錄與報表的工作在完成或出錯時刪除；中途關閉頁面的留到下一次同步時被取代（1 小時後不能再繼續）。備份工作保留到下一次備份（只有鍵名與筆數）。
+- 不放進備份、不匯出到試算表；可以隨時刪除（進行中的備份或同步要重新開始）。
+
 ### 3.13b privacyNotices/{version}
 
 | 欄位 | 型別 | 說明 |
@@ -349,7 +363,7 @@ Drive 上傳工作階段網址視為敏感資料，只在 Worker 使用，不回
 | lastSyncedAt | timestamp | 最近同步時間 |
 | lastSyncedBy | string | 最近同步的管理員 LINE sub |
 
-試算表在「報表」子資料夾（R24 起；原本在主資料夾的會在下次同步時搬進去）；被移到垃圾桶時，下次同步會重新建立並更新這份文件。
+試算表在「報表」子資料夾（R24 起；原本在主資料夾的會在下次同步時搬進去）；被移到垃圾桶時，下次同步會重新建立並更新這份文件。R37 起開始同步時就記下 spreadsheetId 與 url（中途停止也不會在下次另建一份），lastSyncedAt／lastSyncedBy 在全部寫完時更新。
 
 ### 3.15a systemIntegrations/lineMessaging（R26）
 
@@ -435,10 +449,12 @@ Channel secret 與 access token 不在這裡（只在 Cloudflare 祕密）。這
 - issueReports：不加條件
 - privacyNotices：不加條件（最多 100 筆，在 Worker 內依序號排序）
 - invites：不加條件（R32）；受邀志工送出申請時由 users 的 inviteHash 直接讀邀請文件，不用查詢
-- 報表同步與志工名冊會讀整個 tasks、shifts、registrations、volunteers、photoUploads 集合；照片摘要重建時讀整個 photoUploads 與三種摘要集合（只在 photoStats/summary 不存在時）
-- R24 備份依文件名稱（`__name__`）排序、每頁 1,000 筆分頁讀取各集合；系統紀錄試算表讀各集合全部，以及 auditLogs 的 createdAt（大於等於 12 個月前）
+- 志工名冊會讀整個 tasks、shifts、registrations、volunteers 集合；照片摘要重建時讀整個 photoUploads 與三種摘要集合（只在 photoStats/summary 不存在時）
+- R37 分批讀取（D-078，`runQueryPage`：依一個欄位排序再加 `__name__` 同方向排序，游標為「欄位值＋文件」，同一時間的很多筆不會漏或重複；單欄位索引即可）：
+  - 備份與系統紀錄試算表：各集合依 `__name__` 每頁 500 筆；auditLogs 依 createdAt（大於等於 12 個月前）由新到舊、每頁 500 筆
+  - 報表同步：shifts 依 startAt 每頁 60 筆，再以 registrations 的 shiftId IN（每次 30 個班次）讀它們的登記；photoUploads 依 uploadedAt 每頁 500 筆；tasks、volunteers 在開始時讀一次（只讀需要的欄位）；LINE 名稱以 users 批次讀取（每次 300 個）
 
-日後若需要多欄位條件或排序，再依 Firestore 錯誤訊息建立複合索引。照片清單已改為讀摘要與單一日期（R35）；報表同步、名冊等其他整個集合的讀取見 ROADMAP 第 2 節。
+日後若需要多欄位條件或排序，再依 Firestore 錯誤訊息建立複合索引。照片清單已改為讀摘要與單一日期（R35）；報表同步、備份、系統紀錄改為分批（R37）；名冊等其他整個集合的讀取見 ROADMAP 第 2 節。
 
 ## 5. 交易與一致性
 
@@ -455,7 +471,7 @@ Channel secret 與 access token 不在這裡（只在 Cloudflare 祕密）。這
 - 個人資料在網站營運期間保存，停止使用網站時全部刪除（D-055）。
 - 封測資料在正式上線前清空一次，範圍與步驟見 [操作手冊](OPERATIONS.md)（D-054）。`system`（含網站設定）與 `privacyNotices` 保留。
 - 網站沒有刪除個人資料的功能；個別刪除要求由專案擁有者依操作手冊處理。
-- R24 起每週日凌晨 3 點自動備份成 JSON（另可手動備份），存在超級管理員雲端硬碟的「系統紀錄與備份」資料夾，自動、手動各保留最近 4 份（D-064）。不含 sessions、systemIntegrations、issueReportLimits、driveUploadSessions、invites（R32）與 POC 測試集合。還原原則見操作手冊。
+- R24 起每週日凌晨 3 點自動備份成 JSON（另可手動備份），存在超級管理員雲端硬碟的「系統紀錄與備份」資料夾，自動、手動各保留最近 4 份（D-064）。R37 起分批讀取（週日 03:00～03:58 每 2 分鐘一批，D-078）。不含 sessions、systemIntegrations、issueReportLimits、driveUploadSessions、invites（R32）、batchJobs（R37）、照片摘要（R35）與 POC 測試集合。還原原則見操作手冊。
 
 ## 7. Workers KV（快取，不是資料來源）
 
@@ -468,3 +484,4 @@ R23 起 Worker 用 Cloudflare Workers KV（命名空間 `volunteer-flow-sync-cac
 | `public:site:v1` | `/api/public/site` 的顯示設定（已補上預設值） | 網站設定儲存時寫入、不到期；沒有時補一小時 |
 | `public:news:v1` | `/api/public/announcements` 的對外公告清單 | 公告有變動時寫入、不到期；沒有時補一小時 |
 | `roster-totals:v1` | 志工名冊每位志工的出席次數與時數：`{ "LINE sub 的 SHA-256 前 16 碼": [次數, 時數] }`，不含 LINE sub 與姓名（R36，D-077） | 10 分鐘；管理員標出勤或取消登記時刪除 |
+| `backup:v1:{工作}:{序號}:{亂數}` | 分批備份的一段（備份檔中間的原始文字，UTF-8 位元組；含個人資料），最後一步依序接成一個檔案上傳（R37，D-078） | 2 小時 |

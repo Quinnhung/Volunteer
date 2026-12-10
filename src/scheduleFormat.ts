@@ -216,11 +216,16 @@ export const ERROR_TEXT: Record<string, string> = {
   SHIFT_CHANGED: "班次剛被修改，請重新整理後再試一次",
   // R24: system log and backups
   BACKUP_JOB_INVALID: "備份工作已逾時或失效，請重新按「立即備份」",
-  BACKUP_PART_INVALID: "備份資料不完整，請重新按「立即備份」",
   BACKUP_READ_FAILED: "暫時無法讀取資料庫，請稍後再試",
   BACKUP_UPLOAD_FAILED: "備份檔上傳到雲端硬碟失敗，請稍後再試",
-  BACKUP_TOO_LARGE: "資料量超過免費方案單次排程的上限，請改用手動備份",
   BACKUP_INTERNAL_ERROR: "系統暫時無法處理，請稍後再試",
+  // R37
+  BACKUP_STORAGE_UNAVAILABLE: "暫存空間（Workers KV）暫時無法使用，請稍後再試",
+  BACKUP_TEMP_MISSING: "暫存的備份資料不完整，請重新按「立即備份」",
+  BACKUP_NOT_READY: "備份還沒讀完，請重新按「立即備份」",
+  BACKUP_TOO_LARGE: "資料量超過分批備份的上限（或排程時間內讀不完），請聯絡開發者",
+  SYNC_JOB_INVALID: "同步已逾時或中斷，請重新同步",
+  TOO_MANY_STEPS: "同步步驟太多而停止，請聯絡開發者",
 };
 
 export function errorText(code: string): string {

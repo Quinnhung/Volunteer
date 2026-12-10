@@ -294,7 +294,7 @@ check("over count helper: fixed, slot without limit, slot with limit", overOf({ 
 // ---------- report column and the page
 const root = process.cwd();
 const sheets = readFileSync(join(root, "worker", "sheets.ts"), "utf8");
-check("report 任務班次: 超額人數 added as the last column", /"任務類型", "結束時間", "任務合計名額", "超額人數",\s*\], \.\.\.shiftRows/.test(sheets) && sheets.includes("overOf(shift),"));
+check("report 任務班次: 超額人數 added as the last column (R37: header constant)", /const SHIFT_HEADER: Cell\[\] = \[[^\]]*"任務類型", "結束時間", "任務合計名額", "超額人數",\s*\];/.test(sheets) && sheets.includes("overOf(shift),"));
 const card = readFileSync(join(root, "src", "AdminShiftCard.tsx"), "utf8");
 check("page: only the super admin is asked 「已額滿，仍要超額代排？」 and sends allowOverCapacity", card.includes("if (!ctl.superAdmin) throw new Error") &&
   card.includes("仍要超額代排") && card.includes("allowOverCapacity: true") && card.includes("超 {shift.overCount}"));

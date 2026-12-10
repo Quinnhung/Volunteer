@@ -1,7 +1,9 @@
 /** R23: the part of a Workers KV namespace this Worker uses. */
 export interface KVStore {
   get(key: string): Promise<string | null>;
-  put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+  /** R37: the stored bytes as they are (backup pieces; nothing to decode) */
+  get(key: string, type: "arrayBuffer"): Promise<ArrayBuffer | null>;
+  put(key: string, value: string | ArrayBuffer | Uint8Array, options?: { expirationTtl?: number }): Promise<void>;
   /** R36 (optional so older test stand-ins still fit) */
   delete?(key: string): Promise<void>;
 }

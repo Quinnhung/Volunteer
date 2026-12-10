@@ -3,6 +3,7 @@
 // types survive for restoring, paging through large collections, signed pages for manual backups, keeping 4
 // automatic and 4 manual files, the 12-month audit log in the spreadsheet, success and failure of the automatic
 // backup, the reminder flag, and recreating a deleted subfolder.
+// R37: manual and automatic backups, and the system log spreadsheet, are made in steps (more in r37.test.ts).
 import "./quiet-logs";
 import { requestLogs } from "./quiet-logs";
 import worker from "../worker/index";
@@ -10,7 +11,7 @@ import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { clearDriveTokenMemory, encrypt } from "../worker/drive";
-import { ACTION_LABELS, BACKUP_COLLECTIONS, KEEP_FILES, PAGE_SIZE, needsAttention, runAutoBackup } from "../worker/backup";
+import { ACTION_LABELS, BACKUP_COLLECTIONS, KEEP_FILES, PAGE_SIZE, needsAttention, runAutoBackupStep } from "../worker/backup";
 import { fromFields } from "../worker/firestore";
 
 const root = process.env.VFS_ROOT ?? process.cwd();
@@ -24,6 +25,13 @@ const env: any = { GCP_SERVICE_ACCOUNT_JSON: SA, SESSION_HASH_SECRET: "s".repeat
   LINE_LOGIN_CALLBACK_URL: ORIGIN + "/api/auth/line/callback", LINE_OAUTH_STATE_SECRET: "x".repeat(64),
   GOOGLE_OAUTH_CLIENT_ID: "cid.apps.googleusercontent.com", GOOGLE_OAUTH_CLIENT_SECRET: "csecret", GOOGLE_OAUTH_CALLBACK_URL: ORIGIN + "/api/admin/drive/callback",
   DRIVE_TOKEN_ENCRYPTION_KEY: randomBytes(32).toString("base64"), DRIVE_OWNER_EMAIL: "owner@example.org" };
+// R37: Workers KV (backup parts are kept there as bytes between steps)
+const kv = new Map<string, { value: any; ttl?: number }>();
+env.VFS_CACHE = {
+  get: async (key: string, type?: string) => { const e = kv.get(key); if (!e) return null; return type === "arrayBuffer" ? (e.value instanceof Uint8Array ? e.value.slice().buffer : new TextEncoder().encode(e.value).buffer) : (typeof e.value === "string" ? e.value : new TextDecoder().decode(e.value)); },
+  put: async (key: string, value: any, options?: { expirationTtl?: number }) => { kv.set(key, { value: value instanceof Uint8Array ? value.slice() : value, ttl: options?.expirationTtl }); },
+  delete: async (key: string) => { kv.delete(key); },
+};
 
 // ---------- Firestore mock (with document-name paging) ----------
 type D = { fields: any; v: number; ut: string };
@@ -76,7 +84,7 @@ const liveFolder = (id: string) => files.get(id)?.mimeType === "application/vnd.
   }
   if (url.startsWith("https://upload.drive.test/") && method === "PUT") {
     const up = uploads.get(url.split("/").pop()!)!;
-    const content = new TextDecoder().decode(init.body);
+    const content = init.body instanceof Blob ? await init.body.text() : new TextDecoder().decode(init.body);
     const id = "file" + (++fileSeq);
     files.set(id, { name: up.meta.name, mimeType: up.meta.mimeType, parents: up.meta.parents, trashed: false, appProperties: up.meta.appProperties, createdTime: nextCreated(), size: Buffer.byteLength(content), content });
     return res(200, { id, name: up.meta.name, createdTime: files.get(id)!.createdTime, size: String(files.get(id)!.size) });
@@ -120,7 +128,12 @@ const liveFolder = (id: string) => files.get(id)?.mimeType === "application/vnd.
       return res(200, {});
     }
     if (rest.includes("/values:batchClear")) { for (const r of body.ranges) byTitle(r)!.values = []; return res(200, {}); }
-    if (rest.includes("/values:batchUpdate")) { valueInputs.push(body.valueInputOption); for (const d of body.data) byTitle(d.range)!.values = d.values; return res(200, {}); }
+    if (rest.includes("/values:batchUpdate")) { valueInputs.push(body.valueInputOption); for (const d of body.data) d.values.forEach((row: any, i: number) => { byTitle(d.range)!.values[i] = row; }); return res(200, {}); }
+    if (rest.includes(":append")) {
+      const u = new URL(url); valueInputs.push(u.searchParams.get("valueInputOption")!);
+      byTitle(decodeURIComponent(rest.split("/values/")[1].split(":append")[0]))!.values.push(...body.values);
+      return res(200, {});
+    }
     return res(200, { sheets: book.map(s => ({ properties: { sheetId: s.sheetId, title: s.title } })) });
   }
   // Firestore
@@ -142,9 +155,22 @@ const liveFolder = (id: string) => files.get(id)?.mimeType === "application/vnd.
     const q = body.structuredQuery; const coll = q.from[0].collectionId;
     const filters = q.where?.compositeFilter ? q.where.compositeFilter.filters.map((f: any) => f.fieldFilter) : q.where ? [q.where.fieldFilter] : [];
     let docs = [...store.entries()].filter(([p]) => p.startsWith(coll + "/") && p.split("/").length === 2).filter(([, d]) => filters.every((f: any) => matches(d.fields, f)));
-    if (q.orderBy?.[0].field.fieldPath === "__name__") docs.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
-    else if (q.orderBy) { const k = q.orderBy[0].field.fieldPath; docs.sort((a, b) => String(val(a[1].fields[k])).localeCompare(String(val(b[1].fields[k])))); }
-    if (q.startAt) { const after = q.startAt.values[0].referenceValue.slice(PREFIX.length); docs = docs.filter(([p]) => (q.startAt.before ? p >= after : p > after)); }
+    // R37: orderBy [field, __name__] with a direction, and startAt [value, reference] (runQueryPage)
+    const orders = (q.orderBy ?? []).map((o: any) => ({ k: o.field.fieldPath, desc: o.direction === "DESCENDING" }));
+    const keyOf = (entry: [string, any], k: string) => k === "__name__" ? entry[0] : String(val(entry[1].fields[k]) ?? "");
+    if (orders.length && orders[0].k !== "__name__") docs = docs.filter(([, d]) => d.fields[orders[0].k] !== undefined);
+    const cmp = (a: [string, any], b: [string, any]) => {
+      for (const o of orders) { const x = keyOf(a, o.k), y = keyOf(b, o.k); if (x !== y) return (x < y ? -1 : 1) * (o.desc ? -1 : 1); }
+      return 0;
+    };
+    if (orders.length) docs.sort(cmp);
+    if (q.startAt) {
+      const vals = q.startAt.values;
+      const cursor: [string, any] = vals.length === 1
+        ? [vals[0].referenceValue.slice(PREFIX.length), { fields: {} }]
+        : [vals[1].referenceValue.slice(PREFIX.length), { fields: { [orders[0].k]: vals[0] } }];
+      docs = docs.filter((entry) => { const c = cmp(entry, cursor); return q.startAt.before ? c >= 0 : c > 0; });
+    }
     docs = docs.slice(0, q.limit ?? 1e9);
     return res(200, docs.length ? docs.map(([p, d]) => ({ document: { name: PREFIX + p, fields: d.fields }, readTime: "t" })) : [{ readTime: "t" }]);
   }
@@ -185,28 +211,51 @@ const integ = () => fromFields(store.get("systemIntegrations/googleDrive")?.fiel
 const statusDoc = () => fromFields(store.get("system/backupStatus")?.fields);
 const backupsOf = (kind: string) => [...files.values()].filter(f => f.appProperties?.vfsBackup === kind && !f.trashed);
 
-/** Runs a whole manual backup the way the page does; returns every response. */
-async function manualBackup(s = SUPER, tamper?: (parts: any[]) => void) {
+/** R37: runs a whole manual backup the way the page does (start, steps until done, finish). */
+async function manualBackup(s = SUPER) {
   const start = await J(post(s, "/api/admin/backup/manual/start"));
-  if (start.status !== 200) return { start, parts: [] as any[], partStatus: [] as number[], maxSub: 0, finish: null as any };
-  const parts: any[] = []; const partStatus: number[] = []; let maxSub = 0;
-  for (const c of start.body.collections) {
-    let page = 0, after = "", done = false;
-    while (!done) {
-      const r = await J(post(s, "/api/admin/backup/manual/part", { job: start.body.job, collection: c.id, page, after }));
-      maxSub = Math.max(maxSub, sub); partStatus.push(r.status);
-      if (r.status !== 200) return { start, parts, partStatus, maxSub, finish: null };
-      parts.push(r.body.part); after = r.body.part.l; done = r.body.part.d; page++;
-    }
+  const steps: any[] = []; let maxSub = 0;
+  if (start.status !== 200) return { start, steps, maxSub, finish: null as any, finishSub: 0 };
+  for (let i = 0; i < 200; i++) {
+    const r = await J(post(s, "/api/admin/backup/manual/step", { job: start.body.job }));
+    maxSub = Math.max(maxSub, sub); steps.push(r);
+    if (r.status !== 200 || r.body.done) break;
   }
-  tamper?.(parts);
-  const finish = await J(post(s, "/api/admin/backup/manual/finish", { job: start.body.job, parts }));
-  return { start, parts, partStatus, maxSub, finishSub: sub, finish };
+  const finish = await J(post(s, "/api/admin/backup/manual/finish", { job: start.body.job }));
+  return { start, steps, maxSub, finishSub: sub, finish };
+}
+/** R37: one automatic backup = the scheduled runs of one Sunday (every 2 minutes from 19:00 UTC) until it is saved. */
+let sundays = 0;
+async function autoBackup(): Promise<Array<{ ok: boolean; stage: string; error?: string }>> {
+  // Saturdays 19:00 UTC = Sundays 03:00 Taiwan, from 2026-10-04 on (in the past, so the reminder rules below behave
+  // the same whatever day the tests run)
+  const day = Date.UTC(2026, 9, 3 + 7 * sundays++, 19, 0);
+  const results = [];
+  for (let minute = 0; minute <= 58; minute += 2) {
+    const r = await runAutoBackupStep(env, new Date(day + minute * 60_000));
+    results.push(r);
+    if (r.stage === "saved" || r.stage === "failed") break;
+  }
+  return results;
+}
+/** R37: the system log spreadsheet, start then steps until done. */
+let logMaxSub = 0;
+async function syncLog(s = SUPER): Promise<{ status: number; body: any }> {
+  logMaxSub = 0;
+  const start = await J(post(s, "/api/admin/backup/sheet/start"));
+  logMaxSub = sub;
+  if (start.status !== 200) return start;
+  for (let i = 0; i < 200; i++) {
+    const r = await J(post(s, "/api/admin/backup/sheet/step", { job: start.body.job }));
+    logMaxSub = Math.max(logMaxSub, sub);
+    if (r.status !== 200 || r.body.done) return r;
+  }
+  return { status: 0, body: "too many steps" };
 }
 
 // ================================================================ permissions, before Drive is connected
-const ROUTES: Array<[string, string]> = [["GET", "/api/admin/backup/status"], ["POST", "/api/admin/backup/sheet"], ["POST", "/api/admin/backup/manual/start"],
-  ["POST", "/api/admin/backup/manual/part"], ["POST", "/api/admin/backup/manual/finish"]];
+const ROUTES: Array<[string, string]> = [["GET", "/api/admin/backup/status"], ["POST", "/api/admin/backup/sheet/start"], ["POST", "/api/admin/backup/sheet/step"],
+  ["POST", "/api/admin/backup/manual/start"], ["POST", "/api/admin/backup/manual/step"], ["POST", "/api/admin/backup/manual/finish"]];
 let ok = true;
 for (const [m, p] of ROUTES) {
   const anon = await call(m, p, m === "POST" ? { Origin: ORIGIN, "Content-Type": "application/json" } : {}, m === "POST" ? "{}" : undefined);
@@ -217,7 +266,8 @@ for (const [m, p] of ROUTES) {
 check("every backup route: not signed in 401, volunteer 403, admin (not super) 403", ok);
 check("POST needs CSRF and same origin", (await call("POST", "/api/admin/backup/manual/start", { Cookie: acct[SUPER].ck, Origin: ORIGIN })).status === 403 &&
   (await post(SUPER, "/api/admin/backup/manual/start", {}, "https://evil.test")).status === 403);
-check("wrong method / unknown path", (await call("GET", "/api/admin/backup/sheet", { Cookie: acct[SUPER].ck })).status === 405 && (await get(SUPER, "/api/admin/backup/other")).status === 404);
+check("wrong method / unknown path (R37: the old one-request routes are gone)", (await call("GET", "/api/admin/backup/sheet/start", { Cookie: acct[SUPER].ck })).status === 405 &&
+  (await get(SUPER, "/api/admin/backup/other")).status === 404 && (await post(SUPER, "/api/admin/backup/sheet")).status === 404 && (await post(SUPER, "/api/admin/backup/manual/part")).status === 404);
 let st = await J(get(SUPER, "/api/admin/backup/status"));
 check("status before anything: Drive not connected, nothing run, no reminder", st.status === 200 && st.body.driveConnected === false && st.body.auto.at === null &&
   st.body.manual.at === null && st.body.attention === false && st.body.keep === 4 && st.body.folderUrl === null, st.body);
@@ -260,11 +310,13 @@ const auditTotal = OLD + 5;
 
 // ================================================================ manual backup
 let m = await manualBackup();
-check("manual backup: start, pages, finish -> 200", m.start.status === 200 && m.partStatus.every(s => s === 200) && m.finish?.status === 200, { s: m.start.status, p: m.partStatus.filter(s => s !== 200), f: m.finish });
+check("manual backup: start, steps, finish -> 200", m.start.status === 200 && m.steps.every(r => r.status === 200) && m.finish?.status === 200, { s: m.start.status, steps: m.steps.filter(r => r.status !== 200), f: m.finish });
 check("start returns the 14 kinds of data in order", JSON.stringify(m.start.body.collections.map((c: any) => c.id)) === JSON.stringify(BACKUP_COLLECTIONS.map(c => c.id)) && BACKUP_COLLECTIONS.length === 14);
-const auditParts = m.parts.filter(p => p.c === "auditLogs");
-check("large collection read in pages of 1000 (audit log: 3 pages)", auditParts.length === 3 && auditParts.map(p => p.n).join() === [PAGE_SIZE, PAGE_SIZE, auditTotal - 2 * PAGE_SIZE].join() && auditParts[2].d === true && auditParts[0].d === false, auditParts.map(p => [p.n, p.d]));
-check("each page request stays small (subrequests <= 5); saving the file <= 20", m.maxSub <= 5 && m.finishSub <= 20, [m.maxSub, m.finishSub]);
+const lastStep = m.steps[m.steps.length - 1];
+check("[R37] read in steps; the last one says done and how many documents were read", m.steps.length >= 2 && lastStep.body.done === true &&
+  m.steps.slice(0, -1).every(r => r.body.done === false) && lastStep.body.docs === Object.values(m.finish.body.counts as Record<string, number>).reduce((a, b) => a + b, 0),
+  m.steps.map(r => r.body));
+check("[R37] each step and the saving stay small (subrequests <= 6 and <= 20)", m.maxSub <= 6 && m.finishSub <= 20, [m.maxSub, m.finishSub]);
 const backupFolder = String(integ().backupFolderId ?? "");
 check("系統紀錄與備份 folder created in the main folder and recorded", files.get(backupFolder)?.name === "系統紀錄與備份" && files.get(backupFolder)?.parents[0] === "main" && liveFolder(backupFolder), backupFolder);
 let mf = backupsOf("manual");
@@ -291,62 +343,66 @@ let sd = statusDoc();
 check("status doc: manual time, ok, file, file list; audit backup_manual", sd.manualOk === true && sd.manualFile === mf[0].name && !!sd.manualAt && !!sd.manualSuccessAt &&
   JSON.parse(String(sd.manualFiles)).length === 1 && audits("backup_manual") === 1, sd);
 
-// tampering and broken jobs
-const tamperCases: Array<[string, (p: any[]) => void]> = [
-  ["changed page text", p => { p[0].t = p[0].t.replace("一號", "二號"); }],
-  ["missing page", p => { p.splice(p.findIndex(x => x.c === "auditLogs" && x.p === 1), 1); }],
-  ["pages swapped", p => { const i = p.findIndex(x => x.c === "auditLogs"); [p[i], p[i + 1]] = [p[i + 1], p[i]]; }],
-  ["extra page", p => { p.push({ ...p[0] }); }],
-  ["count changed", p => { p[0].n += 1; }],
-];
-const filesBefore = backupsOf("manual").length;
-for (const [name, fn] of tamperCases) {
-  const t = await manualBackup(SUPER, fn);
-  check("tampered pages rejected: " + name, t.finish?.status === 400 && t.finish.body.error === "BACKUP_PART_INVALID", t.finish);
-}
-check("no file saved for rejected backups", backupsOf("manual").length === filesBefore);
-const s1 = await J(post(SUPER, "/api/admin/backup/manual/start"));
-const badJob = s1.body.job.slice(0, -2) + (s1.body.job.endsWith("A") ? "BB" : "AA");
-check("forged job -> 409 BACKUP_JOB_INVALID", (await J(post(SUPER, "/api/admin/backup/manual/part", { job: badJob, collection: "users", page: 0, after: "" }))).body.error === "BACKUP_JOB_INVALID");
-check("page request checks: excluded collection, first page with cursor, cursor with a slash", (await J(post(SUPER, "/api/admin/backup/manual/part", { job: s1.body.job, collection: "sessions", page: 0, after: "" }))).body.error === "BACKUP_PART_INVALID" &&
-  (await J(post(SUPER, "/api/admin/backup/manual/part", { job: s1.body.job, collection: "users", page: 0, after: "x" }))).body.error === "BACKUP_PART_INVALID" &&
-  (await J(post(SUPER, "/api/admin/backup/manual/part", { job: s1.body.job, collection: "users", page: 1, after: "a/b" }))).body.error === "BACKUP_PART_INVALID");
+// R37: job checks (the server keeps the job; the page only names it)
+const j1 = await J(post(SUPER, "/api/admin/backup/manual/start"));
+check("[R37] step or finish with a wrong job -> 409 BACKUP_JOB_INVALID", (await J(post(SUPER, "/api/admin/backup/manual/step", { job: "x".repeat(16) }))).body.error === "BACKUP_JOB_INVALID" &&
+  (await J(post(SUPER, "/api/admin/backup/manual/finish", { job: j1.body.job + "x" }))).body.error === "BACKUP_JOB_INVALID");
+check("[R37] finish before every part is read -> 409 BACKUP_NOT_READY", (await J(post(SUPER, "/api/admin/backup/manual/finish", { job: j1.body.job }))).body.error === "BACKUP_NOT_READY");
 const realNow = Date.now;
 Date.now = () => realNow() + 2 * 3600e3;
-check("job older than 1 hour -> BACKUP_JOB_INVALID", (await J(post(SUPER, "/api/admin/backup/manual/part", { job: s1.body.job, collection: "users", page: 0, after: "" }))).body.error === "BACKUP_JOB_INVALID");
+check("job older than 1 hour -> BACKUP_JOB_INVALID", (await J(post(SUPER, "/api/admin/backup/manual/step", { job: j1.body.job }))).body.error === "BACKUP_JOB_INVALID");
 Date.now = realNow;
+const filesBefore = backupsOf("manual").length;
+const j2 = await J(post(SUPER, "/api/admin/backup/manual/start"));
+check("[R37] starting again replaces the unfinished job (the old one can no longer continue)", (await J(post(SUPER, "/api/admin/backup/manual/step", { job: j1.body.job }))).body.error === "BACKUP_JOB_INVALID" &&
+  (await J(post(SUPER, "/api/admin/backup/manual/step", { job: j2.body.job }))).status === 200 && backupsOf("manual").length === filesBefore);
 
 // keep 4 manual files
 for (let i = 0; i < 5; i++) await manualBackup();
 mf = backupsOf("manual");
 check("manual backups: only the newest 4 kept, older deleted", mf.length === KEEP_FILES && KEEP_FILES === 4 && JSON.parse(String(statusDoc().manualFiles)).length === 4, mf.length);
 
-// ================================================================ automatic backup (scheduled)
-check("wrangler.jsonc: cron Saturday 19:00 UTC = Sunday 03:00 Taiwan", /"crons":\s*\["0 19 \* \* 6"\]/.test(readFileSync(join(root, "wrangler.jsonc"), "utf8")));
+// ================================================================ automatic backup (scheduled, R37: in steps)
+check("[R37] wrangler.jsonc: a run every 2 minutes, Saturday 19:00～19:58 UTC = Sunday 03:00～03:58 Taiwan", /"crons":\s*\["\*\/2 19 \* \* 6"\]/.test(readFileSync(join(root, "wrangler.jsonc"), "utf8")));
 const waits: Promise<unknown>[] = [];
 sub = 0;
-await (worker as any).scheduled({ cron: "0 19 * * 6", scheduledTime: Date.now() }, env, { waitUntil: (p: Promise<unknown>) => waits.push(p) });
+const firstRun = Date.UTC(2026, 11, 26, 19, 0);
+await (worker as any).scheduled({ cron: "*/2 19 * * 6", scheduledTime: firstRun }, env, { waitUntil: (p: Promise<unknown>) => waits.push(p) });
 await Promise.all(waits);
-const autoSub = sub;
+check("[R37] the scheduled handler runs one step (this week's job started, nothing saved yet)", backupsOf("auto").length === 0 && sub <= 8 &&
+  JSON.parse(fromFields(store.get("batchJobs/backupAuto")?.fields).state as string).key === "2026-12-27", sub);
+const autoSubs: number[] = [];
+let lastRun: any = null;
+for (let minute = 2; minute <= 58; minute += 2) {
+  sub = 0;
+  lastRun = await runAutoBackupStep(env, new Date(firstRun + minute * 60_000));
+  autoSubs.push(sub);
+  if (lastRun.stage === "saved") break;
+}
 let af = backupsOf("auto");
 sd = statusDoc();
-check("scheduled run saves one automatic backup", af.length === 1 && /^備份-自動-\d{4}-\d{2}-\d{2}-\d{4}\.json$/.test(af[0].name) && JSON.parse(af[0].content!).kind === "auto" && af[0].parents[0] === backupFolder, af.map(f => f.name));
-check("automatic run within the free plan's 50 subrequests", autoSub <= 50, autoSub);
+check("later runs read the rest and the run after the last part saves one automatic backup", lastRun?.stage === "saved" && af.length === 1 && /^備份-自動-2026-12-27-0300\.json$/.test(af[0].name) &&
+  JSON.parse(af[0].content!).kind === "auto" && af[0].parents[0] === backupFolder, { lastRun, names: af.map(f => f.name) });
+check("every automatic run within the free plan's 50 subrequests (each <= 20)", Math.max(...autoSubs) <= 20, autoSubs);
+check("[R37] runs after the backup is saved do nothing that day", (await runAutoBackupStep(env, new Date(firstRun + 58 * 60_000))).stage === "skipped" && backupsOf("auto").length === 1);
 check("status: auto ok, time, file; manual unchanged", sd.autoOk === true && sd.autoFile === af[0].name && !!sd.autoSuccessAt && sd.manualOk === true && JSON.parse(String(sd.manualFiles)).length === 4, sd);
 const autoCounts = JSON.parse(af[0].content!).counts, manualCounts = JSON.parse(mf[0].content!).counts;
 check("automatic file has the same collections as a manual one (counts differ only by new audit entries)", JSON.stringify(Object.keys(JSON.parse(af[0].content!).collections)) === JSON.stringify(BACKUP_COLLECTIONS.map(c => c.id)) &&
   BACKUP_COLLECTIONS.every(c => c.id === "auditLogs" ? autoCounts.auditLogs >= manualCounts.auditLogs : autoCounts[c.id] === manualCounts[c.id]), { autoCounts, manualCounts });
-for (let i = 0; i < 5; i++) await runAutoBackup(env);
+for (let i = 0; i < 5; i++) await autoBackup();
 check("automatic backups: newest 4 kept; manual files untouched (4 + 4)", backupsOf("auto").length === 4 && backupsOf("manual").length === 4);
 st = await J(get(SUPER, "/api/admin/backup/status"));
 check("status shows both kinds, file lists, folder link, no reminder", st.body.auto.ok === true && st.body.manual.ok === true && st.body.auto.files.length === 4 &&
   st.body.manual.files.length === 4 && st.body.attention === false && st.body.folderUrl === "https://drive.google.com/drive/folders/" + backupFolder && st.body.driveConnected === true, st.body);
 
-// failure: Drive authorization cannot be refreshed
-clearDriveTokenMemory(); driveRefreshFails = true;
-const failed = await runAutoBackup(env);
+// failure: Drive authorization cannot be refreshed (found when saving the file; R37: the cached token is in KV too)
+clearDriveTokenMemory(); kv.delete("drive-token:v1"); driveRefreshFails = true;
+// the manual backups above count as made long before this failed Sunday
+{ const doc = store.get("system/backupStatus")!; doc.fields.manualSuccessAt = { timestampValue: "2026-01-01T00:00:00.000Z" }; }
+const failedRuns = await autoBackup();
+const failed = failedRuns[failedRuns.length - 1];
 sd = statusDoc();
-check("automatic backup failure recorded (time, not ok, error code); files kept", failed.ok === false && sd.autoOk === false && sd.autoError === "DRIVE_TOKEN_REFRESH_FAILED" && backupsOf("auto").length === 4, { failed, sd });
+check("automatic backup failure recorded (time, not ok, error code); files kept", failed.ok === false && failed.stage === "failed" && sd.autoOk === false && sd.autoError === "DRIVE_TOKEN_REFRESH_FAILED" && backupsOf("auto").length === 4, { failed, sd });
 st = await J(get(SUPER, "/api/admin/backup/status"));
 check("status: reminder on, error in Chinese", st.body.attention === true && st.body.auto.ok === false && st.body.auto.errorText === "無法取得雲端硬碟授權", st.body.auto);
 check("admin (not super) cannot read the reminder", (await get(ADM, "/api/admin/backup/status")).status === 403);
@@ -366,15 +422,17 @@ check("reminder rules: none before the first run; failed; manual afterwards; not
 // Drive not connected at all
 const savedDrive = store.get("systemIntegrations/googleDrive")!;
 store.delete("systemIntegrations/googleDrive"); clearDriveTokenMemory();
-const notConnected = await runAutoBackup(env);
-check("automatic backup without Drive -> recorded as failed (DRIVE_NOT_CONNECTED)", notConnected.ok === false && statusDoc().autoError === "DRIVE_NOT_CONNECTED", notConnected);
+const notConnectedRuns = await autoBackup();
+const notConnected = notConnectedRuns[0];
+check("automatic backup without Drive -> recorded as failed at the first run (DRIVE_NOT_CONNECTED)", notConnectedRuns.length === 1 && notConnected.ok === false && statusDoc().autoError === "DRIVE_NOT_CONNECTED", notConnectedRuns);
 store.set("systemIntegrations/googleDrive", savedDrive); clearDriveTokenMemory();
-await runAutoBackup(env);
+await autoBackup();
 check("next successful automatic backup clears the failure", statusDoc().autoOk === true && statusDoc().autoError === "");
 
 // subfolder deleted -> made again
 files.get(backupFolder)!.trashed = true;
-const r2 = await runAutoBackup(env);
+const r2runs = await autoBackup();
+const r2 = r2runs[r2runs.length - 1];
 const backupFolder2 = String(integ().backupFolderId ?? "");
 check("系統紀錄與備份 folder in the trash -> new folder, backup saved there", r2.ok === true && backupFolder2 !== backupFolder && files.get(backupFolder2)?.name === "系統紀錄與備份" &&
   files.get(backupFolder2)?.parents[0] === "main" && backupsOf("auto").some(f => f.parents[0] === backupFolder2), { r2, backupFolder2 });
@@ -382,13 +440,14 @@ check("other subfolder IDs untouched by the rebuild", integ().photosFolderId ===
 
 // ================================================================ system log spreadsheet
 valueInputs.length = 0;
-let sh = await J(post(SUPER, "/api/admin/backup/sheet"));
+let sh = await syncLog();
 const sheetId = sh.body.url ? sh.body.url.split("/d/")[1].split("/")[0] : "";
 const book = books.get(sheetId) ?? [];
 const tab = (t: string) => book.find(s => s.title === t)!;
 check("sheet sync -> 200, 系統紀錄 created in the backup folder", sh.status === 200 && sh.body.created === true && files.get(sheetId)?.name === "系統紀錄" && files.get(sheetId)?.parents[0] === backupFolder2, sh.body);
 check("tabs: 摘要, 操作紀錄 and one per kind of data", book.map(s => s.title).join() === "摘要,操作紀錄,帳號,志工申請,志工,管理員,任務,班次,登記,公告,上傳紀錄,資料夾對照,問題回報,網站設定,個資告知版本", book.map(s => s.title));
-check("written as RAW (no text read as a formula)", valueInputs.length === 1 && valueInputs[0] === "RAW");
+check("written as RAW (no text read as a formula; R37: every write of every step)", valueInputs.length > 1 && valueInputs.every(v => v === "RAW"), valueInputs);
+check("[R37] each request of the sync stays small (subrequests <= 20)", logMaxSub <= 20, logMaxSub);
 const log = tab("操作紀錄").values;
 check("操作紀錄: header, then the last 12 months only (4 seeded + this round's manual backups)", JSON.stringify(log[0]) === JSON.stringify(["時間", "操作人", "動作", "對象"]) &&
   log.length - 1 === 4 + audits("backup_manual"), { rows: log.length, manual: audits("backup_manual") });
@@ -415,7 +474,7 @@ check("no excluded data or secrets in the spreadsheet", !JSON.stringify(book).ma
 sd = statusDoc();
 check("status doc keeps the spreadsheet; audit system_log_sync", sd.sheetId === sheetId && !!sd.sheetSyncedAt && audits("system_log_sync") === 1 && sd.autoOk === true);
 book.push({ sheetId: 9999, title: "我的筆記", values: [["keep"]], frozen: 0 });
-sh = await J(post(SUPER, "/api/admin/backup/sheet"));
+sh = await syncLog();
 check("second sync reuses the spreadsheet, keeps the owner's own tab", sh.body.created === false && sh.body.url.includes(sheetId) && book.some(s => s.title === "我的筆記" && s.values[0][0] === "keep"));
 st = await J(get(SUPER, "/api/admin/backup/status"));
 check("status shows the spreadsheet link", st.body.sheet.url === sh.body.url && !!st.body.sheet.syncedAt);
@@ -428,9 +487,9 @@ check("every audit action in SECURITY §8 has a Chinese name, and every name is 
   listed.every(c => typeof ACTION_LABELS[c] === "string") && Object.keys(ACTION_LABELS).every(c => listed.includes(c)), { missing: listed.filter(c => !(c in ACTION_LABELS)), unlisted: Object.keys(ACTION_LABELS).filter(c => !listed.includes(c)) });
 const logText = requestLogs.join("\n");
 check("request and cron logs: no LINE sub, token or file content", !logText.includes(SUPER) && !logText.includes(V2) && !/drive-tok|fs-tok|SECRET/.test(logText) &&
-  logText.includes('{"method":"CRON","path":"/cron/backup","status":200') && logText.includes('"path":"/cron/backup","status":500') && logText.includes('"error":"DRIVE_TOKEN_REFRESH_FAILED"') && logText.includes("/api/admin/backup/manual/part"), logText.slice(-400));
+  logText.includes('{"method":"CRON","path":"/cron/backup","status":200') && logText.includes('"path":"/cron/backup","status":500') && logText.includes('"error":"DRIVE_TOKEN_REFRESH_FAILED"') && logText.includes("/api/admin/backup/manual/step"), logText.slice(-400));
 const reports = readFileSync(join(root, "src", "Reports.tsx"), "utf8"), app = readFileSync(join(root, "src", "App.tsx"), "utf8"), panel = readFileSync(join(root, "src", "SystemBackup.tsx"), "utf8");
 check("page: backup section only for the super admin; reminder on the 報表 menu item", reports.includes("{superAdmin ? <SystemBackup") && app.includes("superAdmin={isSuper}") &&
-  app.includes('key === "reports" && backupAlert') && app.includes("/api/admin/backup/status") && panel.includes("/api/admin/backup/manual/part") && panel.includes("/api/admin/backup/manual/finish"));
+  app.includes('key === "reports" && backupAlert') && app.includes("/api/admin/backup/status") && panel.includes("/api/admin/backup/manual/step") && panel.includes("/api/admin/backup/manual/finish") && panel.includes("/api/admin/backup/sheet/step"));
 
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nALL CHECKS PASSED");

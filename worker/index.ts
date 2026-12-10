@@ -8,7 +8,7 @@ import { handleRosterRequest } from "./roster";
 import { handleAnnouncementRequest } from "./announcements";
 import { handleIssueRequest } from "./issues";
 import { handleSheetsRequest } from "./sheets";
-import { handleBackupRequest, runAutoBackup } from "./backup";
+import { handleBackupRequest, runAutoBackupStep } from "./backup";
 import { handleSiteSettingsRequest } from "./siteSettings";
 import { handleLineBotRequest } from "./line-bot";
 import { INVITE_TOKEN, decideLogin, handleInviteRequest, inviteHash, inviteTokenValid, loginPaths } from "./invites";
@@ -432,9 +432,11 @@ function quotaResponse(url: URL): Response {
 interface ScheduledContext { waitUntil(promise: Promise<unknown>): void }
 
 export default {
-  // R24: weekly automatic backup, cron "0 19 * * 6" in wrangler.jsonc = every Sunday 03:00 Taiwan time
-  async scheduled(_event: unknown, env: Env, ctx: ScheduledContext): Promise<void> {
-    ctx.waitUntil(runAutoBackup(env));
+  // R24: weekly automatic backup (wrangler.jsonc crons, Sunday Taiwan time)
+  async scheduled(event: { scheduledTime?: number } | undefined, env: Env, ctx: ScheduledContext): Promise<void> {
+    // R37: one step of the weekly backup per run (cron "*/2 19 * * 6": Sunday 03:00～03:58 Taiwan time)
+    const at = typeof event?.scheduledTime === "number" ? new Date(event.scheduledTime) : new Date();
+    ctx.waitUntil(runAutoBackupStep(env, at));
   },
   // R26: ctx is optional so the tests can call fetch(request, env); the LINE webhook uses ctx.waitUntil when present
   async fetch(request: Request, env: Env, ctx?: ScheduledContext): Promise<Response> {

@@ -10,6 +10,8 @@ import type { Env } from "./env";
 //   drive-token:v1       Google Drive access token of the connected account   (expires ~10 min before Google's expiry)
 //   public:site:v1       display settings for /api/public/site                  (written on save; filled on a miss for 1 h)
 //   public:news:v1       public announcements for /api/public/announcements     (written on change; filled on a miss for 1 h)
+//   backup:v1:<job>:<n>:<rand> R37: one piece of a JSON backup being made (bytes, 2 hours; joined and uploaded to
+//                        Google Drive when the last piece is read, see backup.ts)
 //   roster-totals:v1     R36: 志工名冊's 出席／時數 per volunteer, keyed by a hash of the LINE ID (filled on a miss for
 //                        10 min; removed when attendance is marked or a sign-up is cancelled by an admin)
 
@@ -34,6 +36,27 @@ export async function kvPutJson(env: Env, key: string, value: unknown, ttlSecond
     return true;
   } catch {
     return false;
+  }
+}
+
+/** R37: stores bytes (a piece of a backup file); false when KV is missing or refuses (e.g. the daily write limit). */
+export async function kvPutBytes(env: Env, key: string, bytes: Uint8Array, ttlSeconds: number): Promise<boolean> {
+  if (!env.VFS_CACHE) return false;
+  try {
+    await env.VFS_CACHE.put(key, bytes, { expirationTtl: Math.max(KV_MIN_TTL, Math.floor(ttlSeconds)) });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** R37: bytes stored with kvPutBytes; null when missing (not written, expired, or not yet visible here). */
+export async function kvGetBytes(env: Env, key: string): Promise<ArrayBuffer | null> {
+  if (!env.VFS_CACHE) return null;
+  try {
+    return await env.VFS_CACHE.get(key, "arrayBuffer");
+  } catch {
+    return null;
   }
 }
 

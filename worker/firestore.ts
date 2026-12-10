@@ -300,3 +300,60 @@ export async function runQuery(
   }
   return result;
 }
+
+/**
+ * R37 (D-078): one page of a query ordered by a field (and the document name, so equal values keep a fixed order),
+ * starting after the given position. Used by the batched report and system log syncs, which read a little in every
+ * request. A single-field index is enough (Firestore orders by the document name after the last field anyway).
+ */
+export async function runQueryPage(
+  ctx: FirestoreContext,
+  collectionId: string,
+  options: {
+    orderBy: string;
+    direction?: "ASCENDING" | "DESCENDING";
+    filters?: QueryFilter[];
+    select?: string[];
+    limit: number;
+    /** position of the last document of the previous page: its value of `orderBy` (a timestamp) and its ID */
+    after?: { value: string; id: string } | null;
+  },
+): Promise<Array<{ id: string; fields: Record<string, FsValue> | undefined }>> {
+  const direction = options.direction ?? "ASCENDING";
+  const filters = (options.filters ?? []).map((filter) => ({
+    fieldFilter: {
+      field: { fieldPath: filter.field },
+      op: filter.op,
+      value: filter.value instanceof Date
+        ? { timestampValue: filter.value.toISOString() }
+        : Array.isArray(filter.value)
+          ? { arrayValue: { values: filter.value.map((item) => ({ stringValue: item })) } }
+          : { stringValue: filter.value },
+    },
+  }));
+  const structuredQuery: Record<string, unknown> = {
+    from: [{ collectionId }],
+    orderBy: [{ field: { fieldPath: options.orderBy }, direction }, { field: { fieldPath: "__name__" }, direction }],
+    limit: options.limit,
+  };
+  if (filters.length === 1) structuredQuery.where = filters[0];
+  if (filters.length > 1) structuredQuery.where = { compositeFilter: { op: "AND", filters } };
+  if (options.select?.length) structuredQuery.select = { fields: options.select.map((fieldPath) => ({ fieldPath })) };
+  if (options.after) {
+    structuredQuery.startAt = {
+      values: [{ timestampValue: options.after.value }, { referenceValue: documentName(ctx, collectionId + "/" + options.after.id) }],
+      before: false,
+    };
+  }
+  const response = await requestJson(ctx, "runQuery", basePath(ctx.projectId) + ":runQuery", {
+    method: "POST", body: JSON.stringify({ structuredQuery }),
+  }) as Array<{ document?: { name?: string; fields?: Record<string, FsValue> } }>;
+  const result: Array<{ id: string; fields: Record<string, FsValue> | undefined }> = [];
+  for (const item of response) {
+    const name = item.document?.name;
+    if (!name) continue;
+    result.push({ id: name.slice(name.lastIndexOf("/") + 1), fields: item.document?.fields });
+  }
+  return result;
+}
+
