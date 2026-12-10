@@ -32,7 +32,7 @@
 | `driveFolders` | 日期子資料夾對照 |
 | `driveUploadSessions` | 進行中的分段上傳工作階段 |
 | `sessions` | 網站 Session |
-| `system` | 初始化紀錄（bootstrap）、網站設定（siteSettings）、備份狀態（backupStatus，R24） |
+| `system` | 初始化紀錄（bootstrap）、網站設定（siteSettings）、備份狀態（backupStatus，R24）、補登開關（serviceImport，R39） |
 | `batchJobs` | 分批工作的進度（R37）：自動備份、手動備份、系統紀錄試算表、資料報表同步各一份 |
 | `privacyNotices` | 個資告知每個版本的全文 |
 | `systemIntegrations` | 雲端硬碟連線（googleDrive）與試算表匯出狀態（googleSheetsExport） |
@@ -129,10 +129,14 @@ super_admin 只能在 Firebase 主控台建立或調整。admin 由 super_admin 
 | lastShiftEndAt | timestamp / null | 關閉封存時寫入：最後一個未取消班次的結束時間 |
 | shiftCount | number | 關閉封存時寫入：未取消的班次數 |
 | periodStoredAt | timestamp | 上面三個欄位的寫入時間 |
+| imported | boolean | 補登建立的任務為 true（R39；建立時就是 closed，期間欄位隨補登更新） |
+| year | string | 補登的任務所屬年份（例如 "2026"，R39） |
 | createdBy | string | 建立的管理員 LINE sub |
 | createdAt / updatedAt | timestamp | 建立與更新時間 |
 
 未封存任務的期間、是否已結束與待確認出勤人數，每次列表時由班次與登記即時計算；封存的任務改用存在任務上的期間，不再查它的班次（D-051）。
+
+同一個任務所有班次（含已取消）的開始時間要在同一年（台灣時間，R39，D-080）。補登的任務 ID 由年份與活動名稱計算（同一年同名＝同一個任務）。
 
 ### 3.6 shifts/{shiftId}
 
@@ -155,6 +159,8 @@ super_admin 只能在 Firebase 主控台建立或調整。admin 由 super_admin 
 | createdBy | string | 建立者 LINE sub |
 | createdAt / updatedAt | timestamp | 建立與更新時間 |
 
+| imported | boolean | 補登建立的班次為 true（R39；ID 由任務、日期、開始時間計算） |
+
 最早期建立的班次沒有 durationHours，由 startAt 與 endAt 換算（換算時不受 8 小時限制）。
 
 ### 3.7 registrations/{shiftId}__{lineSub}
@@ -168,7 +174,7 @@ super_admin 只能在 Firebase 主控台建立或調整。admin 由 super_admin 
 | volunteerSub | string | 志工 LINE sub |
 | realName | string | 登記當下的姓名；畫面與報表優先顯示志工名冊的目前姓名（D-065） |
 | status | string | active / waitlisted / cancelled |
-| source | string | volunteer / admin（代排） |
+| source | string | volunteer / admin（代排）/ import（補登，R39：建立時就是 active＋present＋服務時數） |
 | startAt | timestamp | 彈性時段：志工選的開始時間；固定班次沒有此欄位 |
 | registeredAt | timestamp | 登記時間 |
 | waitlistedAt | timestamp | 加入候補時間（可選） |
@@ -315,6 +321,15 @@ Drive 上傳工作階段網址視為敏感資料，只在 Worker 使用，不回
 | sheetId / sheetUrl / sheetSyncedAt / sheetSyncedBy | string / string / timestamp / string | 系統紀錄試算表與最近同步 |
 
 自動與手動各自用 updateMask 只更新自己的欄位。這份文件不放進備份（D-064）。
+
+### 3.13e system/serviceImport（R39）
+
+補登服務紀錄的開關（D-080）。沒有這份文件＝關閉。
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| enabled | boolean | true＝管理員在任務管理看得到補登工具 |
+| updatedAt / updatedBy | timestamp / string | 最後開關的時間與超級管理員 LINE sub |
 
 ### 3.13d batchJobs/{name}（R37）
 
