@@ -1,6 +1,6 @@
 # 系統架構（ARCHITECTURE）
 
-- 更新日期：2026-12-10（R41）
+- 更新日期：2026-12-10（R42）
 
 ## 1. 架構
 
@@ -36,7 +36,7 @@ Cloudflare Worker  volunteer-flow-sync
 | 系統紀錄與備份 | Google Drive API、Google Sheets API、Cloudflare Cron Triggers（每週日 03:00～03:58 每 2 分鐘，R37）、Workers KV 暫存片段 | `worker/backup.ts`、`worker/batchJobs.ts` |
 | LINE 機器人 | LINE Messaging API（webhook＋Reply API）、Flex Message | `worker/line-bot.ts` |
 | 靜態安全標頭 | Cloudflare `_headers` | `public/_headers` |
-| 測試 | Node + esbuild 模擬測試 | `tests/` |
+| 測試 | Node + esbuild 模擬測試；GitHub Actions 在 PR、main 與每週自動執行（R42） | `tests/`、`.github/workflows/ci.yml` |
 
 ## 3. Worker 模組
 
@@ -63,6 +63,7 @@ Cloudflare Worker  volunteer-flow-sync
 | `invites.ts` | 一次性邀請連結（產生、清單、撤銷、公開檢查）、登入時的門禁與邀請判斷、受邀志工送出申請時用掉邀請（R32，D-073） |
 | `kv.ts` | Workers KV 讀寫與刪除（失敗時當作沒有快取；R36 加志工名冊時數暫存（R41 起 `roster-totals:v2`）；R37 加備份片段的位元組讀寫，R40 年度封存的片段也用） |
 | `requestLog.ts` | 不含個資的請求記錄 |
+| `body.ts` | 請求內容大小上限（R42，D-083）：依路徑的上限、Content-Length 檢查（`index.ts` 在最前面呼叫，超過回 413）、讀到上限就停的讀取 |
 
 ## 4. 主要流程
 
@@ -75,6 +76,7 @@ Cloudflare Worker  volunteer-flow-sync
 - **報表**：管理員按同步，Worker 分批讀取（60 個班次與它們的登記、500 筆照片上傳），用同一個 Drive 授權附加到「報表」資料夾裡的試算表（`values.append`），最後寫志工名冊與服務時數。
 - **備份**（R24，R37 分批）：每一步讀最多 2 頁（500 筆一頁），把檔案中間那一段文字存在 KV（2 小時）；最後一步依序接起來（不解析）上傳成一個 JSON 檔到「系統紀錄與備份」資料夾。自動備份由 Cloudflare 每週日 03:00～03:58（台灣時間）每 2 分鐘呼叫 `scheduled`（`runAutoBackupStep`）一次，每次一步；手動備份由網頁呼叫 step 與 finish。系統紀錄試算表同樣分批附加。雲端硬碟主資料夾底下有「照片」「報表」「系統紀錄與備份」三個子資料夾（D-063），R40 起第一次年度封存時再建「年度封存」。
 - **年度封存**（R40，D-081）：第一段每一步讀那一年的一部分（班次依 startAt 範圍每頁 300 筆、任務批次讀取、跨年檢查用 taskId IN、登記用 shiftId IN、照片上傳依 date 範圍、操作紀錄依 createdAt 範圍），原始文件存成 KV 片段（8 小時），出席明細與待處理清單存在工作進度裡；有待處理事項就停下。之後一步把片段接成 JSON 上傳、一步建立試算表、一步寫服務紀錄與志工時數。確認後：先寫 `archiveYears/{年}`，每步 100 位志工合併到 `serviceHistory/{sub}`（同一年整年取代），再依登記、照片上傳、照片摘要、操作紀錄、班次、任務的順序每步刪除最多 450 筆，最後刪除 `photoStats/summary` 讓照片摘要重建。第二段不會過期，額度用完隔天繼續。
+- **同時修改的保護**（R42，D-083）：先檢查別的文件再寫入的地方，先讀一份「版本」文件，寫入時一起寫它並以讀取時的更新時間為前置條件（或在交易裡比對），不同就整個重讀重做（最多 3 次）：志工編號用 `system/volunteerCodeLock`（`roster.ts`）；新增班次、彈性時段與改開始時間用任務文件的 `shiftsChangedAt`（`scheduling.ts` 的 TaskGuard、runAgainIfStale）；管理員改彈性時段的時間時用時段文件本身（所有登記操作都寫時段）。
 
 ## 5. 限制與設計考量
 
