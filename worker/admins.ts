@@ -4,6 +4,7 @@ import { FirestoreError, commit, fromFields, getDocument, listDocuments, toField
 import { getFirestoreContext } from "./gcp";
 import { verifyCsrf } from "./session";
 import { requireSuperAdmin } from "./drive";
+import { JSON_BODY_LIMIT, readLimitedText } from "./body";
 
 // Super admin manages general admins (role "admin") chosen from any account that has logged in.
 // Super admin records themselves are never changed here (only via the Firebase console).
@@ -52,7 +53,9 @@ function parseTitle(value: unknown): string | undefined {
 }
 
 async function readBody(request: Request): Promise<Record<string, unknown> | null> {
-  const raw = await request.text();
+  // R42: at most JSON_BODY_LIMIT bytes are read (worker/body.ts)
+  const raw = await readLimitedText(request, JSON_BODY_LIMIT);
+  if (raw === null) return null;
   if (raw.trim() === "") return {};
   try {
     const body = JSON.parse(raw) as unknown;

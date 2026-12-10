@@ -202,7 +202,7 @@ const C = await slot(twDate(nowMs + 6 * DAY));
 await post(ADM, `/api/admin/shifts/${C}`, { status: "cancelled" });
 check("reopen an empty cancelled slot: no total check needed", (await post(ADM, `/api/admin/shifts/${C}`, { status: "open" })).status === 200);
 const scheduling = readFile(joinPath(root, "worker", "scheduling.ts"), "utf8");
-check("check runs inside the transaction (task and all slots read there)", scheduling.includes("inTransaction(ctx, [path, ...extra]") && scheduling.includes('fail("TASK_TOTAL_EXCEEDED"'));
+check("check runs inside the transaction (task and all slots read there)", scheduling.includes("new Set([path, ...extra") && scheduling.includes("inTransaction(ctx, paths, (docs, now)") && scheduling.includes('fail("TASK_TOTAL_EXCEEDED"')); // R42: the task guard joins the same read
 
 // ================================================================ 3. mark all present: progress and reload
 const card = readFile(joinPath(root, "src", "AdminShiftCard.tsx"), "utf8");

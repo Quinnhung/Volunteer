@@ -7,6 +7,7 @@ import { checkWrite, docName, fail, getCaller, json, randomId, readJson } from "
 import { SETTINGS_PATH, gateClosedOf } from "./siteSettings";
 import { signValue, verifySigned } from "./session";
 import { allowAnonymous } from "./rateLimit";
+import { ANONYMOUS_BODY_LIMIT } from "./body";
 
 // R32 (2026-12-08, D-073): member gate and one-time invitation links.
 // - The gate (system/siteSettings memberGate, switched in worker/siteSettings.ts) is checked when someone logs in with
@@ -333,7 +334,7 @@ export async function handleInviteRequest(request: Request, env: Env, url: URL):
     // R36: works without logging in, so the number of checks is limited (rateLimit.ts)
     if (!allowAnonymous(request, "invite")) return fail("TOO_MANY_REQUESTS", 429);
     try {
-      const body = await readJson(request);
+      const body = await readJson(request, ANONYMOUS_BODY_LIMIT);
       if (!body) return fail("INVALID_JSON", 400);
       return await checkInvite(env, body, new Date());
     } catch {

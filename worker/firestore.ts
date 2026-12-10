@@ -175,7 +175,7 @@ export async function batchGetInTransaction(
   ctx: FirestoreContext, paths: string[], transaction?: string,
 ): Promise<{
   transaction: string;
-  docs: Map<string, { exists: boolean; fields: Record<string, FsValue> | undefined }>;
+  docs: Map<string, { exists: boolean; fields: Record<string, FsValue> | undefined; updateTime?: string }>;
 }> {
   const body: {
     documents: string[];
@@ -190,20 +190,21 @@ export async function batchGetInTransaction(
       method: "POST", body: JSON.stringify(body),
     },
   ) as Array<{
-    found?: { name?: string; fields?: Record<string, FsValue> };
+    found?: { name?: string; fields?: Record<string, FsValue>; updateTime?: string };
     missing?: string;
     transaction?: string;
   }>;
 
   let transactionId = transaction ?? "";
-  const docs = new Map<string, { exists: boolean; fields: Record<string, FsValue> | undefined }>();
+  // R42: updateTime is passed on, so a transaction can tell whether a document changed since an earlier read
+  const docs = new Map<string, { exists: boolean; fields: Record<string, FsValue> | undefined; updateTime?: string }>();
   for (const item of response) {
     if (typeof item.transaction === "string") transactionId = item.transaction;
     const name = item.found?.name ?? item.missing;
     if (!name) continue;
     const marker = name.indexOf("/documents/");
     const path = marker >= 0 ? name.slice(marker + "/documents/".length) : name;
-    docs.set(path, { exists: Boolean(item.found), fields: item.found?.fields });
+    docs.set(path, { exists: Boolean(item.found), fields: item.found?.fields, updateTime: item.found?.updateTime });
   }
   if (!transactionId) {
     throw new FirestoreError("batchGetInTransaction", 502, "", "Missing transaction ID");

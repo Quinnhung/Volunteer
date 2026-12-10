@@ -91,8 +91,11 @@ function splitCsvLine(line: string): string[] {
 /** Finds the volunteer: by number (exactly), otherwise by the full name, which must be unique. */
 export function matchPerson(people: Person[], code: string, name: string): { person: Person | null; error: string; warning: string } {
   if (code) {
-    const found = people.find((p) => p.code && key(p.code) === key(code));
-    if (!found) return { person: null, error: "名冊裡沒有志工編號 " + code, warning: "" };
+    const matches = people.filter((p) => p.code && key(p.code) === key(code));
+    if (matches.length === 0) return { person: null, error: "名冊裡沒有志工編號 " + code, warning: "" };
+    // R42: the same number on two volunteers is refused instead of guessing (fix it in 志工名冊 first)
+    if (matches.length > 1) return { person: null, error: "名冊裡有 " + matches.length + " 位志工編號都是 " + code + "，請先到志工名冊改正", warning: "" };
+    const found = matches[0];
     const warning = name && key(name) !== key(found.name) ? "姓名和名冊不同（名冊：" + found.name + "），以志工編號為準" : "";
     return { person: found, error: "", warning };
   }
