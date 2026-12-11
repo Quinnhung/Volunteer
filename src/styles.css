@@ -887,3 +887,6 @@ textarea.input { min-height: 84px; resize: vertical; }
 /* R46: 雲端硬碟 space */
 .drive-space { display: grid; gap: 4px; min-width: 0; }
 .drive-space meter { width: 100%; height: 10px; }
+/* R47: 志工執勤紀錄表 (year and month side by side, one column on a phone) */
+.duty-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; max-width: 420px; }
+@media (max-width: 380px) { .duty-form { grid-template-columns: minmax(0, 1fr); } }

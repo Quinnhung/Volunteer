@@ -7,11 +7,12 @@ import { FirestoreError, commit, fromFields, getDocument, toFields } from "./fir
 // batchJobs/{name} as one JSON text field. A step reads the job, does its part and saves the new position only if
 // nobody else saved in between (Firestore updateTime), so two steps running at the same moment never both count.
 //
-// Jobs: backupAuto, backupManual (backup.ts), systemLog (backup.ts), reportSheet (sheets.ts), annualArchive (archive.ts, R40).
+// Jobs: backupAuto, backupManual (backup.ts), systemLog (backup.ts), reportSheet (sheets.ts), annualArchive (archive.ts, R40),
+// dutyRecord (dutyRecord.ts, R47).
 // batchJobs is not backed up and can be deleted at any time (a running sync or backup then has to start again).
 
 export const JOBS_COLLECTION = "batchJobs";
-export type JobName = "backupAuto" | "backupManual" | "systemLog" | "reportSheet" | "annualArchive";
+export type JobName = "backupAuto" | "backupManual" | "systemLog" | "reportSheet" | "annualArchive" | "dutyRecord";
 
 /** Another step saved the job first (or it was restarted). */
 export class JobConflict extends Error {
