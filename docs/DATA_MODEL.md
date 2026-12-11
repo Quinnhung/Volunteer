@@ -1,6 +1,6 @@
 # Firestore 資料模型（DATA_MODEL）
 
-- 更新日期：2026-12-11（R45）
+- 更新日期：2026-12-11（R46）
 - 本文件寫的是目前實際使用的集合與欄位。變更經過見 [DECISIONS](DECISIONS.md)。
 
 ## 1. 設計原則
@@ -284,6 +284,8 @@ Drive 上傳工作階段網址視為敏感資料，只在 Worker 使用，不回
 | lastSeenAt | timestamp | 最近使用時間（每小時最多更新一次；閒置 14 天失效） |
 | revokedAt | timestamp | 登出時間（可選） |
 
+R46（D-088）起每週日 03:00 的自動備份同時刪除 expiresAt 早於 7 天前的 Session（每次最多 300 筆）。
+
 瀏覽器 Cookie 存 32 bytes 隨機 Session ID（R36 起後面加「.」與 22 字簽章，D-077）；文件 ID 為 `HMAC-SHA256(SESSION_HASH_SECRET, "session:"+sessionId)`（只用 Session ID，不含簽章），不保存原始 Session ID（D-016）。
 
 ### 3.13 system/bootstrap
@@ -324,6 +326,7 @@ Drive 上傳工作階段網址視為敏感資料，只在 Worker 使用，不回
 | autoFiles | string | 保留中的自動備份檔清單（JSON 文字：檔名、建立時間、大小，最多 4 筆） |
 | manualAt / manualOk / manualError / manualSuccessAt / manualFile / manualFiles / manualBy | | 手動備份的同一組欄位，另記操作的超級管理員 LINE sub |
 | sheetId / sheetUrl / sheetSyncedAt / sheetSyncedBy | string / string / timestamp / string | 系統紀錄試算表與最近同步 |
+| driveUsage / driveLimit / driveTrash / driveCheckedAt | integer / integer 或 null / integer / timestamp | R46（D-088）：每次備份存檔後讀到的雲端硬碟已用空間、總空間（沒有上限時為 null；組織共用空間時是整個組織的）、垃圾桶用量（位元組）與讀取時間；已用 90% 以上時提醒 |
 
 自動與手動各自用 updateMask 只更新自己的欄位。這份文件不放進備份（D-064）。
 
