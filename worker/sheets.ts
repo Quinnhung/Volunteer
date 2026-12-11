@@ -234,7 +234,7 @@ async function reportShiftStep(ctx: FirestoreContext, state: ReportState): Promi
       const kind = str(task.kind);
       // R41: an event (活動) has no hours
       const hours = present && kind !== "event" && typeof reg.serviceHours === "number" ? reg.serviceHours : "";
-      const attendance = !active || !started || shift.status === "cancelled" ? "" : present ? "出席" : reg.attendance === "absent" ? "缺席" : "未確認";
+      const attendance = !active || !started || shift.status === "cancelled" ? "" : present ? "出席" : reg.attendance === "absent" ? "未出席" : "未確認"; // R45 (D-086): was 缺席
       // R25: the current name from the roster (a name changed later shows everywhere); the name saved at sign-up otherwise
       const realName = safeText(state.volunteers[sub]?.realName) || safeText(reg.realName);
       regRows.push([

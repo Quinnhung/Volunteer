@@ -546,9 +546,9 @@ const src = (f: string) => readFileSync(join(root, "src", f), "utf8");
 const tasksPage = src("AdminTasks.tsx"), rosterPage = src("VolunteerRoster.tsx"), app = src("App.tsx"), reports = src("Reports.tsx"), fold = src("Fold.tsx");
 check("new task: four types to choose from, said to be fixed once made", (tasksPage.match(/name="new-task-kind"/g) ?? []).length === 4 && tasksPage.includes("任務類型（建立後不能變更）") &&
   tasksPage.includes("訓練時數") && tasksPage.includes("不記時數"));
-check("志工名冊: columns 姓名、志工編號、LINE 名稱、狀態、最近登入、值勤時數、訓練時數、活動次數、操作; the status and its date on one line (待審／啟用／停權／退件)",
+check("志工名冊: columns 姓名、志工編號、LINE 名稱、狀態、最近登入、值勤時數、訓練時數、活動次數、操作; the status and its date on one line (待審／啟用／停權／退回; R45: was 退件)",
   ["姓名", "志工編號", "LINE 名稱", "狀態", "最近登入", "值勤時數", "訓練時數", "活動次數", "操作"].every((h) => rosterPage.includes("<th>" + h + "</th>") || rosterPage.includes(">" + h + "<")) &&
-  ["待審", "啟用", "停權", "退件"].every((w) => rosterPage.includes(w)) && rosterPage.includes("status-date") && !rosterPage.includes("<th>出席次數</th>") && rosterPage.includes("roster-year"));
+  ["待審", "啟用", "停權", "退回"].every((w) => rosterPage.includes('tone="' + (w === "待審" ? "amber" : w === "啟用" ? "green" : w === "停權" ? "red" : "gray") + '">' + w + "<")) && rosterPage.includes("status-date") && !rosterPage.includes("<th>出席次數</th>") && rosterPage.includes("roster-year"));
 check("系統設定: every part is a fold (ids kept for links)", (app.match(/<Fold /g) ?? []).length >= 6 && app.includes('<Fold id="member-access"') && app.includes('<Fold id="backfill"') &&
   app.includes('<Fold id="issue-reports"') && app.includes("筆未處理") && app.includes("需要重新連線") && app.includes('openWhen={driveNote !== ""}'));
 check("資料報表: three folds; backup and the annual archive open by themselves when they need the super admin", (reports.match(/<Fold /g) ?? []).length === 3 &&

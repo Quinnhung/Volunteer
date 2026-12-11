@@ -2,6 +2,7 @@
 // cards, buttons and quick replies follow 網站設定 → 功能表名稱, and a renamed 我的班表／任務清單／上傳照片 is a command
 // too, while the default names always work (rich menu). Places named in LINE messages match the site (系統紀錄與備份 is in
 // 資料報表), and the words on the cards match the site's (可登記・還缺 N 人, 額滿・可候補, 可取消至, 缺席).
+// R45 (D-086): both now say 可登記・尚有 N 位 and 未出席; the button is 找有名額的班次; outsiders get a welcome card.
 import "./quiet-logs";
 import worker from "../worker/index";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
@@ -255,17 +256,17 @@ check("任務清單 -> the list card titled 任務清單 (未來 14 天可登記
   T(r).includes("未來 14 天可登記或候補") && T(r).includes("淨灘") && T(r).includes(ORIGIN + "/#gaps"), T(r).slice(0, 800));
 check("the old word 可登記班次 (an existing rich menu), /任務清單 and /shifts give the same card", (await sayAll(user(LVOL), ["可登記班次", "/可登記班次", "/任務清單", "/SHIFTS"]))
   .every(x => head(x) === "任務清單"));
-check("list card uses the site's chip words: 可登記・還缺 N 人, 額滿・可候補 (not 剩 N 位)", T(r).includes("可登記・還缺 2 人") && T(r).includes("額滿・可候補") && !T(r).includes("剩 "));
+check("list card uses the site's chip words: 可登記・尚有 N 位, 額滿・可候補 (not 剩 N 位)", T(r).includes("可登記・尚有 2 位") && T(r).includes("額滿・可候補") && !T(r).includes("剩 "));
 check("quick replies: 我的班表, 任務清單, 我的時數, 最新公告, 上傳照片, 功能選單", JSON.stringify(quickWords(r)) === JSON.stringify(["我的班表", "任務清單", "我的時數", "最新公告", "上傳照片", "功能選單"]), quickWords(r));
 r = keep(await say(user(LVOL), "說明"));
 check("功能選單 lists 任務清單, not 可登記班次", T(r).includes("任務清單") && !T(r).includes("可登記班次") && r.altText === "功能選單：我的班表、任務清單、我的時數、最新公告、上傳照片");
 r = keep(await say(user(LVOL), "我的班表"));
-check("我的班表: 可取消至 (as on the site), buttons 到網站「我的班表」 and 找有缺額的班次", T(r).includes("可取消至") && !T(r).includes("可取消到") &&
-  JSON.stringify(footer(r)) === JSON.stringify([["到網站「我的班表」", ORIGIN + "/#mine"], ["找有缺額的班次", ORIGIN + "/#gaps"]]), footer(r));
+check("我的班表: 可取消至 (as on the site), buttons 到網站「我的班表」 and 找有名額的班次", T(r).includes("可取消至") && !T(r).includes("可取消到") &&
+  JSON.stringify(footer(r)) === JSON.stringify([["到網站「我的班表」", ORIGIN + "/#mine"], ["找有名額的班次", ORIGIN + "/#gaps"]]), footer(r));
 r = keep(await say(user(LVOL), "我的時數"));
 // R40: 我的時數 lists this year's shifts only; the absent one is 2 days ago, so on 1 January it belongs to last year
 const absentThisYear = new Date(NOW - 2 * DAY + 8 * 3600e3).getUTCFullYear() === new Date(NOW + 8 * 3600e3).getUTCFullYear();
-check("我的時數: 缺席 (the site's word), button 到網站「我的班表」看服務紀錄", (!absentThisYear || T(r).includes("缺席")) && !T(r).includes("未出席") &&
+check("我的時數: 未出席 (the site's word, R45), button 到網站「我的班表」看服務紀錄", (!absentThisYear || T(r).includes("未出席")) && !T(r).includes("缺席") &&
   JSON.stringify(footer(r)) === JSON.stringify([["到網站「我的班表」看服務紀錄", ORIGIN + "/#mine"]]), footer(r));
 r = keep(await say(user(LVOL), "上傳照片"));
 check("上傳照片: title and button 到網站「上傳照片」", head(r) === "上傳照片" && JSON.stringify(footer(r)) === JSON.stringify([["到網站「上傳照片」", ORIGIN + "/#photos"]]));
@@ -310,7 +311,7 @@ r = keep(await say(user(LADMIN), "/查 V010"));
 check("/查志工 button follows the renamed roster", footer(r)[0][0] === "到網站「隊員名冊」");
 r = await say(group(GROUP, LSUPER), "/綁定群組");
 check("binding a second group names the renamed 系統設定", T(r).includes("請先到網站「後台設定 → LINE 機器人」解除綁定"));
-check("an outsider sending a renamed tab name still gets only the members-only card", T(await say(user(LOUT), "找班次")).includes("外部人員無法使用"));
+check("an outsider sending a renamed tab name still gets only the welcome card", T(await say(user(LOUT), "找班次")).includes("此帳號提供本隊成員查詢班表使用"));
 check("in a group, tab names are not commands (only the group commands are)", (await say(group(GROUP, LADMIN), "找班次")) === null && (await say(group(GROUP, LADMIN), "任務清單")) === null);
 
 // ---------- the parser and the names

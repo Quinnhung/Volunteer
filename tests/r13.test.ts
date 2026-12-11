@@ -342,7 +342,7 @@ check("formula injection neutralised (names starting with = + - @)", tab("志工
   !JSON.stringify(book().map(s => s.values)).match(/"[=+]/), tab("志工名冊").values);
 const regRows = tab("登記紀錄").values;
 check("登記紀錄: 5 registrations, Taipei date/time, month as text, attendance labels", regRows.length === 6 && regRows[1][0] === "2026-11-20" && regRows[1][1] === "09:00" &&
-  regRows[1][2] === "'2026-11" && regRows[1][3] === "'+淨灘" && regRows.some(v => v[8] === "王曉華" && v[13] === "缺席" && v[14] === "") &&
+  regRows[1][2] === "'2026-11" && regRows[1][3] === "'+淨灘" && regRows.some(v => v[8] === "王曉華" && v[13] === "未出席" && v[14] === "") &&
   !regRows.some(v => v[8] === "王小華") /* R25: the renamed volunteer shows the current roster name */ &&
   regRows.some(v => v[10] === "候補" && v[13] === "") && regRows.some(v => v[10] === "已取消" && v[14] === "") && regRows.some(v => v[6] === 4 && v[14] === 2.5 && v[7] === "北海岸"), regRows);
 check("服務時數: per month per volunteer, present & active only", JSON.stringify(tab("服務時數").values.slice(1)) === JSON.stringify([["'2026-11", "'=SUM(1,2)", "'=HYPERLINK(\"x\")", 1, 3, 0, 0, 0], ["'2026-12", "王曉華", "小華", 1, 2.5, 0, 0, 0]]), tab("服務時數").values);

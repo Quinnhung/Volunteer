@@ -7,7 +7,7 @@ import { formatDate, formatTime, taipeiParts } from "./scheduleFormat";
 
 // R30 (2026-12-08, D-071): 待處理 at the top of 任務管理 — shifts (not tasks) that need an admin, in three groups:
 // 待確認出勤 (started, someone not marked present or absent; oldest first, no time limit), 今天的班次, and 近期缺人
-// (next 7 days, sign-up open, not full). Each row opens its roster in place with the usual 出席／缺席 buttons and
+// (R45: 近期尚有名額; next 7 days, sign-up open, not full). Each row opens its roster in place with the usual 出席／未出席 buttons and
 // 未確認者全部標出席. The data comes with the task list (/api/admin/tasks), so marking someone updates this block, the
 // task list and the number on the menu together. A shift whose attendance is all marked leaves 待確認出勤 and
 // "已完成" shows for a few seconds.
@@ -88,7 +88,7 @@ export default function TaskAttention({ attention, ctl, afterChange, afterAttend
             {closed.pending ? null : (
               <div className="attention-list">
                 {done.map(shift => <p className="attention-done" role="status" key={"done-" + shift.id}>✓ {when(shift)} {shift.taskTitle}：出勤都確認了，已完成</p>)}
-                {attention.pending.length === 0 && done.length === 0 ? <p className="hint">所有已開始的班次都已標好出席或缺席。</p> : null}
+                {attention.pending.length === 0 && done.length === 0 ? <p className="hint">所有已開始的班次都已標好出席或未出席。</p> : null}
                 {attention.pending.map(shift => row(shift, <StatusChip tone={shift.daysAgo > 0 ? "red" : "gray"}>{shift.daysAgo > 0 ? `已過 ${shift.daysAgo} 天` : "今天"}</StatusChip>))}
                 {attention.pendingShifts > attention.pending.length ? <p className="hint">還有 {attention.pendingShifts - attention.pending.length} 班（較新的），處理完上面的就會補上來。</p> : null}
               </div>
@@ -104,10 +104,10 @@ export default function TaskAttention({ attention, ctl, afterChange, afterAttend
             )}
           </div>
           <div className="attention-group">
-            {head("short", "近期缺人（未來 7 天）", attention.shortCount ? `${attention.shortCount} 班・缺 ${attention.shortMissing} 人` : "沒有", attention.shortCount ? "amber" : "gray")}
+            {head("short", "近期尚有名額（未來 7 天）", attention.shortCount ? `${attention.shortCount} 班・尚有 ${attention.shortMissing} 位` : "沒有", attention.shortCount ? "amber" : "gray")}
             {closed.short ? null : (
               <div className="attention-list">
-                {attention.short.length === 0 ? <p className="hint">未來 7 天開放登記的班次都已額滿。</p> : attention.short.map(shift => row(shift, <StatusChip tone="amber">還缺 {shift.remaining} 人</StatusChip>))}
+                {attention.short.length === 0 ? <p className="hint">未來 7 天開放登記的班次都已額滿。</p> : attention.short.map(shift => row(shift, <StatusChip tone="amber">尚有 {shift.remaining} 位</StatusChip>))}
                 {attention.shortCount > attention.short.length ? <p className="hint">還有 {attention.shortCount - attention.short.length} 班，請到下方任務裡查看。</p> : null}
                 <p className="hint">只列出現在開放登記的班次（已截止、停止登記或還沒開放的不列）。</p>
               </div>

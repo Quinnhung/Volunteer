@@ -48,14 +48,16 @@ type Shift = {
 // R19 (2026-12-05): the open shifts could be shown as cards grouped by task or as a list sorted by date, with a date
 // range filter. R34 (2026-12, beta feedback, D-075): on a phone the two looked alike, and finding a shift that still
 // needs people meant scrolling through everything. The page (now 任務清單) has three ways to look at it instead:
-//   有缺額 — shifts that can be signed up for right now and still need people, soonest first (the default);
+//   有缺額 (R45: 有名額) — shifts that can be signed up for right now and still have places, soonest first (the default);
 //   依日期 — every shift by date (the old list);  依任務 — grouped by task (the old cards).
-// The choice is remembered on this device; the LINE buttons open "/#gaps", which always shows 有缺額.
+// The choice is remembered on this device; the LINE buttons open "/#gaps", which always shows 有名額.
+// R45 (D-086): the words are inviting rather than pressing — 有名額, 尚有 N 位, 即將開始, 未出席, 加入候補 — while the
+// stored values and "#gaps" stay the same.
 // 我的班表 is always by date (its cards/list choice is gone). Flexible slots let volunteers pick and change their start time.
 export type OpenMode = "gaps" | "date" | "task";
 const MODE_KEY = "vfs-open-mode";
-const MODES: Array<{ key: OpenMode; label: string }> = [{ key: "gaps", label: "有缺額" }, { key: "date", label: "依日期" }, { key: "task", label: "依任務" }];
-/** R34: shifts starting within this many days that still need people are marked 急需 */
+const MODES: Array<{ key: OpenMode; label: string }> = [{ key: "gaps", label: "有名額" }, { key: "date", label: "依日期" }, { key: "task", label: "依任務" }];
+/** R34: shifts starting within this many days that still have places are marked 即將開始 (R45; was 急需) */
 export const URGENT_DAYS = 3;
 const DAY_MS = 24 * 3600_000;
 export function savedMode(hash: string): OpenMode {
@@ -153,7 +155,7 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
     const when = isFlexible(shift) && action !== "cancel" ? `${formatDate(shift.startAt)} ${formatTime(pickedFor(shift))} 開始` : shiftTimeText(shift);
     const label = shift.taskTitle + "（" + when + "）";
     if (action === "cancel" && !window.confirm(`確定要取消「${label}」的登記？`)) return;
-    if (action === "waitlist" && !window.confirm(`名額已滿。要加入「${label}」的候補嗎？有空位時由管理員安排遞補。`)) return;
+    if (action === "waitlist" && !window.confirm(`目前名額已滿，要登記候補「${label}」嗎？有空位時將由管理員協助遞補。`)) return;
     setBusyId(shift.id);
     fb.clear();
     let result: Record<string, unknown> | null = null;
@@ -165,7 +167,7 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
         const body: Record<string, unknown> = { allowWaitlist: action === "waitlist" };
         if (isFlexible(shift)) body.startAt = pickedFor(shift);
         result = await postJson(`/api/shifts/${shift.id}/register`, csrfToken, body);
-        fb.ok(shift.id, result.status === "waitlisted" ? "已加入候補，有空位時管理員會安排遞補" : `登記成功，已加入「${tabName("mine")}」`);
+        fb.ok(shift.id, result.status === "waitlisted" ? "已加入候補，有空位時將由管理員協助遞補" : `登記成功，已加入「${tabName("mine")}」`);
       }
     } catch (caught) {
       fb.error(shift.id, errorOf(caught));
@@ -230,7 +232,7 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
       <span className="inline-fields">
         <strong>{formatTime(item.myStartAt)} 開始</strong>
         {canChange ? <button className="link-button link-small" type="button" onClick={() => { fb.clear(); setChanging(item.id); setPicked(old => ({ ...old, [item.id]: item.myStartAt! })); }}>修改</button>
-          : <span className="hint">開始前 24 小時內不能自行修改</span>}
+          : <span className="hint">開始前 24 小時內如需調整，請聯絡管理員</span>}
       </span>
     );
   }
@@ -241,7 +243,7 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
     if (item.myStatus === "active") {
       return nowMs <= Date.parse(item.cancelDeadline)
         ? <button className="btn btn-danger" type="button" disabled={busy} onClick={() => void act(item, "cancel")}>取消登記</button>
-        : <p className="hint">開始前 24 小時內無法自行取消，如需異動請聯絡管理員。</p>;
+        : <p className="hint">開始前 24 小時內如需請假或取消，請聯絡管理員。</p>;
     }
     if (item.myStatus === "waitlisted") return <button className="btn btn-danger" type="button" disabled={busy} onClick={() => void act(item, "cancel")}>取消候補</button>;
     if (item.signupState === "open") {
@@ -252,7 +254,7 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
           {select}
           {item.remaining === null || item.remaining > 0
             ? <button className="btn btn-primary" type="button" disabled={busy} onClick={() => void act(item, "register")}>{busyId === item.id ? "處理中…" : "登記"}</button>
-            : <button className="btn" type="button" disabled={busy} onClick={() => void act(item, "waitlist")}>名額已滿，加入候補</button>}
+            : <button className="btn" type="button" disabled={busy} onClick={() => void act(item, "waitlist")}>加入候補</button>}
         </>
       );
     }
@@ -261,21 +263,21 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
     return <p className="hint">登記已截止</p>;
   }
 
-  /** "已登記 2／5，剩 3 位"; flexible: the slot and the task total */
+  /** "已登記 2／5，尚有 3 位"; flexible: the slot and the task total */
   function placesText(item: Shift): string {
     if (isFlexible(item)) {
       // R31: a slot assigned beyond its limit by the super admin shows as full, never "6／5"
       const slot = item.capacity === null ? `本時段已登記 ${item.registeredCount} 人` : item.registeredCount > item.capacity ? `本時段已額滿（上限 ${item.capacity} 人）` : `本時段已登記 ${item.registeredCount}／${item.capacity}`;
-      const total = item.taskCapacity != null ? `；任務合計 ${item.taskCapacity} 人次，剩 ${item.taskRemaining ?? 0}` : "";
+      const total = item.taskCapacity != null ? `；任務合計 ${item.taskCapacity} 人次，尚有 ${item.taskRemaining ?? 0} 人次` : "";
       return slot + total + (item.waitlistCount > 0 ? `；候補 ${item.waitlistCount} 人` : "");
     }
     if (item.capacity !== null && item.registeredCount > item.capacity) return `已額滿（名額 ${item.capacity} 位）` + (item.waitlistCount > 0 ? `；候補 ${item.waitlistCount} 人` : "");
-    return `已登記 ${item.registeredCount}／${item.capacity ?? 0}${(item.remaining ?? 0) > 0 ? `，剩 ${item.remaining} 位` : "，已額滿"}` +
+    return `已登記 ${item.registeredCount}／${item.capacity ?? 0}${(item.remaining ?? 0) > 0 ? `，尚有 ${item.remaining} 位` : "，已額滿"}` +
       (item.waitlistCount > 0 ? `；候補 ${item.waitlistCount} 人` : "");
   }
   function shortPlaces(item: Shift): string {
     if (item.remaining === null) return "名額充足";
-    return item.remaining > 0 ? `剩 ${item.remaining}${isFlexible(item) ? "" : `／${item.capacity}`} 位` : `額滿${isFlexible(item) ? "" : `（${item.capacity} 位）`}`;
+    return item.remaining > 0 ? `尚有 ${item.remaining}${isFlexible(item) ? "" : `／${item.capacity}`} 位` : `額滿${isFlexible(item) ? "" : `（${item.capacity} 位）`}`;
   }
 
   /** 依任務: one card per shift under its task heading */
@@ -301,12 +303,13 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
     );
   }
 
-  /** R34: on 有缺額 the row shows how many people are still needed (and 急需) instead of the status */
+  /** R34: on 有名額 the row shows how many places are left (and 即將開始) instead of the status. R45: green for the
+   * places (an invitation, as on the LINE cards) and amber for 即將開始 (was red 急需). */
   function gapChips(item: Shift) {
     return (
       <span className="chip-pair">
-        {isUrgent(item, nowMs) ? <StatusChip tone="red">急需</StatusChip> : null}
-        {item.remaining === null ? <StatusChip tone="green">名額充足</StatusChip> : <StatusChip tone="amber">還缺 {item.remaining} 人</StatusChip>}
+        {isUrgent(item, nowMs) ? <StatusChip tone="amber">即將開始</StatusChip> : null}
+        {item.remaining === null ? <StatusChip tone="green">名額充足</StatusChip> : <StatusChip tone="green">尚有 {item.remaining} 位</StatusChip>}
       </span>
     );
   }
@@ -417,7 +420,7 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
                 <div className="record-row" key={record.shiftId}>
                   <span className="record-main"><strong>{record.taskTitle}<KindTag kind={record.kind} /></strong><span className="hint">{shiftTimeText(record)}</span></span>
                   {record.attendance === "present" ? <StatusChip tone="green">{record.kind === "event" ? "出席活動" : `出席 ${record.serviceHours} 小時`}</StatusChip>
-                    : record.attendance === "absent" ? <StatusChip tone="red">缺席</StatusChip> : <StatusChip tone="gray">待確認</StatusChip>}
+                    : record.attendance === "absent" ? <StatusChip tone="red">未出席</StatusChip> : <StatusChip tone="gray">待確認</StatusChip>}
                 </div>
               ))}
             </div> : null}
@@ -431,19 +434,19 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
   const visible = items.filter(item => item.status !== "cancelled" || item.myStatus !== null).filter(inRange);
   const emptyText = filtering ? "這段日期沒有班次" : "目前沒有開放的班次";
   const intro = <>
-    <p className="section-intro">先登記優先；額滿可加入候補，由管理員安排遞補。開始前 24 小時內無法自行取消。「彈性時段」可以自選開始時間。</p>
+    <p className="section-intro">先登記優先；額滿可加入候補，由管理員協助遞補。開始前 24 小時內如需請假或取消，請聯絡管理員。「彈性時段」可以自選開始時間。</p>
     {refreshing}
   </>;
 
   if (mode === "gaps") {
-    const gapEmpty = filtering ? "這段日期沒有缺額的班次" : (
-      <>目前沒有缺額的班次。額滿的班次可以到<button className="link-button" type="button" onClick={() => chooseMode("date")}>「依日期」</button>加入候補。</>
+    const gapEmpty = filtering ? "這段日期沒有尚有名額的班次" : (
+      <>目前開放的班次皆已額滿，可以到<button className="link-button" type="button" onClick={() => chooseMode("date")}>「依日期」</button>加入候補。</>
     );
     return (
       <div className="stack">
         {intro}
         {toolbar}
-        {gaps.length > 0 ? <p className="hint">現在就能登記、還有名額的班次，依時間排列；{URGENT_DAYS} 天內開始的標「急需」。額滿可候補的班次在「依日期」。</p> : null}
+        {gaps.length > 0 ? <p className="hint">現在就能登記、尚有名額的班次，依時間排列；{URGENT_DAYS} 天內開始的標「即將開始」。額滿可候補的班次在「依日期」。</p> : null}
         {dayList(gaps, gapEmpty, true)}
       </div>
     );
@@ -476,7 +479,7 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
         <section className="task-group" key={group.taskId}>
           <h3>{group.title}{group.flexible ? <span className="tag tag-inline">彈性時段</span> : <KindTag kind={group.taskKind} />}</h3>
           {group.flexible && group.shifts[0].taskCapacity != null ? (
-            <p className="task-description">合計 {group.shifts[0].taskCapacity} 人次，目前剩 {group.shifts[0].taskRemaining ?? 0}；在時段內自選開始時間，值勤 {hoursOf(group.shifts[0])} 小時。</p>
+            <p className="task-description">合計 {group.shifts[0].taskCapacity} 人次，尚有 {group.shifts[0].taskRemaining ?? 0} 人次；在時段內自選開始時間，值勤 {hoursOf(group.shifts[0])} 小時。</p>
           ) : null}
           {group.description ? <p className="task-description">{group.description}</p> : null}
           <div className="cards">{group.shifts.map(item => card(item))}</div>

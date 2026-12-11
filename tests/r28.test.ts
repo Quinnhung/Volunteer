@@ -256,13 +256,15 @@ m = keep(await say(group(GROUP, LADMIN), "/明日班表"));
 check("/明日班表 same card", m?.altText.startsWith("明日班表"));
 m = keep(await say(group(GROUP, LADMIN), "/缺額班次"));
 const openText = T(m);
-check("/缺額班次 -> shifts still needing people in the next 14 days, with how many", m?.altText.startsWith("缺額班次") && openText.includes("還缺 2 人") && openText.includes("環境教育") && openText.includes("還缺 3 人") &&
+// R45 (D-086): the card is titled 有名額班次 and says 尚有 N 位; the old command /缺額班次 still answers
+check("/缺額班次 (old word) -> shifts with places in the next 14 days, with how many", m?.altText.startsWith("有名額班次") && openText.includes("尚有 2 位") && openText.includes("環境教育") && openText.includes("尚有 3 位") &&
   openText.includes("導覽") && openText.includes(ORIGIN + "/#gaps"), openText.slice(0, 1500));
 check("/缺額班次 leaves out full, draft, closed, beyond-14-day and started shifts", !openText.includes("交通指揮") && !openText.includes("草稿任務") && !openText.includes("截止任務") && !openText.includes("遠期任務"));
 m = keep(await say(group(GROUP, LADMIN), "/open"));
-check("/open alias", m?.altText.startsWith("缺額班次"));
+check("/open alias", m?.altText.startsWith("有名額班次"));
+check("/有名額班次 (R45) answers the same card", T(keep(await say(group(GROUP, LADMIN), "/有名額班次"))) === openText);
 m = keep(await say(group(GROUP, LADMIN), "/群組指令"));
-check("/群組指令 -> list of group commands", T(m).includes("/今日班表") && T(m).includes("/缺額班次") && T(m).includes("/nextWeek"));
+check("/群組指令 -> list of group commands", T(m).includes("/今日班表") && T(m).includes("/有名額班次") && T(m).includes("/nextWeek"));
 check("/adminHelp alias", T(keep(await say(group(GROUP, LADMIN), "/adminhelp"))).includes("群組指令"));
 check("/本週班表 and /下週班表 still answered", (await say(group(GROUP, LADMIN), "/本週班表"))?.altText.startsWith("本週班表") && (await say(group(GROUP, LADMIN), "/nextweek"))?.altText.startsWith("下週班表"));
 replies.length = 0;
@@ -275,11 +277,11 @@ m = keep(await say(user(LVOL), "可登記班次"));
 const shiftText = T(m);
 // R38: the card is now titled 任務清單 (the old word still works) and uses the site's chip words
 check("可登記班次 -> open shifts in 14 days the person has not signed up for, waitlist option, button to #gaps (R34)", m?.altText.startsWith("任務清單") &&
-  shiftText.includes("淨灘") && shiftText.includes("可登記・還缺 2 人") && shiftText.includes("交通指揮") && shiftText.includes("額滿・可候補") && shiftText.includes(ORIGIN + "/#gaps"), shiftText.slice(0, 1500));
+  shiftText.includes("淨灘") && shiftText.includes("可登記・尚有 2 位") && shiftText.includes("交通指揮") && shiftText.includes("額滿・可候補") && shiftText.includes(ORIGIN + "/#gaps"), shiftText.slice(0, 1500));
 check("可登記班次 leaves out own sign-ups, draft, closed and beyond 14 days", !shiftText.includes("環境教育") && !shiftText.includes("草稿任務") && !shiftText.includes("截止任務") && !shiftText.includes("遠期任務"));
 check("/SHIFTS alias", (await say(user(LVOL), "/SHIFTS"))?.altText.startsWith("任務清單"));
 m = keep(await say(user(LVOL), "我的班表"));
-check("我的班表: cancel deadline shown, or 'past the deadline' within 24 h; buttons to #mine and #gaps (R34)", T(m).includes("已過取消期限") && T(m).includes("可取消至") &&
+check("我的班表: cancel deadline shown, or 'contact an admin' within 24 h (R45); buttons to #mine and #gaps (R34)", T(m).includes("開始前 24 小時內如需請假或取消，請聯絡管理員") && T(m).includes("可取消至") &&
   T(m).includes(ORIGIN + "/#mine") && T(m).includes(ORIGIN + "/#gaps") && m.quickReply.items[0].action.text === "我的班表", T(m).slice(0, 1500));
 check("/my alias; volunteer quick replies have no admin items", (await say(user(LVOL), "/my"))?.altText.startsWith("我的班表") && !T(last().messages[0].quickReply).includes("待辦") &&
   T(last().messages[0].quickReply).includes("任務清單") && T(last().messages[0].quickReply).includes("上傳照片"));
@@ -291,11 +293,11 @@ const THIS_YEAR = YEAR_OF(NOW);
 const MINE = [[NOW - 10 * DAY, 3], [NOW - 5 * DAY, 2.5]].filter(([at]) => YEAR_OF(at) === THIS_YEAR);
 const MINE_COUNT = MINE.length, MINE_HOURS = MINE.reduce((t, [, h]) => t + h, 0);
 const hoursWord = (h: number) => h + " 小時";
-check("我的時數: this year's totals as in 服務紀錄 (2 times, 5.5 hours), recent list with 待確認 and 缺席 (R38: the site's word); R40: note about earlier years",
+check("我的時數: this year's totals as in 服務紀錄 (2 times, 5.5 hours), recent list with 待確認 and 未出席 (R45: the site's word); R40: note about earlier years",
   // R41 (D-082): three lines (值勤, 增能課程, 活動)
   m?.altText === "我的時數：" + THIS_YEAR + "年值勤 " + MINE_COUNT + " 次，" + hoursWord(MINE_HOURS) && T(m).includes(THIS_YEAR + "年") &&
   T(m).includes("值勤 " + MINE_COUNT + " 次・服務時數 " + hoursWord(MINE_HOURS)) && T(m).includes("增能課程 0 次") && T(m).includes("活動 0 次") && (YEAR_OF(NOW - 3 * DAY) !== THIS_YEAR || T(m).includes("待確認")) &&
-  (YEAR_OF(NOW - 2 * DAY) !== THIS_YEAR || T(m).includes("缺席")) && (YEAR_OF(NOW - 10 * DAY) !== THIS_YEAR || T(m).includes("出席 3 小時")) && T(m).includes(ORIGIN + "/#mine") &&
+  (YEAR_OF(NOW - 2 * DAY) !== THIS_YEAR || T(m).includes("未出席")) && (YEAR_OF(NOW - 10 * DAY) !== THIS_YEAR || T(m).includes("出席 3 小時")) && T(m).includes(ORIGIN + "/#mine") &&
   T(m).includes("歷年紀錄請到網站查看"), m?.altText);
 check("/hours alias; no records yet", (await say(user(LVOL), "/Hours"))?.altText.startsWith("我的時數") && T(await say(user(LSUPER), "/hours")).includes(THIS_YEAR + "年還沒有服務紀錄"));
 m = keep(await say(user(LVOL), "最新公告"));
@@ -311,8 +313,8 @@ m = await say(user(LVOL), "/待辦");
 const m2 = await say(user(LVOL), "/查志工 陳");
 const m3 = await say(user(LVOL), "/today");
 check("volunteer typing admin commands gets the menu, nothing else", [m, m2, m3].every(x => T(x).includes("功能選單")) && !T(m2).includes("陳小美") && !T(m).includes("待審核"));
-check("outsider still gets only the members-only card, for every command", (await Promise.all(["可登記班次", "我的時數", "/待辦", "/查志工 陳"].map(w => say(user(LOUT), w))))
-  .every(x => T(x).includes("外部人員無法使用") && !T(x).includes("陳小明")));
+check("outsider still gets only the welcome card, for every command", (await Promise.all(["可登記班次", "我的時數", "/待辦", "/查志工 陳"].map(w => say(user(LOUT), w))))
+  .every(x => T(x).includes("此帳號提供本隊成員查詢班表使用") && !T(x).includes("陳小明")));
 
 // ---------- one-to-one: admin
 let fetches = 0;

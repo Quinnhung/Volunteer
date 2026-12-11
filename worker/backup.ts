@@ -79,7 +79,7 @@ const SKIP_IDS: Record<string, Set<string>> = { system: new Set(["backupStatus"]
 export const ACTION_LABELS: Record<string, string> = {
   application_submit: "送出志工申請",
   application_approve: "核准志工申請",
-  application_reject: "拒絕志工申請",
+  application_reject: "退回志工申請",
   admin_grant: "設為管理員",
   admin_revoke: "停用管理員",
   admin_title: "修改管理員職稱",
@@ -120,8 +120,9 @@ export const ACTION_LABELS: Record<string, string> = {
   invite_create: "產生邀請連結",
   invite_revoke: "撤銷邀請連結",
   invite_use: "使用邀請連結加入",
-  member_gate_close: "關閉新成員門禁",
-  member_gate_open: "開放新成員加入",
+  // R45 (D-086): how new members join is worded 自由申請／僅限邀請 (was 門禁 開放／關閉); the codes stay
+  member_gate_close: "新成員加入方式改為僅限邀請",
+  member_gate_open: "新成員加入方式改為自由申請",
   backfill_open: "開啟補登服務紀錄",
   backfill_close: "關閉補登服務紀錄",
   service_import: "補登服務紀錄",

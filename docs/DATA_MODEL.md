@@ -1,6 +1,6 @@
 # Firestore 資料模型（DATA_MODEL）
 
-- 更新日期：2026-12-11（R44）
+- 更新日期：2026-12-11（R45）
 - 本文件寫的是目前實際使用的集合與欄位。變更經過見 [DECISIONS](DECISIONS.md)。
 
 ## 1. 設計原則
@@ -73,7 +73,7 @@
 | lastRejectedAt | timestamp / null | 最近一次被拒時間 |
 | reviewedAt | timestamp | 最近審核時間 |
 | reviewedBy | string | 審核的管理員 LINE sub |
-| reviewNote | string | 拒絕原因（選填） |
+| reviewNote | string | 退回原因（選填；`status` 仍是 `rejected`，畫面稱「退回」，D-086） |
 | revokedAt | timestamp | 志工資格被註銷的時間（可選） |
 | revokedBy | string | 註銷者 LINE sub；自己取消時為本人（可選） |
 | viaInvite | boolean | 用志工邀請連結送出、直接核准（R32，可選）；此時 reviewedBy 為產生連結的管理員、reviewNote 為「邀請連結」 |
@@ -184,7 +184,7 @@ super_admin 只能在 Firebase 主控台建立或調整。admin 由 super_admin 
 | cancelledAt / cancelledBy | timestamp / string | 取消時間與取消者（可選） |
 | managedBy | string | 遞補、代排、取消或改開始時間的管理員 LINE sub（可選） |
 | overCapacity | boolean | 超級管理員在額滿時超額代排的登記為 true（可選；只供辨識與查詢，不影響計數；超額人數不另存，以 registeredCount 減名額計算，D-072） |
-| attendance | string / null | present / absent；null 或沒有欄位表示未確認 |
+| attendance | string / null | present / absent（畫面「出席」「未出席」，R45 前稱「缺席」，D-086）；null 或沒有欄位表示未確認 |
 | serviceHours | number / null | 只有 present 才有值，1～8 整數小時（舊資料可能是小數）。R41：增能課程任務的這一欄是**訓練時數**（統計時和服務時數分開）；活動任務的出席一律為 null（不記時數，D-082） |
 | attendanceBy / attendanceAt | string / timestamp | 標記出勤的管理員與時間 |
 | presentYear | string / null | R43：出席時記下班次開始時間的台灣年度（例如 "2026"），志工名冊只查今年的出席（D-084）。不是出席就是 null；R43 之前的出席由志工名冊補上（班次已不存在的補空字串，不會被計入）；班次改到別的年度時一起改 |
@@ -310,7 +310,7 @@ Drive 上傳工作階段網址視為敏感資料，只在 Worker 使用，不回
 | updatedAt、updatedBy | timestamp、string | 上次儲存前四區的時間與超級管理員 LINE sub |
 | privacyVersion、privacySeq、privacyHtml | string、number、string | 目前的個資告知版本、序號與 HTML（沒有時用內建版本） |
 | privacyUpdatedAt、privacyUpdatedBy | timestamp、string | 上次修改個資告知的時間與人 |
-| memberGate | string | 新成員門禁（R32）：`closed`＝只限成員與受邀者登入；沒有這個欄位或 `open`＝開放。公開給首頁（/api/public/site），不在網站設定表單裡 |
+| memberGate | string | 新成員門禁（R32）：`closed`＝只限成員與受邀者登入（畫面稱「僅限邀請」，D-086）；沒有這個欄位或 `open`＝開放（畫面稱「自由申請」）。公開給首頁（/api/public/site），不在網站設定表單裡 |
 | memberGateUpdatedAt、memberGateUpdatedBy | timestamp、string | 上次切換門禁的時間與超級管理員 LINE sub |
 
 欄位名稱、字數上限與預設值在 `src/siteConfig.ts`。上線前清空時保留（在 `system` 集合裡）。

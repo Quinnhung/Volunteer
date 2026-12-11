@@ -56,11 +56,12 @@ check("storage blocked -> 有缺額, no error", savedMode("#open") === "gaps");
 delete (globalThis as any).localStorage;
 
 const shifts = read("src/VolunteerShifts.tsx");
-check("three buttons 有缺額／依日期／依任務 with the count on 有缺額", shifts.includes('{ key: "gaps", label: "有缺額" }') && shifts.includes('{ key: "date", label: "依日期" }') &&
+// R45 (D-086): the first button reads 有名額 (the key and #gaps stay)
+check("three buttons 有名額／依日期／依任務 with the count on 有名額", shifts.includes('{ key: "gaps", label: "有名額" }') && shifts.includes('{ key: "date", label: "依日期" }') &&
   shifts.includes('{ key: "task", label: "依任務" }') && shifts.includes("segmented-count") && shifts.includes("{gaps.length}"));
 check("有缺額 is sorted by start time and filtered by the date range", shifts.includes("items.filter(hasGap).filter(inRange).sort(byStart)"));
 check("cards/list choice is gone (also from 我的班表)", !shifts.includes("卡片（依任務）") && !shifts.includes("清單（依日期）") && !shifts.includes("vfs-mine-layout") && !shifts.includes("vfs-open-layout"));
-check("有缺額 empty: points to 依日期 for the waitlist", shifts.includes("目前沒有缺額的班次") && shifts.includes('onClick={() => chooseMode("date")}'));
+check("有名額 empty: points to 依日期 for the waitlist", shifts.includes("目前開放的班次皆已額滿") && shifts.includes('onClick={() => chooseMode("date")}'));
 check("rows show 可取消至 / 登記截止 (我的班表 has no cards any more)", shifts.includes("`可取消至 ${formatDateTime(item.cancelDeadline)}`") && shifts.includes("`登記截止 ${formatDateTime(item.signupClosesAt)}`"));
 
 // ================================================================ links

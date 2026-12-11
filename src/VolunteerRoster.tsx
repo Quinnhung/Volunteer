@@ -25,7 +25,7 @@ type Editing = { key: string; field: "name" | "code"; value: string };
 
 // R18: "停權" was replaced by "註銷志工資格" (the person leaves the roster). The "已停權" filter only appears while
 // older suspended records still exist, so they can be restored or revoked.
-const FILTERS: Array<[Filter, string]> = [["pending", "待審核"], ["active", "啟用中"], ["rejected", "未通過"], ["suspended", "已停權（舊）"], ["all", "全部"]];
+const FILTERS: Array<[Filter, string]> = [["pending", "待審核"], ["active", "啟用中"], ["rejected", "已退回"], ["suspended", "已停權（舊）"], ["all", "全部"]];
 const day = (value: string | null) => value ? new Date(value).toLocaleDateString("zh-TW", { timeZone: "Asia/Taipei" }) : "—";
 
 /** Roster + applications for admins. `onChanged` refreshes the page (roles, pending count) after a review. */
@@ -190,18 +190,18 @@ export default function VolunteerRoster({ csrfToken, onChanged }: { csrfToken: s
                       {m ? editable(row, "code", m.volunteerCode || m.autoCode + "（自動）", m.autoCode) : <span className="cell-fixed">—</span>}
                     </td>
                     <td data-label="LINE 名稱"><span className="cell-fixed">{row.displayName || "—"}</span></td>
-                    {/* R41: status and its date in one cell — 待審 申請日、啟用 核准日、停權 停權日、退件 審核日 */}
+                    {/* R41: status and its date in one cell — 待審 申請日、啟用 核准日、停權 停權日、退回 審核日 (R45; was 退件) */}
                     <td data-label="狀態">
                       <span className="status-date">
                         {row.status === "pending" ? <StatusChip tone="amber">待審</StatusChip>
                           : row.status === "active" ? <StatusChip tone="green">啟用</StatusChip>
                           : row.status === "suspended" ? <StatusChip tone="red">停權</StatusChip>
-                          : <StatusChip tone="gray">退件</StatusChip>}
+                          : <StatusChip tone="gray">退回</StatusChip>}
                         <span className="cell-fixed">
                           {m ? day(row.status === "suspended" ? m.suspendedAt ?? m.approvedAt : m.approvedAt) : a?.status === "pending" ? day(a.appliedAt) : day(a?.reviewedAt ?? null)}
                         </span>
                       </span>
-                      {a && a.rejectedCount > 0 && a.status === "pending" ? <span className="hint">（曾退件 {a.rejectedCount} 次）</span> : null}
+                      {a && a.rejectedCount > 0 && a.status === "pending" ? <span className="hint">（曾退回 {a.rejectedCount} 次）</span> : null}
                       {a?.status === "rejected" && a.reviewNote ? <span className="hint">備註：{a.reviewNote}</span> : null}
                     </td>
                     <td data-label="最近登入"><span className="cell-fixed">{m ? day(m.lastLoginAt) : "—"}</span></td>
@@ -215,14 +215,14 @@ export default function VolunteerRoster({ csrfToken, onChanged }: { csrfToken: s
                             <input className="input input-name" autoFocus maxLength={200} placeholder="原因（選填）" value={rejecting.note}
                               onChange={event => setRejecting({ key: row.key, note: event.target.value })} />
                             <button className="btn btn-small btn-danger" type="button" disabled={busy}
-                              onClick={() => void run(row, reviewUrl(row, "reject"), { note: rejecting.note }, `已拒絕「${row.name}」的申請`, true)}>確定拒絕</button>
+                              onClick={() => void run(row, reviewUrl(row, "reject"), { note: rejecting.note }, `已退回「${row.name}」的申請`, true)}>確定退回</button>
                             <button className="btn btn-small" type="button" disabled={busy} onClick={() => setRejecting(null)}>取消</button>
                           </span>
                         ) : (
                           <span className="roster-actions">
                             <button className="btn btn-small btn-primary" type="button" disabled={busy}
                               onClick={() => void run(row, reviewUrl(row, "approve"), { note: "" }, `已核准「${row.name}」，已加入啟用中的志工`, true)}>核准</button>
-                            <button className="btn btn-small btn-danger" type="button" disabled={busy} onClick={() => { fb.clear(); setEditing(null); setRejecting({ key: row.key, note: "" }); }}>拒絕</button>
+                            <button className="btn btn-small btn-danger" type="button" disabled={busy} onClick={() => { fb.clear(); setEditing(null); setRejecting({ key: row.key, note: "" }); }}>退回</button>
                           </span>
                         )
                       ) : m ? (
