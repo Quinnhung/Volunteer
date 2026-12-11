@@ -1,6 +1,6 @@
 # 系統架構（ARCHITECTURE）
 
-- 更新日期：2026-12-10（R43）
+- 更新日期：2026-12-11（R44）
 
 ## 1. 架構
 
@@ -56,6 +56,7 @@ Cloudflare Worker  volunteer-flow-sync
 | `sheets.ts` | 資料報表試算表同步（R37 起分批：start、step）、試算表共用的建立分頁／寫表頭／附加列 |
 | `line-bot.ts` | LINE 機器人 webhook、指令解析（中文與英文別名；R38 起改過的分頁名稱也可以）、群組綁定、Flex Message 卡片（R38 起標題與按鈕用網站設定的功能表名稱，`tabNameIn`）、管理員 /待辦 與 /查志工、超級管理員狀態面板（R26、R28）；查詢沿用 `scheduling.ts`、`announcements.ts`、`backup.ts` 的同一套計算 |
 | `backup.ts` | 系統紀錄試算表、JSON 備份（手動與每週排程；R24，R37 起全部分批） |
+| `restore.ts` | 從備份補回資料（R44，D-085）：`POST /api/admin/restore/batch`（超級管理員）收一批文件，檢查類別、ID 與 Firestore 值，批次讀取後比對（相同／不同／缺少），補回模式只寫缺少的（exists:false），順帶刪除 `photoStats/summary`、必要時 `system/rosterIndex`，清 KV 暫存，寫操作紀錄 |
 | `batchJobs.ts` | 分批工作的進度（Firestore `batchJobs`，以 updateTime 為前置條件存回；R37，D-078） |
 | `archive.ts` | 年度封存（R40，D-081）：分兩段的分批工作（`batchJobs/annualArchive`）——讀那一年的資料、檢查、JSON 片段暫存 KV、上傳 JSON 與建立試算表到「年度封存」；確認後寫 archiveYears 與 serviceHistory，再分批刪除；年度摘要的讀取 |
 | `backfill.ts` | 補登服務紀錄（R39，D-080）：開關、名冊對照、整批寫入任務／班次／出席；任務與班次 ID 由年份、名稱、日期、時間計算，重貼不重複；貼上內容的解析與分組在 `src/backfill.ts`（網頁與 Worker 共用） |
@@ -75,6 +76,7 @@ Cloudflare Worker  volunteer-flow-sync
 - **分批工作**（R37，D-078）：網頁呼叫 `…/start` 取得工作代號，再一直呼叫 `…/step`（`src/steps.ts`：遇到 `BUSY_TRY_AGAIN`、`BACKUP_TEMP_MISSING`、`ARCHIVE_TEMP_MISSING` 稍等再問，最多 3 次）直到回答 done。每一步讀 `batchJobs` 的進度、用 `runQueryPage`（欄位＋`__name__` 排序與游標）讀一頁、寫出結果，再以 updateTime 為前置條件存回進度；同時送出的另一步回 409。
 - **報表**：管理員按同步，Worker 分批讀取（60 個班次與它們的登記、500 筆照片上傳），用同一個 Drive 授權附加到「報表」資料夾裡的試算表（`values.append`），最後寫志工名冊與服務時數。
 - **備份**（R24，R37 分批）：每一步讀最多 2 頁（500 筆一頁），把檔案中間那一段文字存在 KV（2 小時）；最後一步依序接起來（不解析）上傳成一個 JSON 檔到「系統紀錄與備份」資料夾。自動備份由 Cloudflare 每週日 03:00～03:58（台灣時間）每 2 分鐘呼叫 `scheduled`（`runAutoBackupStep`）一次，每次一步；手動備份由網頁呼叫 step 與 finish。系統紀錄試算表同樣分批附加。雲端硬碟主資料夾底下有「照片」「報表」「系統紀錄與備份」三個子資料夾（D-063），R40 起第一次年度封存時再建「年度封存」。
+- **從備份補回**（R44，D-085）：網頁（`src/RestorePanel.tsx`、`src/restore.ts`）在瀏覽器讀取超級管理員選的備份檔（檢查格式、版本、最後的筆數），每類資料分批（200 筆或 400 KB）送到 `restore.ts`；先「檢查」（不寫入）再「補回」勾選的類別。伺服器不存檔案、不經過 KV，請求內容上限 2 MiB（`body.ts`）。
 - **年度封存**（R40，D-081）：第一段每一步讀那一年的一部分（班次依 startAt 範圍每頁 300 筆、任務批次讀取、跨年檢查用 taskId IN、登記用 shiftId IN、照片上傳依 date 範圍、操作紀錄依 createdAt 範圍），原始文件存成 KV 片段（8 小時），出席明細與待處理清單存在工作進度裡；有待處理事項就停下。之後一步把片段接成 JSON 上傳、一步建立試算表、一步寫服務紀錄與志工時數。確認後：先寫 `archiveYears/{年}`，每步 100 位志工合併到 `serviceHistory/{sub}`（同一年整年取代），再依登記、照片上傳、照片摘要、操作紀錄、班次、任務的順序每步刪除最多 450 筆，最後刪除 `photoStats/summary` 讓照片摘要重建。第二段不會過期，額度用完隔天繼續。
 - **同時修改的保護**（R42，D-083）：先檢查別的文件再寫入的地方，先讀一份「版本」文件，寫入時一起寫它並以讀取時的更新時間為前置條件（或在交易裡比對），不同就整個重讀重做（最多 3 次）：志工編號用 `system/volunteerCodeLock`（`roster.ts`）；新增班次、彈性時段與改開始時間用任務文件的 `shiftsChangedAt`（`scheduling.ts` 的 TaskGuard、runAgainIfStale）；管理員改彈性時段的時間時用時段文件本身（所有登記操作都寫時段）。
 - **出席年度**（R43，D-084）：標出席時在同一個交易寫登記的 `presentYear`（班次開始的台灣年度）與 `presentKind`（任務類型），並寫班次的 updatedAt；補登同樣寫入；班次改到別的年度時先讀班次、再讀出席登記，交易裡班次沒被改過才一起改登記的年度（標出勤會寫班次，所以同時發生時會重讀）。志工名冊只查今年的出席，再確認「正式登記且出席」才計入。
