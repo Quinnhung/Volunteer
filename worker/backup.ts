@@ -130,6 +130,8 @@ export const ACTION_LABELS: Record<string, string> = {
   annual_archive_confirm: "確認年度封存",
   annual_archive_done: "年度封存完成",
   annual_archive_cancel: "取消年度封存",
+  // R44
+  restore_missing: "從備份補回資料",
 };
 
 export const ERROR_LABELS: Record<string, string> = {
@@ -623,6 +625,7 @@ function targetText(target: string, targetSub: string, people: People, names: Ma
     case "volunteers": case "admins": case "users": case "volunteerApplications": return personText(people, id);
     case "privacyNotices": return "個資告知 " + id;
     case "archiveYears": return id + " 年度封存";
+    case "restore": return (BACKUP_COLLECTIONS.find((c) => c.id === id)?.label ?? id) + (targetName ? "：" + targetName : "");
     case "invites": return "邀請連結" + (targetName ? "（" + targetName + "）" : "");
     case "system": return id === "siteSettings" ? "網站設定" : id === "backupStatus" ? "系統紀錄與備份"
       : id === "serviceImport" ? "補登服務紀錄" + (targetName ? "（" + targetName + "）" : "") : target;

@@ -16,6 +16,9 @@ export const ANONYMOUS_BODY_LIMIT = 16 * 1024;
 export const WEBHOOK_BODY_LIMIT = 1_000_000;
 /** One piece of a photo or video upload (worker/photos.ts CHUNK_SIZE). */
 export const UPLOAD_PIECE_LIMIT = 8 * 1024 * 1024;
+/** R44: one batch of documents from a backup file (super admin, 從備份補回); one document can be close to 1 MB. */
+export const RESTORE_BODY_LIMIT = 2 * 1024 * 1024;
+export const RESTORE_BATCH_PATH = "/api/admin/restore/batch";
 
 /** The largest body accepted for this request; null when the method carries no body. */
 export function bodyLimitFor(method: string, pathname: string): number | null {
@@ -23,6 +26,7 @@ export function bodyLimitFor(method: string, pathname: string): number | null {
   if (pathname === "/api/issue-reports" || pathname === "/api/invites/check") return ANONYMOUS_BODY_LIMIT;
   if (pathname === "/api/line/webhook") return WEBHOOK_BODY_LIMIT;
   if (method === "PUT" && pathname.startsWith("/api/photos/uploads/")) return UPLOAD_PIECE_LIMIT;
+  if (method === "POST" && pathname === RESTORE_BATCH_PATH) return RESTORE_BODY_LIMIT;
   return JSON_BODY_LIMIT;
 }
 

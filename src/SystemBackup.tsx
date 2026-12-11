@@ -3,6 +3,7 @@ import { Feedback, StatusChip, useFeedback } from "./Feedback";
 import { errorOf, formatDateTime, getJson, postJson } from "./scheduleFormat";
 import { tabName } from "./siteState";
 import { postWithRetry, runSteps } from "./steps";
+import RestorePanel from "./RestorePanel";
 
 // R24: 系統紀錄與備份 (super admin only, on the 報表 page). The system log spreadsheet is for viewing; the JSON
 // backup files are for restoring. R37: both are done in steps (steps.ts) — the server keeps where the job has got to
@@ -134,6 +135,8 @@ export default function SystemBackup({ csrfToken, onChanged, inFold = false }: {
           <FileList title="手動備份" files={status.manual.files} />
         </div>
       ) : null}
+      {/* R44 (D-085): put back what the database does not have, from a backup file chosen on this computer */}
+      <RestorePanel csrfToken={csrfToken} disabled={busy} />
 
       <h3 className="section-title">系統紀錄試算表（查看用）</h3>
       <p className="hint">把摘要、最近 12 個月的操作紀錄、各類資料整理成「系統紀錄」試算表，放在「系統紀錄與備份」資料夾，和報表是不同的檔案。每按一次就整個覆寫成最新資料。</p>
@@ -153,7 +156,7 @@ export default function SystemBackup({ csrfToken, onChanged, inFold = false }: {
       <Feedback state={fb.feedback} at="sheet" />
 
       {status && !status.driveConnected ? <p className="hint">請先到「{tabName("system")}」分頁連線 Google Drive。</p> : null}
-      <p className="hint">備份檔和試算表含所有人的個人資料，請不要共用給別人。試算表只供查看；要還原資料時以 JSON 備份檔為準（步驟見操作手冊）。</p>
+      <p className="hint">備份檔和試算表含所有人的個人資料，請不要共用給別人。試算表只供查看；要還原資料時以 JSON 備份檔為準（上面的「從備份補回資料」，步驟見操作手冊第 26 節）。</p>
     </article>
   );
 }

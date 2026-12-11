@@ -824,6 +824,16 @@ textarea.input { min-height: 84px; resize: vertical; }
 .backfill-table td:nth-child(2), .backfill-table td:nth-child(3) { white-space: normal; overflow-wrap: anywhere; min-width: 10em; }
 .backfill-table tr.backfill-error td:nth-child(3) { color: #9b2c22; }
 .backfill-people summary { cursor: pointer; color: var(--brand-ink); font-weight: 600; padding: 4px 0; }
+/* R44: 從備份補回 */
+.restore-steps { margin: 0; padding-left: 1.4em; display: grid; gap: 2px; }
+.restore-file { display: grid; gap: 4px; font-size: 14px; font-weight: 600; min-width: 0; }
+.restore-file input { max-width: 100%; font-weight: 400; }
+.restore-pick { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.restore-table th, .restore-table td { padding: 8px 8px; }
+@media (max-width: 480px) { .restore-table th, .restore-table td { padding: 8px 4px; font-size: 12px; } .restore-table td:first-child { white-space: normal; min-width: 5em; } }
+@media (max-width: 380px) { .restore-table th, .restore-table td { padding: 8px 3px; } .restore-pick-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; } }
+.restore-examples summary { cursor: pointer; color: var(--brand-ink); font-weight: 600; padding: 4px 0; }
+.restore-examples ul { margin: 4px 0 0; padding-left: 1.2em; display: grid; gap: 4px; font-size: 13px; overflow-wrap: anywhere; }
 
 /* R40 (D-081): 歷年服務紀錄 fold (我的班表、志工名冊 → 排班) */
 .history-fold { display: grid; gap: 10px; margin-top: 12px; padding-top: 10px; border-top: 1px dashed #d7e3d7; min-width: 0; }
