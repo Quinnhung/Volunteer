@@ -33,11 +33,11 @@
 | `driveUploadSessions` | 進行中的分段上傳工作階段 |
 | `sessions` | 網站 Session |
 | `system` | 初始化紀錄（bootstrap）、網站設定（siteSettings）、備份狀態（backupStatus，R24）、補登開關（serviceImport，R39）、志工編號的版本（volunteerCodeLock，R42） |
-| `batchJobs` | 分批工作的進度（R37）：自動備份、手動備份、系統紀錄試算表、資料報表同步各一份；R40 年度封存進行中時一份 |
+| `batchJobs` | 分批工作的進度（R37）：自動備份、手動備份、系統紀錄試算表、資料報表同步各一份；R40 年度封存進行中時一份；R47 志工執勤紀錄表匯出中時一份 |
 | `serviceHistory` | 每位志工已封存年度的服務紀錄（R40，文件 ID＝LINE sub） |
 | `archiveYears` | 每個已封存年度的摘要與封存檔連結（R40，文件 ID＝年份） |
 | `privacyNotices` | 個資告知每個版本的全文 |
-| `systemIntegrations` | 雲端硬碟連線（googleDrive）與試算表匯出狀態（googleSheetsExport） |
+| `systemIntegrations` | 雲端硬碟連線（googleDrive）與試算表匯出狀態（googleSheetsExport；R47 志工執勤紀錄表的檔案 dutyRecordFiles） |
 | `invites` | 一次性邀請連結（R32，只存連結的雜湊） |
 | `issueReports` | 問題回報 |
 | `issueReportLimits` | 問題回報次數計數 |
@@ -369,6 +369,7 @@ R43 之前標的出席沒有 presentYear、presentKind。志工名冊重算時�
 - 系統紀錄與報表的工作在完成或出錯時刪除；中途關閉頁面的留到下一次同步時被取代（1 小時後不能再繼續）。備份工作保留到下一次備份（只有鍵名與筆數）。
 - 年度封存（R40）：第一段 6 小時內要做完、做完後 24 小時內要確認；確認後的第二段不會過期，做完才刪除，**進行中不要刪除**（含個人資料：姓名與出席明細，所以只有超級管理員能操作）。第二段的進度被刪除時，那一年不能重新產生（`ARCHIVE_STATE_MISSING`），要依封存檔處理。
 - 不放進備份、不匯出到試算表；可以隨時刪除（進行中的備份或同步要重新開始）。
+- R47 起匯出志工執勤紀錄表時另有 `dutyRecord`（D-089）：期間、選項、讀到的班次位置，以及讀到的出席（姓名、志工編號、任務名稱、日期與時數，以短陣列存）。寫完試算表或出錯時刪除；同時只有一份（重新開始會取代），1 小時後不能再繼續。含姓名，所以和其他工作一樣只在後端讀寫。
 
 ### 3.13f serviceHistory/{lineSub}（R40）
 
@@ -436,6 +437,19 @@ R43 之前標的出席沒有 presentYear、presentKind。志工名冊重算時�
 | lastSyncedBy | string | 最近同步的管理員 LINE sub |
 
 試算表在「報表」子資料夾（R24 起；原本在主資料夾的會在下次同步時搬進去）；被移到垃圾桶時，下次同步會重新建立並更新這份文件。R37 起開始同步時就記下 spreadsheetId 與 url（中途停止也不會在下次另建一份），lastSyncedAt／lastSyncedBy 在全部寫完時更新。
+
+### 3.15b systemIntegrations/dutyRecordFiles（R47）
+
+志工月／年執勤紀錄表（D-089）的試算表檔案。每一份表一組欄位，`<鍵>` 是 `m2026_09`（2026 年 9 月）或 `y2026`（2026 年度）：
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| `<鍵>_id` | string | 試算表的 Drive 檔案 ID |
+| `<鍵>_url` | string | 試算表網址 |
+| `<鍵>_at` | timestamp | 最近匯出時間 |
+
+- 只有檔案編號與時間，不含個人資料；表格內容在雲端硬碟「報表」資料夾的試算表（檔名＝表標題）。
+- 檔案被刪除或移到垃圾桶時，下次匯出建立新的並更新欄位。和其他 systemIntegrations 一樣不放進備份；刪掉這份文件只會讓下次匯出建立新的檔案。
 
 ### 3.15a systemIntegrations/lineMessaging（R26）
 
