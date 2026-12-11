@@ -98,6 +98,8 @@ Cloudflare Worker  volunteer-flow-sync
 
 任務類型（R41，D-082）在 `src/taskKinds.ts`，網頁與 Worker 共用：四種類型與中文名稱、`kindOf`（沒有或不認得的值視為固定班次）、依類型加總出席（`addPresent`：值勤次數與服務時數、增能課程次數與訓練時數、活動次數）與一行文字（`totalsLine`）。出勤 API 標出席時在同一個交易讀任務，活動的時數存 null；我的班表、名冊、LINE、報表同步與年度封存都用同一套加總。
 
+上傳照片的縮圖（R48，D-090）在 `src/thumbs.ts`，只在瀏覽器：選好檔案後一次一張用 `createImageBitmap` 解碼（解碼前讀 JPEG／PNG 檔頭，超過 5,000 萬畫素不做；瀏覽器沒有轉正時依 EXIF 方向在 canvas 轉正），畫成長邊 240 與 800 像素的 JPEG `data:` 文字；上傳完成後以上傳紀錄編號存進 IndexedDB `vfs-thumbs`（7 天、300 張）。`src/UploadList.tsx` 的「我上傳的檔案」以本人清單的編號讀出，格狀顯示並有放大畫面；Worker 與資料都不變。
+
 系統設定與資料報表的每個部分用 `src/Fold.tsx` 折疊（R41）：收合時不畫出內容，所以那一部分的資料要打開才讀；標題旁的提示（新成員加入方式、未處理問題回報、雲端硬碟要重新連線、備份需要處理、年度封存未完成）來自頁面本來就讀的網站設定、問題回報筆數與 `GET /api/admin/backup/status`（R41 加 driveStatus、archive）。
 
 效能（R23，D-061、D-062）：存取權杖與公開資料（網站設定、對外公告）經 Workers KV（綁定 `VFS_CACHE`）快取，讀取順序為 Worker 記憶體 → KV → Firestore／Google，KV 失敗時直接查原來源；權限、名額、班表不快取。網頁端 `src/dataCache.ts` 把看過的資料留在當下網頁的記憶體，回到分頁立即顯示並在背景更新，登出或換人時清除；頁面從背景切回時，資料超過該畫面時效（至少 60 秒）才重新載入，選單「任務管理」的待確認數字最多 5 分鐘重新載入一次（R34，D-075）。
