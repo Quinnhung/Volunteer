@@ -11,6 +11,7 @@ import { handleSheetsRequest } from "./sheets";
 import { handleBackupRequest, runAutoBackupStep } from "./backup";
 import { handleBackfillRequest } from "./backfill";
 import { handleArchiveRequest } from "./archive";
+import { handleRestoreRequest } from "./restore";
 import { handleSiteSettingsRequest } from "./siteSettings";
 import { handleLineBotRequest } from "./line-bot";
 import { INVITE_TOKEN, decideLogin, handleInviteRequest, inviteHash, inviteTokenValid, loginPaths } from "./invites";
@@ -547,6 +548,12 @@ async function route(request: Request, env: Env, url: URL, exec?: ScheduledConte
   if (url.pathname === "/api/admin/archive" || url.pathname.startsWith("/api/admin/archive/")) {
     const archiveResponse = await handleArchiveRequest(request, env, url);
     if (archiveResponse) return archiveResponse;
+  }
+
+  // R44: 從備份補回 (super admin; the page sends the documents of a backup file in batches)
+  if (url.pathname.startsWith("/api/admin/restore/")) {
+    const restoreResponse = await handleRestoreRequest(request, env, url);
+    if (restoreResponse) return restoreResponse;
   }
 
   // R32: invitation links (admins) and checking a link (public)
