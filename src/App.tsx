@@ -19,6 +19,7 @@ import { BrandMark, LandingCard, SiteFooter } from "./SiteViews";
 import { RichBody } from "./AnnouncementViews";
 import { errorOf, errorText, formatDateTime } from "./scheduleFormat";
 import { GATE_CLOSED_TEXT, NOT_MEMBER_TEXT, mergeSettings } from "./siteConfig";
+import { shareOf, spaceWarn, type DriveSpace } from "./driveSpace";
 import type { GroupKey, SiteSettings, TabKey } from "./siteConfig";
 import { applySite, currentSite, groupName, markSiteSaved, siteUrl, tabName } from "./siteState";
 import { clearData, prefetchData, useData, wakeScreens } from "./dataCache";
@@ -275,15 +276,19 @@ export default function App() {
     try {
       const response = await fetch("/api/admin/backup/status", { credentials: "same-origin" });
       if (!response.ok) return;
-      const result = await response.json() as { attention?: boolean; driveStatus?: string; archive?: SuperNotes["archive"] };
+      const result = await response.json() as { attention?: boolean; driveStatus?: string; archive?: SuperNotes["archive"]; driveSpace?: DriveSpace | null };
       setBackupAlert(result.attention === true);
-      setSuperNotes({ driveStatus: result.driveStatus ?? "", archive: result.archive ?? null });
+      setSuperNotes({ driveStatus: result.driveStatus ?? "", archive: result.archive ?? null, driveSpace: result.driveSpace ?? null });
     } catch {
       // the reminder is only a hint
     }
   }, []);
   useEffect(() => { if (isSuper) void refreshBackup(); else { setBackupAlert(false); setSuperNotes({ driveStatus: "", archive: null }); } }, [isSuper, refreshBackup]);
-  const driveNote = superNotes.driveStatus === "reauth_required" ? "需要重新連線" : superNotes.driveStatus === "not_connected" ? "尚未連線" : "";
+  // R46 (D-088): a nearly full Drive (checked after each saved backup) is shown like a failed backup
+  const spaceShare = shareOf(superNotes.driveSpace);
+  const driveFull = spaceWarn(superNotes.driveSpace);
+  const driveNote = superNotes.driveStatus === "reauth_required" ? "需要重新連線" : superNotes.driveStatus === "not_connected" ? "尚未連線"
+    : driveFull && spaceShare !== null ? `空間已用 ${Math.floor(spaceShare * 100)}%` : "";
 
   useEffect(() => {
     const query = new URLSearchParams(window.location.search);
@@ -589,7 +594,7 @@ export default function App() {
                       <span>{tabName(key)}</span>
                       {key === "tasks" && attendanceCount > 0 ? <span className="nav-badge" aria-label={attendanceCount + " 班待確認出勤"} title={attendanceCount + " 班待確認出勤"}>{attendanceCount}</span> : null}
                       {key === "roster" && pendingCount > 0 ? <span className="nav-badge" aria-label={pendingCount + " 筆待審核"}>{pendingCount}</span> : null}
-                      {key === "reports" && backupAlert ? <span className="nav-badge" aria-label="自動備份失敗" title="自動備份失敗">!</span> : null}
+                      {key === "reports" && (backupAlert || driveFull) ? <span className="nav-badge" aria-label={backupAlert ? "自動備份失敗" : "雲端硬碟空間快滿了"} title={backupAlert ? "自動備份失敗" : "雲端硬碟空間快滿了"}>!</span> : null}
                       {key === "system" && issueCount > 0 ? <span className="nav-badge" aria-label={issueCount + " 筆未處理的問題回報"}>{issueCount}</span> : null}
                     </button>
                   ))}

@@ -224,8 +224,16 @@ async function namesOf(ctx: FirestoreContext, subs: string[]): Promise<Map<strin
 }
 
 async function listInvites(ctx: FirestoreContext, superAdmin: boolean, now: Date): Promise<Response> {
-  const [docs, settings] = await Promise.all([runQuery(ctx, "invites", { limit: 1000 }), getDocument(ctx, SETTINGS_PATH)]);
   const since = now.getTime() - LIST_DAYS * 24 * 3600_000;
+  // R46 (D-088): only invitations made in the last LIST_DAYS + 3 days (a link is valid for at most 72 hours, so every one
+  // that ended within LIST_DAYS is among them) and those still bound to someone who has not sent the application (listed
+  // until used or revoked, however old); before, every invitation ever made was read each time
+  const [recent, bound, settings] = await Promise.all([
+    runQuery(ctx, "invites", { filters: [{ field: "createdAt", op: "GREATER_THAN_OR_EQUAL", value: new Date(since - 3 * 24 * 3600_000) }], limit: 1000 }),
+    runQuery(ctx, "invites", { filters: [{ field: "status", op: "EQUAL", value: "bound" }], limit: 200 }),
+    getDocument(ctx, SETTINGS_PATH),
+  ]);
+  const docs = [...new Map([...recent, ...bound].map((doc) => [doc.id, doc])).values()];
   const rows = docs.map((doc) => ({ hash: doc.id, values: fromFields(doc.fields) }))
     .filter((doc) => superAdmin || roleOf(doc.values) === "volunteer")
     .map((doc) => ({ ...doc, state: inviteState(doc.values, now) }))

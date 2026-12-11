@@ -7,6 +7,7 @@ import { BACKUP_COLLECTIONS } from "./backup";
 import { forgetServiceTotals, PRESENT_INDEX_PATH } from "./roster";
 import { STATE_PATH as PHOTO_STATE_PATH } from "./photos";
 import { kvDelete } from "./kv";
+import { MEMBERS_NEWS_KEY } from "./announcements";
 import { toFields } from "./firestore";
 import { RESTORE_BATCH_PATH as RESTORE_PATH, RESTORE_BODY_LIMIT } from "./body";
 
@@ -189,7 +190,7 @@ async function runBatch(env: Env, ctx: FirestoreContext, who: string, batch: Bat
     // cached copies of what may have come back
     if (batch.collection === "registrations" || batch.collection === "shifts" || batch.collection === "tasks") await forgetServiceTotals(env);
     if (batch.collection === "system") await kvDelete(env, "public:site:v1");
-    if (batch.collection === "announcements") await kvDelete(env, "public:news:v1");
+    if (batch.collection === "announcements") { await kvDelete(env, "public:news:v1"); await kvDelete(env, MEMBERS_NEWS_KEY); }
   }
   return json({ same, different, written: missing.map((doc) => doc.id) });
 }

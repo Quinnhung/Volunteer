@@ -1,6 +1,6 @@
 import type { Env } from "./env";
 import type { FirestoreContext } from "./firestore";
-import { commit, fromFields, getDocument, toFields } from "./firestore";
+import { commit, fromFields, getDocument, runQuery, toFields } from "./firestore";
 
 const encoder = new TextEncoder();
 
@@ -195,3 +195,27 @@ export async function revokeSession(
     currentDocument: { exists: true },
   }]);
 }
+
+/** R46 (D-088): sessions that ended more than this long ago are removed by the weekly run */
+export const SESSION_KEEP_AFTER_END_MS = 7 * 24 * 3600_000;
+/** at most this many per run (one commit; a week rarely has more) */
+export const SESSION_CLEAN_MAX = 300;
+
+/**
+ * R46 (D-088, SEC-API-06): removes sessions whose 30-day end passed more than a week ago. Ended sessions are useless
+ * (getSession refuses them) but were never deleted, so the collection only grew. Never throws; returns how many went.
+ */
+export async function removeEndedSessions(ctx: FirestoreContext, nowMs = Date.now()): Promise<number> {
+  try {
+    const docs = await runQuery(ctx, "sessions", {
+      filters: [{ field: "expiresAt", op: "LESS_THAN", value: new Date(nowMs - SESSION_KEEP_AFTER_END_MS) }], select: ["expiresAt"], limit: SESSION_CLEAN_MAX,
+    });
+    const ids = docs.map((doc) => doc.id).filter((id) => /^[A-Za-z0-9_-]{1,128}$/.test(id));
+    if (ids.length === 0) return 0;
+    await commit(ctx, ids.map((id) => ({ delete: "projects/" + ctx.projectId + "/databases/(default)/documents/sessions/" + id })));
+    return ids.length;
+  } catch {
+    return 0;
+  }
+}
+

@@ -313,7 +313,8 @@ check("logged out -> 401 at once", out.status === 200 && (await call("GET", "/ap
 const secretHits = [...bodies, ...requestLogs].filter(text => /fs-tok|drive-tok|refresh-1|old-tok/.test(text));
 check("tokens never appear in answers or request logs", secretHits.length === 0, secretHits.slice(0, 2));
 check("KV holds only tokens and public data (no names, no LINE sub)", [...kv.entries()].every(([key, item]) =>
-  /^(gtoken:v1:[0-9a-f]{16}|drive-token:v1|public:site:v1|public:news:v1)$/.test(key) && !/U[0-9a-z]{32}/.test(item.value) && !item.value.includes("王小華")), [...kv.keys()]);
+  // R46 (D-088): also the announcements signed-in volunteers see (no LINE sub, no roster names)
+  /^(gtoken:v1:[0-9a-f]{16}|drive-token:v1|public:site:v1|public:news:v1|members:news:v1)$/.test(key) && !/U[0-9a-z]{32}/.test(item.value) && !item.value.includes("王小華")), [...kv.keys()]);
 
 // ================================================================ page data cache (src/dataCache.ts)
 let pageCalls = 0; let release: (() => void) | null = null;

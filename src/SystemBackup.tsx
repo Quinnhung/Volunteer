@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { DRIVE_FULL_HINT, spaceText, spaceWarn, type DriveSpace } from "./driveSpace";
 import { Feedback, StatusChip, useFeedback } from "./Feedback";
 import { errorOf, formatDateTime, getJson, postJson } from "./scheduleFormat";
 import { tabName } from "./siteState";
@@ -14,6 +15,8 @@ type KindStatus = { at: string | null; ok: boolean | null; error: string | null;
 type Status = {
   driveConnected: boolean; folderUrl: string | null; sheet: { url: string | null; syncedAt: string | null };
   auto: KindStatus; manual: KindStatus; attention: boolean; keep: number;
+  /** R46 (D-088): the Drive space at the last saved backup */
+  driveSpace?: DriveSpace | null;
 };
 type Progress = { index: number; total: number; label: string; docs: number | null; saving?: boolean };
 
@@ -107,6 +110,7 @@ export default function SystemBackup({ csrfToken, onChanged, inFold = false }: {
           {auto?.ok === false ? `上次自動備份失敗（${auto.errorText ?? "原因不明"}）。` : "已經超過一週沒有成功的備份。"}請按下面的「立即備份」手動補一份。
         </p>
       ) : null}
+      {spaceWarn(status?.driveSpace) ? <p className="feedback feedback-warn" role="status">{DRIVE_FULL_HINT}</p> : null}
 
       <h3 className="section-title">資料庫備份（JSON，還原用）</h3>
       <p className="hint">每週日凌晨 3～4 點（台灣時間）自動分批備份一次；也可以隨時手動備份。每次都另存一個帶日期的新檔，自動和手動各保留最近 {status?.keep ?? 4} 份，更舊的會自動刪除。</p>
@@ -116,6 +120,7 @@ export default function SystemBackup({ csrfToken, onChanged, inFold = false }: {
           {auto?.running ? <span className="hint">　本週的自動備份進行中（凌晨 3～4 點分批讀取）</span> : null}</dd>
         <dt>上次手動備份</dt>
         <dd>{manual?.at ? formatDateTime(manual.at) : "—"} {manual ? <ResultChip kind={manual} /> : null}{manual?.ok === false && manual.errorText ? <span className="hint">　{manual.errorText}</span> : null}</dd>
+        {status?.driveSpace ? <><dt>雲端硬碟空間</dt><dd>{spaceText(status.driveSpace)}{status.driveSpace.checkedAt ? <span className="hint">　{formatDateTime(status.driveSpace.checkedAt)} 備份時檢查</span> : null}</dd></> : null}
         <dt>備份資料夾</dt>
         <dd>{status?.folderUrl ? <a href={status.folderUrl} target="_blank" rel="noopener noreferrer">開啟「系統紀錄與備份」資料夾</a> : "第一次備份或同步時建立"}</dd>
       </dl>

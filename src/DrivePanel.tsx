@@ -1,9 +1,12 @@
 import { useEffect, useState } from "react";
 import { Feedback, StatusChip, useFeedback } from "./Feedback";
 import { tabName } from "./siteState";
+import { DRIVE_FULL_HINT, shareOf, spaceText, spaceWarn, bytesText, type DriveSpace } from "./driveSpace";
 
 // Google Drive connection (super_admin only). R14: photo / video upload moved to PhotoUpload.tsx (open to volunteers).
-type DriveStatus = { configured: boolean; connected: boolean; status: string; connectedEmail: string | null; folderName: string | null; folderId: string | null; connectedAt: string | null };
+type DriveStatus = { configured: boolean; connected: boolean; status: string; connectedEmail: string | null; folderName: string | null; folderId: string | null; connectedAt: string | null;
+  /** R46 (D-088): the account's space now; null when it could not be read */
+  space?: DriveSpace | null };
 
 export default function DrivePanel({ csrfToken }: { csrfToken: string }) {
   const [driveStatus, setDriveStatus] = useState<DriveStatus | null>(null);
@@ -56,7 +59,14 @@ export default function DrivePanel({ csrfToken }: { csrfToken: string }) {
           <dt>設定</dt><dd>{driveStatusFailed ? "狀態讀取失敗" : driveStatus ? (driveStatus.configured ? "已完成" : "未完成") : "載入中"}</dd>
           <dt>連線帳號</dt><dd>{driveStatus?.connectedEmail ?? "—"}</dd>
           <dt>資料夾</dt><dd>{driveStatus?.folderName ?? "—"}</dd>
+          {connected ? <><dt>空間</dt><dd>{driveStatus?.space ? (
+            <span className="drive-space">
+              <span>{spaceText(driveStatus.space)}{driveStatus.space.trash > 0 ? `，其中垃圾桶 ${bytesText(driveStatus.space.trash)}` : ""}</span>
+              {shareOf(driveStatus.space) !== null ? <meter min={0} max={1} low={0.75} high={0.9} optimum={0} value={shareOf(driveStatus.space)!} aria-label="雲端硬碟已用比例" /> : null}
+            </span>
+          ) : "無法讀取"}</dd></> : null}
         </dl>
+        {connected && spaceWarn(driveStatus?.space) ? <p className="feedback feedback-warn" role="status">{DRIVE_FULL_HINT}</p> : null}
         <div className="actions">
           <button className="btn" type="button" onClick={() => { window.location.href = "/api/admin/drive/connect"; }}>{connected ? "重新連線" : "連線 Google Drive"}</button>
           {connected ? <button className="btn" type="button" disabled={driveLoading} onClick={testDriveUpload}>{driveLoading ? "上傳中…" : "上傳測試檔"}</button> : null}

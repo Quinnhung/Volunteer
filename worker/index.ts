@@ -18,7 +18,7 @@ import { INVITE_TOKEN, decideLogin, handleInviteRequest, inviteHash, inviteToken
 import { handleLogout, handleMe } from "./auth-api";
 import { getFirestoreContext } from "./gcp";
 import { FirestoreError, QUOTA_TEXT, batchGet, commit, firestoreQuotaHits, nextQuotaReset, toFields } from "./firestore";
-import { createSessionWrites, isSessionConfigured, sessionCookie } from "./session";
+import { createSessionWrites, isSessionConfigured, removeEndedSessions, sessionCookie } from "./session";
 import { errorCodeOf, logEntry } from "./requestLog";
 import { bodyLimitFor, declaredTooLarge } from "./body";
 
@@ -432,6 +432,17 @@ function quotaResponse(url: URL): Response {
   return json({ error: "DB_QUOTA_EXCEEDED", retryAt: reset.toISOString() }, 503, { "Retry-After": retryAfter });
 }
 
+/** R46: one query and one commit; logged like the backup runs */
+async function cleanSessions(env: Env): Promise<void> {
+  const started = Date.now();
+  try {
+    const removed = await removeEndedSessions(await getFirestoreContext(env));
+    console.log(JSON.stringify({ ...logEntry("CRON", "/cron/sessions", 200, Date.now() - started), removed }));
+  } catch {
+    console.error(JSON.stringify(logEntry("CRON", "/cron/sessions", 500, Date.now() - started, "SESSION_CLEAN_FAILED")));
+  }
+}
+
 /** R24: the part of Cloudflare's scheduled-event context this Worker uses. */
 interface ScheduledContext { waitUntil(promise: Promise<unknown>): void }
 
@@ -441,6 +452,8 @@ export default {
     // R37: one step of the weekly backup per run (cron "*/2 19 * * 6": Sunday 03:00～03:58 Taiwan time)
     const at = typeof event?.scheduledTime === "number" ? new Date(event.scheduledTime) : new Date();
     ctx.waitUntil(runAutoBackupStep(env, at));
+    // R46 (D-088): the first run of the window also removes sessions that ended more than a week ago
+    if (at.getUTCMinutes() === 0) ctx.waitUntil(cleanSessions(env));
   },
   // R26: ctx is optional so the tests can call fetch(request, env); the LINE webhook uses ctx.waitUntil when present
   async fetch(request: Request, env: Env, ctx?: ScheduledContext): Promise<Response> {

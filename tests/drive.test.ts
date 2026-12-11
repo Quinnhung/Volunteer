@@ -69,6 +69,12 @@ const leaks: string[] = [];        // every response body/headers returned to th
       return res(200, { access_token: "ya29.refresh-" + (++accessSeq), expires_in: refreshExpires });
     }
   }
+  // R46 (D-088): the account's space
+  if (url.startsWith("https://www.googleapis.com/drive/v3/about")) {
+    if (!(headers.get("Authorization") ?? "").startsWith("Bearer ya29.")) return res(401, {});
+    if (url !== "https://www.googleapis.com/drive/v3/about?fields=storageQuota") return res(400, { error: "fields is required" });
+    return res(200, { storageQuota: { limit: "16106127360", usage: "4026531840", usageInDrive: "3000000000", usageInDriveTrash: "536870912" } });
+  }
   if (url.startsWith("https://www.googleapis.com/drive/v3/files")) {
     if (!(headers.get("Authorization") ?? "").startsWith("Bearer ya29.")) return res(401, {});
     const m = url.match(/files\/([^?]+)\?/);
@@ -192,6 +198,9 @@ check("refresh token encrypted (v1.iv.cipher), plaintext not stored", /^v1\.[A-Z
 check("audit log written", [...store.entries()].some(([k, d]) => k.startsWith("auditLogs/") && d.fields.action?.stringValue === "drive_connect" && d.fields.actorSub?.stringValue === SUB_A));
 st = await (await call("GET", "/api/admin/drive/status", { Cookie: cookieA })).json() as any;
 check("status connected, no token fields", st.connected === true && st.connectedEmail === "owner@example.org" && !JSON.stringify(st).includes("v1.") && !("refreshTokenEncrypted" in st), st);
+// R46 (D-088): the panel shows the space (drive.file is enough for about.get)
+check("status shows the Drive space: used, total, trash (bytes); never a token", st.space?.usage === 4026531840 && st.space?.limit === 16106127360 && st.space?.trash === 536870912 &&
+  !JSON.stringify(st).includes("ya29."), st.space);
 
 // ---------- reconnect reuses folder ----------
 const firstFolder = doc?.folderId?.stringValue;

@@ -1,10 +1,10 @@
 import type { Env } from "./env";
 import type { FirestoreContext } from "./firestore";
-import { FirestoreError, commit, fromFields, getDocument, runQuery, toFields } from "./firestore";
+import { FirestoreError, batchGet, commit, fromFields, getDocument, runQuery, toFields } from "./firestore";
 import { getFirestoreContext } from "./gcp";
 import { auditWrite, checkWrite, cleanText, docName, fail, getCaller, json, randomId, readJson } from "./access";
 import { htmlText, sanitizeHtml, textToHtml } from "./html";
-import { kvGetJson, kvPutJson } from "./kv";
+import { kvDelete, kvGetJson, kvPutJson } from "./kv";
 
 // R13 (2026-12-04): announcements. Admins create, edit, publish / unpublish, pin and delete;
 // approved volunteers and admins read published announcements (pinned first, newest first).
@@ -18,6 +18,10 @@ const AUDIENCES = ["public", "volunteers"] as const;
 const BODY_TEXT_MAX = 5000;
 const BODY_HTML_MAX = 20000;
 const PUBLIC_MAX = 10;
+/** what signed-in volunteers and admins (and LINE 最新公告) see: the newest published, pinned first */
+const MEMBERS_MAX = 50;
+/** R46: published announcements considered when building the lists (only a few small fields are read for each) */
+const PUBLISHED_SCAN_MAX = 1000;
 
 function str(value: unknown): string { return typeof value === "string" ? value : ""; }
 function ms(value: unknown): number { const t = typeof value === "string" ? Date.parse(value) : NaN; return Number.isNaN(t) ? 0 : t; }
@@ -72,30 +76,55 @@ function sortItems<T extends { pinned: boolean; publishedAt: unknown; updatedAt?
   return items.sort((a, b) => Number(b.pinned) - Number(a.pinned) || ms(b.publishedAt ?? b.updatedAt) - ms(a.publishedAt ?? a.updatedAt));
 }
 
-async function publishedItems(ctx: FirestoreContext, onlyPublic: boolean) {
-  const docs = await runQuery(ctx, "announcements", { filters: [{ field: "status", op: "EQUAL", value: "published" }], limit: 200 });
-  const items = sortItems(docs.map((doc) => view(doc.id, fromFields(doc.fields), false)))
-    .filter((item) => !onlyPublic || item.audience === "public");
-  return items.slice(0, onlyPublic ? PUBLIC_MAX : 50);
+type NewsItem = ReturnType<typeof view>;
+type NewsLists = { members: NewsItem[]; public: NewsItem[] };
+
+/**
+ * R46 (D-088): both lists from Firestore. Before, every signed-in page load read every published announcement (up to
+ * 200, in no particular order, so with more than 200 the newest could be missing). Now a few small fields of all
+ * published announcements are read, the newest are chosen, and only those are read in full — and the result is kept in
+ * Workers KV until the next change (membersNews, publicNews).
+ */
+async function loadLists(ctx: FirestoreContext): Promise<NewsLists> {
+  const light = await runQuery(ctx, "announcements", {
+    filters: [{ field: "status", op: "EQUAL", value: "published" }], select: ["pinned", "publishedAt", "updatedAt", "audience", "status"], limit: PUBLISHED_SCAN_MAX,
+  });
+  const order = sortItems(light.map((doc) => {
+    const v = fromFields(doc.fields);
+    return { id: doc.id, pinned: v.pinned === true, publishedAt: v.publishedAt ?? null, updatedAt: v.updatedAt ?? null, audience: audienceOf(v), status: str(v.status) };
+  }).filter((item) => ID_PATTERN.test(item.id) && item.status === "published"));
+  const memberIds = order.slice(0, MEMBERS_MAX).map((item) => item.id);
+  const publicIds = order.filter((item) => item.audience === "public").slice(0, PUBLIC_MAX).map((item) => item.id);
+  const ids = [...new Set([...memberIds, ...publicIds])];
+  const docs = ids.length ? await batchGet(ctx, ids.map((id) => "announcements/" + id)) : new Map();
+  const full = (id: string) => {
+    const doc = docs.get("announcements/" + id);
+    if (!doc?.exists) return null;
+    const v = fromFields(doc.fields);
+    return v.status === "published" ? view(id, v, false) : null; // changed between the two reads: left out
+  };
+  const pick = (list: string[]) => list.map(full).filter((item): item is NewsItem => item !== null);
+  return { members: pick(memberIds), public: pick(publicIds).filter((item) => item.audience === "public") };
 }
 
 /** R28 (LINE 最新公告): the announcements a signed-in volunteer sees, in the same order, as plain text. */
-export async function announcementsForLine(ctx: FirestoreContext, max: number): Promise<Array<{ title: string; text: string; pinned: boolean; publishedAt: string | null }>> {
-  const items = await publishedItems(ctx, false);
+export async function announcementsForLine(env: Env, ctx: FirestoreContext, max: number): Promise<Array<{ title: string; text: string; pinned: boolean; publishedAt: string | null }>> {
+  const items = await membersNews(env, ctx);
   return items.slice(0, max).map((item) => ({
     title: item.title, text: htmlText(item.body), pinned: item.pinned,
     publishedAt: typeof item.publishedAt === "string" ? item.publishedAt : typeof item.updatedAt === "string" ? item.updatedAt : null,
   }));
 }
 
-async function listPublished(ctx: FirestoreContext, onlyPublic: boolean): Promise<Response> {
-  return json({ items: await publishedItems(ctx, onlyPublic) });
-}
+
 
 // R23: the public list (home page, no login) is read from this Worker's memory (60 s), then Workers KV, then Firestore.
 // Every change by an admin writes the new public list to KV (kept until the next change); a KV miss fills it for an
-// hour. The list for signed-in volunteers is always read from Firestore.
+// hour. R46 (D-088): the list for signed-in volunteers and admins (and LINE 最新公告) is kept the same way, so a page
+// load reads no announcements from Firestore (before: every published announcement, on every load).
 const NEWS_KEY = "public:news:v1";
+export const MEMBERS_NEWS_KEY = "members:news:v1";
+let membersMemory: { at: number; items: NewsItem[] } | null = null;
 const NEWS_MEMORY_MS = 60_000;
 let newsMemory: { at: number; items: unknown[] } | null = null;
 
@@ -106,26 +135,47 @@ async function publicNews(env: Env): Promise<unknown[]> {
     newsMemory = { at: Date.now(), items: stored.items };
     return stored.items;
   }
-  const items = await publishedItems(await getFirestoreContext(env), true);
-  newsMemory = { at: Date.now(), items };
-  await kvPutJson(env, NEWS_KEY, { items }, 3600);
-  return items;
+  return (await storeLists(env, await getFirestoreContext(env), 3600)).public;
 }
 
-/** After a change: rebuild the public list from Firestore and keep it in KV until the next change. */
+/** After a change: rebuild both lists from Firestore and keep them in KV until the next change. */
 async function refreshPublicNews(env: Env, ctx: FirestoreContext): Promise<void> {
   try {
-    const items = await publishedItems(ctx, true);
-    newsMemory = { at: Date.now(), items };
-    await kvPutJson(env, NEWS_KEY, { items });
+    await storeLists(env, ctx);
   } catch {
-    newsMemory = null; // the next home page visit reads Firestore
+    // the next visit reads Firestore again (an old list must not stay in KV until the next change)
+    newsMemory = null;
+    membersMemory = null;
+    await kvDelete(env, NEWS_KEY);
+    await kvDelete(env, MEMBERS_NEWS_KEY);
   }
 }
 
 /** Test hook: forget the 60-second copy. */
 export function clearNewsMemory(): void {
   newsMemory = null;
+  membersMemory = null;
+}
+
+/** Both lists from Firestore into KV: kept until the next change (`ttl` undefined) or for an hour (filling a miss). */
+async function storeLists(env: Env, ctx: FirestoreContext, ttl?: number): Promise<NewsLists> {
+  const lists = await loadLists(ctx);
+  newsMemory = { at: Date.now(), items: lists.public };
+  membersMemory = { at: Date.now(), items: lists.members };
+  await kvPutJson(env, NEWS_KEY, { items: lists.public }, ttl);
+  await kvPutJson(env, MEMBERS_NEWS_KEY, { items: lists.members }, ttl);
+  return lists;
+}
+
+/** R46: the list signed-in volunteers and admins see (memory 60 s → KV → Firestore). */
+async function membersNews(env: Env, ctx: FirestoreContext): Promise<NewsItem[]> {
+  if (membersMemory && Date.now() - membersMemory.at < NEWS_MEMORY_MS) return membersMemory.items;
+  const stored = await kvGetJson<{ items?: unknown }>(env, MEMBERS_NEWS_KEY);
+  if (stored && Array.isArray(stored.items)) {
+    membersMemory = { at: Date.now(), items: stored.items as NewsItem[] };
+    return membersMemory.items;
+  }
+  return (await storeLists(env, ctx, 3600)).members;
 }
 
 async function listAll(ctx: FirestoreContext): Promise<Response> {
@@ -212,7 +262,7 @@ export async function handleAnnouncementRequest(request: Request, env: Env, url:
     if (!caller) return fail("LOGIN_REQUIRED", 401);
     if (isPublic) {
       if (caller.volunteerStatus !== "active" && !caller.adminRole) return fail("FORBIDDEN", 403);
-      return await listPublished(ctx, false);
+      return json({ items: await membersNews(env, ctx) });
     }
     if (!caller.adminRole) return fail("FORBIDDEN", 403);
     if (method === "GET") return await listAll(ctx);

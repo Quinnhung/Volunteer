@@ -874,3 +874,16 @@ textarea.input { min-height: 84px; resize: vertical; }
 .fold-arrow { margin-left: auto; color: #6b7b70; font-size: 14px; }
 .fold-body { display: grid; gap: 12px; min-width: 0; }
 .fold-body > * { min-width: 0; }
+/* R46: LINE 機器人 command help in three parts */
+.line-help { display: grid; gap: 6px; min-width: 0; padding-top: 10px; border-top: 1px solid #e2eae2; }
+.line-help h4 { margin: 6px 0 0; color: var(--brand-ink); font-size: 14px; }
+.line-help .hint { margin: 0; }
+.line-commands dt { color: #2b4634; font-weight: 600; overflow-wrap: anywhere; }
+.line-commands dd { color: #4b5d4f; }
+@media (max-width: 480px) {
+  .line-commands { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .line-commands dd { margin-bottom: 6px; }
+}
+/* R46: 雲端硬碟 space */
+.drive-space { display: grid; gap: 4px; min-width: 0; }
+.drive-space meter { width: 100%; height: 10px; }

@@ -2,7 +2,8 @@ import type { Env } from "./env";
 import type { FirestoreContext, FsValue } from "./firestore";
 import { FirestoreError, commit, fromFields, getDocument, runQuery, runQueryPage, toFields } from "./firestore";
 import { getFirestoreContext } from "./gcp";
-import { DRIVE_FILES_URL, DRIVE_UPLOAD_URL, DriveFolderError, INTEGRATION_PATH, ensureSubfolder, getDriveAccessToken } from "./drive";
+import { DRIVE_FILES_URL, DRIVE_UPLOAD_URL, DriveFolderError, INTEGRATION_PATH, driveSpace, ensureSubfolder, getDriveAccessToken } from "./drive";
+import type { DriveSpace } from "./drive";
 import { auditWrite, checkWrite, docName, fail, getCaller, json, randomId, readJson } from "./access";
 import type { Cell } from "./sheets";
 import { ExportError, appendRows, ensureSpreadsheet, prepareTabs, writeHeaders } from "./sheets";
@@ -248,7 +249,7 @@ async function prune(token: string, folderId: string, kind: Kind): Promise<FileI
 
 // ---------- status document ----------
 
-type StatusUpdate = { ok: boolean; error?: string; file?: FileInfo; files?: FileInfo[] | null; by?: string };
+type StatusUpdate = { ok: boolean; error?: string; file?: FileInfo; files?: FileInfo[] | null; by?: string; space?: DriveSpace | null };
 async function recordStatus(ctx: FirestoreContext, kind: Kind, now: Date, update: StatusUpdate): Promise<void> {
   await commit(ctx, [statusWrite(ctx, kind, now, update)]);
 }
@@ -262,7 +263,10 @@ function statusWrite(ctx: FirestoreContext, kind: Kind, now: Date, update: Statu
   }
   if (update.files) fields[kind + "Files"] = JSON.stringify(update.files.map((f) => ({ name: f.name, createdAt: f.createdAt, size: f.size })));
   if (update.by) fields[kind + "By"] = update.by;
-  return { update: { name: docName(ctx, STATUS_PATH), fields: toFields(fields) }, updateMask: { fieldPaths: Object.keys(fields) } };
+  // R46 (D-088): the Drive space, read after each saved backup (the weekly check)
+  const spaceFields: Record<string, number | Date | null> = update.space
+    ? { driveUsage: update.space.usage, driveLimit: update.space.limit, driveTrash: update.space.trash, driveCheckedAt: now } : {};
+  return { update: { name: docName(ctx, STATUS_PATH), fields: toFields({ ...fields, ...spaceFields }) }, updateMask: { fieldPaths: [...Object.keys(fields), ...Object.keys(spaceFields)] } };
 }
 function filesOf(value: unknown): Array<{ name: string; createdAt: string; size: number }> {
   try {
@@ -275,6 +279,17 @@ function filesOf(value: unknown): Array<{ name: string; createdAt: string; size:
 function ms(value: unknown): number { const t = typeof value === "string" ? Date.parse(value) : NaN; return Number.isNaN(t) ? 0 : t; }
 
 /** True when the last automatic backup failed (or none ran for 8 days) and no manual backup has covered it since. */
+/** R46 (D-088): warn when the Drive is this full — photos, backups and the annual archive stop when it is full */
+export const DRIVE_WARN_SHARE = 0.9;
+export type DriveSpaceNote = { usage: number; limit: number | null; trash: number; checkedAt: string; share: number | null; warn: boolean };
+export function driveSpaceOf(values: ReturnType<typeof fromFields>): DriveSpaceNote | null {
+  const usage = values.driveUsage, limit = values.driveLimit, trash = values.driveTrash;
+  if (typeof usage !== "number" || typeof values.driveCheckedAt !== "string") return null;
+  const cap = typeof limit === "number" && limit > 0 ? limit : null;
+  const share = cap ? usage / cap : null;
+  return { usage, limit: cap, trash: typeof trash === "number" ? trash : 0, checkedAt: values.driveCheckedAt, share, warn: share !== null && share >= DRIVE_WARN_SHARE };
+}
+
 export function needsAttention(values: ReturnType<typeof fromFields>, nowMs: number): boolean {
   const autoAt = ms(values.autoAt), manualOkAt = ms(values.manualSuccessAt);
   if (!autoAt) return false; // nothing scheduled has run yet
@@ -325,6 +340,8 @@ async function statusResponse(ctx: FirestoreContext): Promise<Response> {
     // R41: shown on the folded sections — Drive needs connecting again, an annual archive is waiting
     driveStatus: integration.exists ? str(drive.status) || "not_connected" : "not_connected",
     archive: archiveNoteOf(archiveJob?.state),
+    // R46 (D-088): the Drive space at the last saved backup
+    driveSpace: driveSpaceOf(values),
   });
 }
 
@@ -406,7 +423,7 @@ async function readStep(env: Env, ctx: FirestoreContext, state: BackupState): Pr
 }
 
 /** Joins the parts (header + parts + counts) and saves the file; keeps the newest 4 of its kind. */
-async function saveBackupFile(env: Env, ctx: FirestoreContext, state: BackupState): Promise<{ file: FileInfo; files: FileInfo[] | null }> {
+async function saveBackupFile(env: Env, ctx: FirestoreContext, state: BackupState): Promise<{ file: FileInfo; files: FileInfo[] | null; space: DriveSpace | null }> {
   const pieces = await Promise.all(state.pieces.map((key) => kvGetBytes(env, key)));
   // a part written moments ago in another Cloudflare location may not be visible yet: try again shortly
   if (pieces.some((piece) => piece === null)) throw new BackupError("BACKUP_TEMP_MISSING", 503);
@@ -419,7 +436,7 @@ async function saveBackupFile(env: Env, ctx: FirestoreContext, state: BackupStat
   const name = "備份-" + (state.kind === "auto" ? "自動" : "手動") + "-" + fileStamp(new Date(state.startedAt)) + ".json";
   const file = await uploadBackup(token, folderId, state.kind, name, body);
   const files = await prune(token, folderId, state.kind);
-  return { file, files };
+  return { file, files, space: await driveSpace(token) };
 }
 
 function cronLog(status: number, started: number, error?: string): void {
@@ -465,8 +482,8 @@ export async function runAutoBackupStep(env: Env, now = new Date()): Promise<{ o
       return { ok: true, stage: "read" };
     }
     try {
-      const { file, files } = await saveBackupFile(env, ctx, state);
-      await saveJob(ctx, "backupAuto", { ...state, result: "ok" }, loaded.updateTime, [statusWrite(ctx, "auto", now, { ok: true, file, files })]);
+      const { file, files, space } = await saveBackupFile(env, ctx, state);
+      await saveJob(ctx, "backupAuto", { ...state, result: "ok" }, loaded.updateTime, [statusWrite(ctx, "auto", now, { ok: true, file, files, space })]);
       cronLog(200, started);
       return { ok: true, stage: "saved" };
     } catch (error) {
@@ -523,9 +540,9 @@ async function manualFinish(env: Env, ctx: FirestoreContext, sub: string, body: 
   if (!loaded.state.done) return fail("BACKUP_NOT_READY", 409);
   const now = new Date();
   try {
-    const { file, files } = await saveBackupFile(env, ctx, loaded.state);
+    const { file, files, space } = await saveBackupFile(env, ctx, loaded.state);
     await saveJob(ctx, "backupManual", { ...loaded.state, result: "ok" }, loaded.updateTime, [
-      statusWrite(ctx, "manual", now, { ok: true, file, files, by: sub }),
+      statusWrite(ctx, "manual", now, { ok: true, file, files, by: sub, space }),
       auditWrite(ctx, sub, "backup_manual", STATUS_PATH, now),
     ]);
     return json({ file: { name: file.name, createdAt: file.createdAt, size: file.size }, counts: loaded.state.counts });
@@ -607,7 +624,10 @@ function settingLabel(key: string): string {
   if (/^(tab|group)[A-Z]/.test(key)) return "功能表名稱（預設「" + (fieldOf(key)?.def ?? key) + "」）";
   const labels: Record<string, string> = { theme: "主題色", privacyVersion: "個資告知版本", privacyHtml: "個資告知全文", privacySeq: "個資告知序號",
     updatedAt: "更新時間", updatedBy: "修改者", completedAt: "第一位超級管理員建立時間", completedBySub: "建立者",
-    doneAt: "完成時間" };
+    doneAt: "完成時間",
+    // R46: the Drive space read after each saved backup
+    driveUsage: "雲端硬碟已用（位元組）", driveLimit: "雲端硬碟總空間（位元組，空白＝無上限）", driveTrash: "雲端硬碟垃圾桶（位元組）",
+    driveCheckedAt: "雲端硬碟空間檢查時間" };
   return labels[key] ?? fieldOf(key)?.label ?? key;
 }
 function targetText(target: string, targetSub: string, people: People, names: Map<string, string>, targetName = ""): string {
