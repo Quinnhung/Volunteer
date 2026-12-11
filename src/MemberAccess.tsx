@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Feedback, StatusChip, useFeedback } from "./Feedback";
 import { errorOf, formatDateTime, getJson, postJson } from "./scheduleFormat";
-import { mergeSettings } from "./siteConfig";
+import { GATE_CLOSED_TEXT, mergeSettings } from "./siteConfig";
 import type { SiteSettings } from "./siteConfig";
 import { currentSite } from "./siteState";
 
@@ -164,7 +164,7 @@ export function InvitePanel({ csrfToken, scope }: { csrfToken: string; scope: "v
     <div className="stack invite-panel">
       <p className="section-intro">產生一次性的邀請連結，用 LINE 傳給對方。每個連結只能給一個人用，到期或撤銷後就失效。
         受邀成為志工的人用 LINE 登入、填寫真實姓名送出後，<strong>直接成為志工，不用審核</strong>{canAdmin ? "；受邀成為管理員的人登入後就是管理員" : ""}。
-        {list?.gateClosed ? "新成員門禁關閉中，沒有邀請連結的新朋友無法登入。" : "目前新成員門禁開放中，沒有連結的人也能登入申請（要等審核）。"}</p>
+        {list?.gateClosed ? "目前新成員加入方式為「僅限邀請」，新夥伴需透過邀請連結加入。" : "目前新成員加入方式為「自由申請」，沒有連結的人也能登入申請（要等審核）。"}</p>
       <div className="form-card invite-form">
         <div className="invite-fields">
           {canAdmin ? (
@@ -247,7 +247,8 @@ function InviteRows({ items, busy, onRevoke, showRole }: { items: InviteItem[]; 
   );
 }
 
-/** 系統設定: open or close the door for new members (super admin). */
+/** 系統設定: how new members join — 自由申請 (memberGate "open") or 僅限邀請 ("closed"); super admin. R45 (D-086): was
+ * worded as a gate (門禁 開放／關閉). */
 export function MemberGatePanel({ csrfToken, settings, onChanged }: { csrfToken: string; settings: SiteSettings; onChanged: (settings: SiteSettings) => void }) {
   const [busy, setBusy] = useState(false);
   const fb = useFeedback();
@@ -255,15 +256,16 @@ export function MemberGatePanel({ csrfToken, settings, onChanged }: { csrfToken:
 
   async function toggle() {
     const question = closed
-      ? "確定要重新開放？\n\n開放後，任何人用 LINE 登入都可以送出志工申請（要等管理員審核），首頁恢復原本的「第一次使用」說明。"
-      : "確定要關閉新成員門禁？\n\n關閉後只有現有成員（管理員、志工、審核中的申請人）和拿到邀請連結的人可以登入；其他人登入會被擋下，網站不會留下他們的資料。\n首頁「第一次使用」會改成「目前僅限本隊成員登入，新成員請向管理員索取邀請連結」。\n\n建議全隊都加入網站之後再關閉。";
+      ? "確定要切換為「自由申請」？\n\n切換後，任何人用 LINE 登入都可以送出志工申請（要等管理員審核），首頁恢復原本的「第一次使用」說明。"
+      : "確定要切換為「僅限邀請」？\n\n切換後只有現有成員（管理員、志工、審核中的申請人）和拿到邀請連結的人可以登入，網站不會留下其他人的資料。\n" +
+        "首頁「第一次使用」會改成「" + GATE_CLOSED_TEXT.replace(/。$/, "") + "」。\n\n建議全隊都加入網站之後再切換。";
     if (!window.confirm(question)) return;
     setBusy(true);
     fb.clear();
     try {
       const result = await postJson("/api/admin/site-settings/member-gate", csrfToken, { closed: !closed }) as { settings?: unknown };
       onChanged(mergeSettings(result.settings));
-      fb.ok("gate", closed ? "已重新開放新成員申請" : "已關閉新成員門禁");
+      fb.ok("gate", closed ? "已切換為自由申請" : "已切換為僅限邀請");
     } catch (caught) {
       fb.error("gate", errorOf(caught));
     } finally {
@@ -274,14 +276,14 @@ export function MemberGatePanel({ csrfToken, settings, onChanged }: { csrfToken:
   return (
     <div className="stack">
       <div className={"gate-status " + (closed ? "gate-closed" : "gate-open")}>
-        <strong>{closed ? "門禁關閉中：僅限本隊成員與受邀者" : "開放中：任何人都可以登入申請"}</strong>
+        <strong>{closed ? "目前：僅限邀請" : "目前：自由申請"}</strong>
         <span className="hint">{closed
-          ? "只有管理員、志工、審核中的申請人，以及拿到邀請連結的人可以登入。新成員請用下方的邀請連結加入。"
-          : "任何人用 LINE 登入後都可以送出志工申請，由管理員審核。全隊都加入網站後，可以關閉門禁，之後新成員改用邀請連結加入。"}</span>
+          ? "管理員、志工與審核中的申請人照常登入；新夥伴需透過下方的邀請連結加入。"
+          : "任何人用 LINE 登入後都可以送出志工申請，由管理員審核。全隊都加入網站後，可以切換為僅限邀請，之後新夥伴透過邀請連結加入。"}</span>
       </div>
       <div className="actions">
         <button className={"btn" + (closed ? "" : " btn-danger")} type="button" disabled={busy} onClick={() => void toggle()}>
-          {closed ? "重新開放新成員申請" : "關閉新成員門禁"}
+          {closed ? "切換為自由申請" : "切換為僅限邀請"}
         </button>
       </div>
       <Feedback state={fb.feedback} at="gate" />

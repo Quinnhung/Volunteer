@@ -81,7 +81,7 @@ export default function LineBotPanel({ csrfToken }: { csrfToken: string }) {
         {status.group ? <button className="btn btn-small btn-danger" type="button" disabled={busy} onClick={() => void unbind()}>解除綁定</button> : null}
       </div>
       <Feedback state={fb.feedback} at="line" />
-      <p className="hint">群組指令（只有綁定的群組、管理員傳才回覆）：/今日班表、/明日班表、/本週班表、/下週班表、/缺額班次、/群組指令。一對一聊天：志工與管理員可用「{tabName("mine")}」「{tabName("open")}」「我的時數」「最新公告」「{tabName("photos")}」「功能選單」；管理員另有 /待辦、/查志工 姓名或編號（只在私訊回覆，群組裡不回）。其他人會收到「成員專用」的說明。機器人只回覆、不主動發訊息，不用到每月則數。機器人卡片上的分頁名稱與網站設定的功能表名稱相同。</p>
+      <p className="hint">群組指令（只有綁定的群組、管理員傳才回覆）：/今日班表、/明日班表、/本週班表、/下週班表、/有名額班次（舊的 /缺額班次 也可以用）、/群組指令。一對一聊天：志工與管理員可用「{tabName("mine")}」「{tabName("open")}」「我的時數」「最新公告」「{tabName("photos")}」「功能選單」；管理員另有 /待辦、/查志工 姓名或編號（只在私訊回覆，群組裡不回）。其他人會收到歡迎訊息，說明此帳號提供本隊成員使用。機器人只回覆、不主動發訊息，不用到每月則數。機器人卡片上的分頁名稱與網站設定的功能表名稱相同。</p>
       <p className="hint">圖文選單建議（在 LINE 官方帳號管理後台設定，動作選「文字」）：{defaultMenuWords}。這些預設名稱在網站設定改名後仍然有效；舊的「可登記班次」也可以用。</p>
     </div>
   );

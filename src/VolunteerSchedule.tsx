@@ -77,7 +77,7 @@ export default function VolunteerSchedule({ sub, name, csrfToken, onChanged }: {
               <span className="schedule-main"><strong>{when(item)}</strong> {item.taskTitle}<KindTag kind={item.taskKind} />{item.taskStatus === "closed" ? <span className="hint">（已封存）</span> : null}</span>
               <span className="schedule-side">
                 {item.attendance === "present" ? <StatusChip tone="green">{item.taskKind === "event" ? "出席活動" : `出席 ${item.serviceHours ?? 0} 小時`}</StatusChip>
-                  : item.attendance === "absent" ? <StatusChip tone="red">缺席</StatusChip> : <StatusChip tone="gray">未確認</StatusChip>}
+                  : item.attendance === "absent" ? <StatusChip tone="red">未出席</StatusChip> : <StatusChip tone="gray">未確認</StatusChip>}
               </span>
             </li>
           ))}

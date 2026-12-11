@@ -86,8 +86,10 @@ export const fieldOf = (key: string) => FIELD_BY_KEY.get(key);
  */
 export type SiteSettings = Record<string, string> & { theme: ThemeId; memberGate: MemberGate };
 export type MemberGate = "open" | "closed";
-/** R32: shown instead of the 「第一次使用」 text while the gate is closed (D-073). */
-export const GATE_CLOSED_TEXT = "目前僅限本隊成員登入，新成員請向管理員索取邀請連結。";
+/** R32: shown instead of the 「第一次使用」 text while the gate is closed (D-073). R45 (D-086): an invitation, not a
+ * refusal; a login that was turned away gets NOT_MEMBER_TEXT in front of it. */
+export const GATE_CLOSED_TEXT = "目前採邀請制，新夥伴請向管理員索取專屬邀請連結。";
+export const NOT_MEMBER_TEXT = "此 LINE 帳號尚未加入本隊。";
 
 export function defaultSettings(): SiteSettings {
   const result: Record<string, string> = {};

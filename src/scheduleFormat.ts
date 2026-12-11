@@ -81,7 +81,7 @@ export function snapTime(time: string, step: 30 | 60): string {
 
 export const ERROR_TEXT: Record<string, string> = {
   // R32: member gate and invitation links
-  MEMBER_GATE_CLOSED: "目前僅限受邀的新成員申請，請向管理員索取邀請連結",
+  MEMBER_GATE_CLOSED: "目前採邀請制，新夥伴請向管理員索取專屬邀請連結",
   INVITE_ADMIN_SUPER_ONLY: "只有超級管理員可以邀請或撤銷管理員",
   INVALID_INVITE: "邀請內容不正確：有效時間只能選 24、48 或 72 小時，對象最多 30 字、職稱最多 20 字",
   INVITE_NOT_ACTIVE: "這個邀請連結已經使用、過期或撤銷",
@@ -94,7 +94,7 @@ export const ERROR_TEXT: Record<string, string> = {
   OVER_CAPACITY_SUPER_ONLY: "只有超級管理員可以超額代排",
   ALREADY_REGISTERED: "您已經登記過這個班次",
   NOT_REGISTERED: "目前沒有這筆登記",
-  CANCEL_DEADLINE_PASSED: "班次開始前 24 小時內無法自行取消，請聯絡管理員",
+  CANCEL_DEADLINE_PASSED: "開始前 24 小時內如需請假或取消，請聯絡管理員",
   SHIFT_STARTED: "班次已經開始",
   SHIFT_NOT_OPEN: "這個班次目前不開放登記",
   SIGNUP_NOT_OPEN: "尚未開放登記",
@@ -134,7 +134,7 @@ export const ERROR_TEXT: Record<string, string> = {
   TASK_FULL: "任務的合計名額已滿",
   INVALID_START_TIME: "請選擇開始時間（整點或半點）",
   START_OUTSIDE_SLOT: "開始時間要在這個時段內，且要留足最少值勤時數",
-  CHANGE_DEADLINE_PASSED: "開始前 24 小時內無法自行修改，請聯絡管理員",
+  CHANGE_DEADLINE_PASSED: "開始前 24 小時內如需調整，請聯絡管理員",
   NOT_FLEXIBLE: "這個班次不是彈性時段",
   INVALID_KIND: "請選擇任務類型",
   KIND_LOCKED: "任務類型建立後不能變更",

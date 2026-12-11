@@ -228,10 +228,10 @@ set("registrations/" + S2 + "__" + LVOL, { shiftId: S2, volunteerSub: LVOL, stat
 // ---------- one-to-one
 r = await hook([msg(user(LOUT), "我的班表")]);
 check("outsider (revoked volunteer) -> 'members only' card naming the unit, no schedule", r.response.status === 200 && last().replyToken === "rt" + seq &&
-  last().messages[0].type === "flex" && allText(last()).includes("這是「新店廠志工隊」成員專用的帳號，外部人員無法使用。") && !allText(last()).includes("淨灘"), last());
+  last().messages[0].type === "flex" && allText(last()).includes("歡迎來到「新店廠志工隊」！此帳號提供本隊成員查詢班表使用。") && !allText(last()).includes("淨灘"), last());
 replies.length = 0;
 await hook([msg(user(LPENDING), "我的班表"), msg(user("U" + hex("9")), "hello"), { type: "follow", mode: "active", replyToken: "rtf", source: user("U" + hex("8")) }]);
-check("pending applicant, unknown user, new friend -> all get the members-only card", replies.length === 3 && replies.every(x => allText(x).includes("外部人員無法使用")));
+check("pending applicant, unknown user, new friend -> all get the members-only card", replies.length === 3 && replies.every(x => allText(x).includes("此帳號提供本隊成員查詢班表使用")));
 replies.length = 0;
 await hook([msg(user(LVOL), "我的班表")]);
 const mine = last().messages[0];
@@ -264,10 +264,10 @@ await hook([msg(group(GROUP, LADMIN), "/下週班表")]);
 const week = last().messages[0];
 const weekText = allText(week);
 check("/下週班表 by an admin -> carousel, one card per day, Monday–Sunday range", week.type === "flex" && week.contents.type === "carousel" && week.contents.contents.length === 2 && week.altText.startsWith("下週班表"), week.altText);
-check("names (current roster names), 還缺, full, waitlist, location", weekText.includes("陳小明、林大華") && weekText.includes("還缺 1 人") && weekText.includes("已額滿") &&
+check("names (current roster names), 尚有 (R45; was 還缺), full, waitlist, location", weekText.includes("陳小明、林大華") && weekText.includes("尚有 1 位") && weekText.includes("已額滿") &&
   weekText.includes("候補：洪管理") && weekText.includes("地點：海邊") && !weekText.includes("舊名"), weekText.slice(0, 2000));
 check("draft tasks and cancelled shifts left out; flexible slot shows the task total left", !weekText.includes("草稿任務") && (weekText.match(/09:00–12:00/g) ?? []).length === 1 &&
-  weekText.includes("堆肥作業") && weekText.includes("彈性時段") && weekText.includes("還缺 2 人"), weekText);
+  weekText.includes("堆肥作業") && weekText.includes("彈性時段") && weekText.includes("尚有 2 位"), weekText);
 check("/weekList alias and this week's shifts only", (await hook([msg(group(GROUP, LADMIN), "/weekList")]), allText(last()).includes("本週班表")) &&
   !allText(last()).includes("淨灘") && allText(last()).includes("環境教育"));
 check("Flex messages never contain empty text; alt text present", replies.every(x => x.messages.every((m: any) => noEmptyText(m) && m.altText)));

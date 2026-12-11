@@ -18,7 +18,7 @@ import { InvitePanel, MemberGatePanel } from "./MemberAccess";
 import { BrandMark, LandingCard, SiteFooter } from "./SiteViews";
 import { RichBody } from "./AnnouncementViews";
 import { errorOf, errorText, formatDateTime } from "./scheduleFormat";
-import { GATE_CLOSED_TEXT, mergeSettings } from "./siteConfig";
+import { GATE_CLOSED_TEXT, NOT_MEMBER_TEXT, mergeSettings } from "./siteConfig";
 import type { GroupKey, SiteSettings, TabKey } from "./siteConfig";
 import { applySite, currentSite, groupName, markSiteSaved, siteUrl, tabName } from "./siteState";
 import { clearData, prefetchData, useData, wakeScreens } from "./dataCache";
@@ -73,7 +73,7 @@ const BADGE_MAX_AGE_MS = 5 * 60_000;
 // R22: menu names come from 網站設定 (tabName / groupName, defaults in src/siteConfig.ts)
 // R16: application review moved into the roster; admin accounts and Drive merged into one super-admin tab.
 // Old links (#review, #accounts, #drive) still open the right tab.
-// R34: "#gaps" (the LINE buttons) opens 任務清單 on 有缺額 (VolunteerShifts reads the hash)
+// R34: "#gaps" (the LINE buttons) opens 任務清單 on 有名額 (R45; was 有缺額; VolunteerShifts reads the hash)
 const TAB_ALIAS: Record<string, TabKey> = { review: "roster", accounts: "system", drive: "system", gaps: "open" };
 
 // R15: menu groups (side menu on desktop; one scrolling strip on mobile). R16: grouped by who can use them.
@@ -129,7 +129,7 @@ function identityLabel(account: SignedIn): string {
   if (account.roles.volunteer === "suspended") parts.push("志工（已停權）");
   if (parts.length) return parts.join("・");
   if (account.roles.application === "pending") return "志工申請審核中";
-  if (account.roles.application === "rejected") return "志工申請未通過";
+  if (account.roles.application === "rejected") return "志工申請已退回";
   return "尚未申請成為志工";
 }
 
@@ -530,7 +530,7 @@ export default function App() {
           <article className="card">
             <div className="card-head"><strong>申請成為志工</strong></div>
             {applicationInfo.invited ? <p className="feedback feedback-ok">您是透過邀請連結加入的：送出後直接成為志工，不用等審核。</p>
-              : applicationInfo.status === "rejected" ? <p className="feedback feedback-error">您先前的申請未通過，可以修改後重新送出。</p> : null}
+              : applicationInfo.status === "rejected" ? <p className="feedback feedback-warn">您先前的申請已退回，可以修改後重新送出。</p> : null}
             <label className="field">真實姓名
               <input className="input" type="text" maxLength={30} value={applicationName} onChange={event => setApplicationName(event.target.value)} />
             </label>
@@ -640,7 +640,7 @@ export default function App() {
                     <Fold title="管理員">
                       <AdminAccounts csrfToken={account.csrfToken} />
                     </Fold>
-                    <Fold id="member-access" title="新成員門禁與邀請連結" note={site.memberGate === "closed" ? "門禁：關閉" : "門禁：開放"}>
+                    <Fold id="member-access" title="新成員加入方式與邀請連結" note={site.memberGate === "closed" ? "僅限邀請" : "自由申請"}>
                       <MemberGatePanel csrfToken={account.csrfToken} settings={site} onChanged={settings => { markSiteSaved(); showSettings(settings); }} />
                       <InvitePanel key={site.memberGate} csrfToken={account.csrfToken} scope="all" />
                     </Fold>
@@ -673,13 +673,13 @@ export default function App() {
   return (
     <div className="landing">
       {offlineBanner}
-      {/* R32: while the gate is closed the 「第一次使用」 text says that only members can log in */}
+      {/* R32: while the gate is closed the 「第一次使用」 text says that new members join by invitation (R45: 邀請制) */}
       <LandingCard settings={site.memberGate === "closed" ? { ...site, firstUse: GATE_CLOSED_TEXT } : site} login={loginArea}
         status={
           <>
             {meState === "error" ? <p className="hint">暫時無法確認登入狀態，可以直接登入或稍後重新整理。</p> : null}
             {meState === "quota" ? <p className="feedback feedback-error" role="status">{errorText("DB_QUOTA_EXCEEDED")}</p> : null}
-            {loginClosed ? <p className="feedback feedback-error" role="alert">這個 LINE 帳號還不是本隊成員。{GATE_CLOSED_TEXT}</p> : null}
+            {loginClosed ? <p className="feedback feedback-warn" role="status">{NOT_MEMBER_TEXT}{GATE_CLOSED_TEXT}</p> : null}
             {inviteInfo ? <p className={"feedback " + (inviteInfo.status === "valid" || inviteInfo.status === "bound" ? "feedback-ok invite-landing" : "feedback-error")} role="status">{inviteText(inviteInfo)}</p> : null}
           </>
         } />

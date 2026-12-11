@@ -145,7 +145,7 @@ export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterC
         attendance === "present" ? { attendance, hours: hours ?? null } : { attendance });
       // R30: the 待處理 block, the task list and the number on the menu change with it
       await attendanceDone(before);
-      return attendance === "present" ? "已標記出席" : attendance === "absent" ? "已標記缺席" : "已改回未確認";
+      return attendance === "present" ? "已標記出席" : attendance === "absent" ? "已標記未出席" : "已改回未確認";
     });
   }
 
@@ -308,7 +308,7 @@ export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterC
                 ) : null}
                 {started && reg.status === "active" ? (
                   reg.attendance === "present" ? <StatusChip tone="blue">{isEvent ? "出席活動" : `出席 ${reg.serviceHours} 小時`}</StatusChip>
-                    : reg.attendance === "absent" ? <StatusChip tone="red">缺席</StatusChip> : <StatusChip tone="gray">未確認</StatusChip>
+                    : reg.attendance === "absent" ? <StatusChip tone="red">未出席</StatusChip> : <StatusChip tone="gray">未確認</StatusChip>
                 ) : null}
                 <span className="roster-actions">
                   {started && reg.status === "active" ? (
@@ -319,7 +319,7 @@ export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterC
                           {hourChoices(reg.serviceHours).map(h => <option key={h} value={h}>{h} 小時</option>)}
                         </select>
                       )}
-                      {reg.attendance !== "absent" ? <button className="btn btn-small" type="button" disabled={busy} onClick={() => mark(reg, "absent")}>缺席</button> : null}
+                      {reg.attendance !== "absent" ? <button className="btn btn-small" type="button" disabled={busy} onClick={() => mark(reg, "absent")}>未出席</button> : null}
                       {reg.attendance !== null ? <button className="btn btn-small" type="button" disabled={busy} onClick={() => mark(reg, null)}>改回未確認</button> : null}
                     </>
                   ) : null}
