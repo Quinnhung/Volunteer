@@ -1,6 +1,6 @@
 # 系統架構（ARCHITECTURE）
 
-- 更新日期：2026-12-11（R45）
+- 更新日期：2026-12-11（R46）
 
 ## 1. 架構
 
@@ -43,18 +43,18 @@ Cloudflare Worker  volunteer-flow-sync
 | 檔案 | 負責 |
 |---|---|
 | `index.ts` | 路由、LINE 登入 start／callback（含新成員門禁判斷與邀請連結，R32）、請求記錄 |
-| `session.ts`、`auth-api.ts` | Session 建立與驗證（R36 起 Cookie 與邀請碼加簽章，`signValue`／`verifySigned`）、`/api/me`、登出 |
+| `session.ts`、`auth-api.ts` | Session 建立與驗證（R36 起 Cookie 與邀請碼加簽章，`signValue`／`verifySigned`）、`/api/me`、登出；R46 起每週刪除到期超過 7 天的 Session（`removeEndedSessions`，由每週日 03:00 的排程呼叫） |
 | `access.ts` | 取得登入者角色、Origin／CSRF 檢查、共用 auditLogs 寫入 |
 | `applications.ts` | 志工申請與審核 |
 | `admins.ts` | 管理員指定、停用、職稱 |
 | `roster.ts` | 志工名冊、志工編號、註銷志工資格；出席／時數只算今年（R40，`taipeiYearRange`）；R41 依任務類型分開（值勤、增能課程、活動），暫存在 KV `roster-totals:v2`；R43 只查登記的 `presentYear`＝今年，R43 之前的出席由 `stampPresentYears` 補上（`system/rosterIndex`，D-084） |
 | `scheduling.ts` | 任務、班次、彈性時段、登記、候補、遞補、代排、出勤、封存；服務紀錄分今年與還沒封存的年份、歷年服務紀錄（serviceHistory）的讀取（R40） |
-| `announcements.ts`、`html.ts` | 公告與 HTML 白名單清理 |
+| `announcements.ts`、`html.ts` | 公告與 HTML 白名單清理；首頁公開公告與登入後的公告清單（R46）都存在 Workers KV，管理員修改時重建（先讀所有已發布公告的少數欄位，選出置頂與最新的，再讀那幾則全文） |
 | `issues.ts` | 問題回報與次數限制 |
 | `rateLimit.ts` | 不用登入的入口（問題回報、檢查邀請連結）在記憶體的大約次數限制（R36，D-077） |
-| `drive.ts`、`photos.ts` | 雲端硬碟連線、照片上傳（先建日期資料夾）、清單（日期摘要＋點開才讀那一天，R35）、誤傳刪除 |
+| `drive.ts`、`photos.ts` | 雲端硬碟連線、照片上傳（先建日期資料夾）、清單（日期摘要＋點開才讀那一天，R35）、誤傳刪除；R46 起讀雲端硬碟空間（`driveSpace`，about.get，`drive.file` 權限即可） |
 | `sheets.ts` | 資料報表試算表同步（R37 起分批：start、step）、試算表共用的建立分頁／寫表頭／附加列 |
-| `line-bot.ts` | LINE 機器人 webhook、指令解析（中文與英文別名；R38 起改過的分頁名稱也可以）、群組綁定、Flex Message 卡片（R38 起標題與按鈕用網站設定的功能表名稱，`tabNameIn`）、管理員 /待辦 與 /查志工、超級管理員狀態面板（R26、R28）；查詢沿用 `scheduling.ts`、`announcements.ts`、`backup.ts` 的同一套計算 |
+| `line-bot.ts` | LINE 機器人 webhook、指令解析（中文與英文別名；R38 起改過的分頁名稱也可以）、群組綁定、Flex Message 卡片（R38 起標題與按鈕用網站設定的功能表名稱，`tabNameIn`）、管理員 /待辦 與 /查志工、超級管理員狀態面板（R26、R28）；R46 起群組指令用「任務」、「周」視同「週」、`/未來N天任務`（`scheduleRange`），群組裡不是指令的訊息在連線 Firestore 之前就略過；查詢沿用 `scheduling.ts`、`announcements.ts`、`backup.ts` 的同一套計算 |
 | `backup.ts` | 系統紀錄試算表、JSON 備份（手動與每週排程；R24，R37 起全部分批） |
 | `restore.ts` | 從備份補回資料（R44，D-085）：`POST /api/admin/restore/batch`（超級管理員）收一批文件，檢查類別、ID 與 Firestore 值，批次讀取後比對（相同／不同／缺少），補回模式只寫缺少的（exists:false），順帶刪除 `photoStats/summary`、必要時 `system/rosterIndex`，清 KV 暫存，寫操作紀錄 |
 | `batchJobs.ts` | 分批工作的進度（Firestore `batchJobs`，以 updateTime 為前置條件存回；R37，D-078） |

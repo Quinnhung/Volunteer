@@ -12,6 +12,8 @@ const GOOGLE_AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 export const DRIVE_FILES_URL = "https://www.googleapis.com/drive/v3/files";
 export const DRIVE_UPLOAD_URL = "https://www.googleapis.com/upload/drive/v3/files";
+/** R46 (D-088): the account's storage (works with the drive.file permission; `fields` is required) */
+const DRIVE_ABOUT_URL = "https://www.googleapis.com/drive/v3/about?fields=storageQuota";
 const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
 const SCOPES = "openid email " + DRIVE_SCOPE;
 const FOLDER_MIME = "application/vnd.google-apps.folder";
@@ -295,15 +297,40 @@ async function callback(request: Request, env: Env): Promise<Response> {
     return callbackResult();
   } catch { return callbackResult("internal"); }
 }
+/**
+ * R46 (D-088): used and total space of the connected account (bytes). `limit` is null when the account has no limit;
+ * with a Google Workspace organization's pooled storage both numbers are the organization's. null when it cannot be
+ * read (never throws: the space is shown for information only).
+ */
+export type DriveSpace = { usage: number; limit: number | null; trash: number };
+export async function driveSpace(token: string): Promise<DriveSpace | null> {
+  try {
+    const response = await fetch(DRIVE_ABOUT_URL, { headers: { Authorization: "Bearer " + token } });
+    if (!response.ok) return null;
+    const quota = (await response.json() as { storageQuota?: Record<string, unknown> }).storageQuota ?? {};
+    const number = (value: unknown) => (typeof value === "string" && /^[0-9]{1,16}$/.test(value) ? Number(value) : null);
+    const usage = number(quota.usage);
+    if (usage === null) return null;
+    return { usage, limit: number(quota.limit), trash: number(quota.usageInDriveTrash) ?? 0 };
+  } catch {
+    return null;
+  }
+}
+
 async function status(request: Request, env: Env): Promise<Response> {
   const fs = await getFirestoreContext(env);
   const auth = await requireSuperAdmin(request, env, fs);
   if (denied(auth)) return json({ error: auth.error }, auth.status);
   const configured = isDriveConfigured(env), { doc, values } = await integration(env, fs);
   const connected = doc.exists && values.status === "connected";
+  // R46: the space now (the panel is only drawn when its fold is opened)
+  let space: DriveSpace | null = null;
+  if (connected && configured) {
+    try { space = await driveSpace(await getDriveAccessToken(env, fs)); } catch { space = null; }
+  }
   return json({ configured, connected, status: doc.exists ? values.status ?? "not_connected" : "not_connected",
     connectedEmail: connected ? values.connectedEmail ?? null : null, folderName: connected ? values.folderName ?? null : null,
-    folderId: connected ? values.folderId ?? null : null, connectedAt: connected ? values.connectedAt ?? null : null });
+    folderId: connected ? values.folderId ?? null : null, connectedAt: connected ? values.connectedAt ?? null : null, space });
 }
 // R23: the Drive access token is also kept in Workers KV (until ~10 minutes before Google's expiry), so other Worker
 // instances do not each refresh it. Read order: memory -> KV -> Google. Never logged or returned to the page.

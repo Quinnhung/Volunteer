@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import type { DriveSpace } from "./driveSpace";
 import { Feedback, StatusChip, useFeedback } from "./Feedback";
 import { errorOf, formatDateTime, getJson, postJson } from "./scheduleFormat";
 import { tabName } from "./siteState";
@@ -11,7 +12,7 @@ type Status = { driveConnected: boolean; url: string | null; lastSyncedAt: strin
 type SyncResult = { url: string; syncedAt: string; created: boolean; counts: { volunteers: number; registrations: number; shifts: number; photos?: number } };
 
 /** R41: what the closed folds say (from /api/admin/backup/status, super admin only) */
-export type SuperNotes = { driveStatus: string; archive: { year: string; state: "unfinished" | "ready" } | null };
+export type SuperNotes = { driveStatus: string; archive: { year: string; state: "unfinished" | "ready" } | null; driveSpace?: DriveSpace | null };
 
 /** R41: 資料報表 in three folds, each drawn (and its data read) only when opened; the backup and the annual archive open
  * by themselves when they need the super admin. */

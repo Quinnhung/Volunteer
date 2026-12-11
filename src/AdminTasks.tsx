@@ -69,6 +69,8 @@ function taskFormProblem(form: TaskForm): string {
   return "";
 }
 export type StatusFilter = "open" | "running" | "ended" | "closed" | "all";
+/** R46: tasks that ended more than this many days ago and are not archived are pointed out */
+export const STALE_DAYS = 30;
 type FormKind = "add" | "copy" | "edit" | "promo";
 type OpenForm = { taskId: string; kind: FormKind } | null;
 
@@ -496,6 +498,11 @@ export default function AdminTasks({ csrfToken, superAdmin = false }: { csrfToke
   const shown = filtered(statusFilter)
     .sort((a, b) => TASK_ORDER[a.status] - TASK_ORDER[b.status] || Number(a.ended) - Number(b.ended) || (Date.parse(b.createdAt ?? "") || 0) - (Date.parse(a.createdAt ?? "") || 0));
   const finished = tasks.filter(task => task.status !== "closed" && task.ended && task.pendingAttendance === 0);
+  // R46 (D-088): every task that is not archived is read with all its shifts and sign-ups each time this page (and LINE
+  // /待辦) loads, so tasks that ended long ago are pointed out (nothing is archived without the admin)
+  const staleCut = Date.now() - STALE_DAYS * 24 * 3600_000;
+  const stale = tasks.filter(task => task.status !== "closed" && task.ended && (Date.parse(task.lastShiftEndAt ?? "") || 0) < staleCut && task.lastShiftEndAt !== null);
+  const staleWaiting = stale.filter(task => (task.pendingAttendance ?? 0) > 0).length;
   const filtering = statusFilter !== "open" || kindFilter !== "all" || !!dateFrom || !!dateTo || !!keyword;
   const nowMs = Date.now();
 
@@ -503,6 +510,12 @@ export default function AdminTasks({ csrfToken, superAdmin = false }: { csrfToke
     <div className="stack">
       <BackfillTool csrfToken={csrfToken} onAdded={() => void loadTasks()} />
       <TaskAttention attention={tasksData.data?.attention} ctl={ctl} afterChange={afterAttentionChange} afterAttendance={afterAttendance} />
+      {stale.length > 0 ? (
+        <p className="hint archive-reminder" role="status">
+          有 {stale.length} 個任務已結束超過 {STALE_DAYS} 天，還沒關閉封存。關閉封存後，打開任務管理與 LINE /待辦 讀取的資料會比較少；之後仍可在「已關閉封存」查看或重新發布。
+          {staleWaiting > 0 ? `其中 ${staleWaiting} 個還有出勤待確認，請先在上方「待處理」確認出勤。` : "可以按下方的「一鍵封存已完成的任務」。"}
+        </p>
+      ) : null}
       <div className="toolbar">
         <p className="section-intro">先建立任務（固定班次、彈性時段、增能課程或活動），再新增班次或時段（可一次建立多個日期）；按「發布」後志工才看得到。按「展開」可看名單、標出勤、代排、編輯與複製。</p>
         <div className="actions">

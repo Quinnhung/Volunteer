@@ -263,12 +263,13 @@ check("silent: volunteer in the bound group, admin in another group, chat text, 
 await hook([msg(group(GROUP, LADMIN), "/下週班表")]);
 const week = last().messages[0];
 const weekText = allText(week);
-check("/下週班表 by an admin -> carousel, one card per day, Monday–Sunday range", week.type === "flex" && week.contents.type === "carousel" && week.contents.contents.length === 2 && week.altText.startsWith("下週班表"), week.altText);
+// R46 (D-087): the cards say 下週任務 (the old word /下週班表 still works)
+check("/下週班表 by an admin -> carousel, one card per day, Monday–Sunday range", week.type === "flex" && week.contents.type === "carousel" && week.contents.contents.length === 2 && week.altText.startsWith("下週任務"), week.altText);
 check("names (current roster names), 尚有 (R45; was 還缺), full, waitlist, location", weekText.includes("陳小明、林大華") && weekText.includes("尚有 1 位") && weekText.includes("已額滿") &&
   weekText.includes("候補：洪管理") && weekText.includes("地點：海邊") && !weekText.includes("舊名"), weekText.slice(0, 2000));
 check("draft tasks and cancelled shifts left out; flexible slot shows the task total left", !weekText.includes("草稿任務") && (weekText.match(/09:00–12:00/g) ?? []).length === 1 &&
   weekText.includes("堆肥作業") && weekText.includes("彈性時段") && weekText.includes("尚有 2 位"), weekText);
-check("/weekList alias and this week's shifts only", (await hook([msg(group(GROUP, LADMIN), "/weekList")]), allText(last()).includes("本週班表")) &&
+check("/weekList alias and this week's shifts only", (await hook([msg(group(GROUP, LADMIN), "/weekList")]), allText(last()).includes("本週任務")) &&
   !allText(last()).includes("淨灘") && allText(last()).includes("環境教育"));
 check("Flex messages never contain empty text; alt text present", replies.every(x => x.messages.every((m: any) => noEmptyText(m) && m.altText)));
 
@@ -277,8 +278,8 @@ const many = Array.from({ length: 20 }, (_, i) => ({ id: "x" + i, taskTitle: "�
   endAt: new Date(W1 + 10 * HOUR).toISOString(), flexible: false, remaining: 1, registered: Array.from({ length: 30 }, (_, j) => ({ name: "志工" + j, startAt: null })), waitlisted: [] }));
 const big = weekMessage(many as any, W1, "下週班表", defaultSettings(), ORIGIN);
 check("a day with 20 shifts: 8 shown + '還有 12 個班次', card under 30 KB", allText(big).includes("還有 12 個班次") && Buffer.byteLength(JSON.stringify(big.contents)) < 30000, Buffer.byteLength(JSON.stringify(big.contents)));
-const empty = weekMessage([], W1, "下週班表", defaultSettings(), ORIGIN);
-check("no shifts -> '下週班表沒有排班.' card", allText(empty).includes("下週班表沒有排班") && noEmptyText(empty));
+const empty = weekMessage([], W1, "下週任務", defaultSettings(), ORIGIN);
+check("no shifts -> '下週沒有安排任務.' card (R46)", allText(empty).includes("下週沒有安排任務") && noEmptyText(empty));
 // Taiwan weeks run Monday–Sunday
 const sundayLate = Date.parse("2026-12-13T15:30:00Z"); // Sun 23:30 Taipei
 const mondayEarly = Date.parse("2026-12-13T16:30:00Z"); // Mon 00:30 Taipei

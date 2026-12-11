@@ -199,6 +199,7 @@ check("volunteer list: both audiences with audience + updatedAt", inner.status =
   inner.body.items.some((i: any) => i.id === I1 && i.audience === "volunteers" && !!i.updatedAt) && !inner.body.items.some((i: any) => i.id === P3));
 check("non-volunteer still cannot read the volunteer list", (await get(NEWV, "/api/announcements")).status === 403 && (await call("GET", "/api/announcements")).status === 401);
 set("announcements/" + "L".repeat(20), { title: "舊公告", body: "第一行\n<第二行> & 第三", status: "published", pinned: false, publishedAt: new Date("2026-12-01T00:00:00Z") });
+clearNewsMemory(); // R46: the signed-in list is kept too (data edited outside the site shows after the next change)
 check("legacy plain-text body converted on read (escaped, line breaks), audience volunteers",
   (await J(get(V2, "/api/announcements"))).body.items.find((i: any) => i.id === "L".repeat(20))?.body === "第一行<br>&lt;第二行&gt; &amp; 第三" &&
   (await J(get(V2, "/api/announcements"))).body.items.find((i: any) => i.id === "L".repeat(20))?.audience === "volunteers");

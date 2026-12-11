@@ -34,7 +34,7 @@ const OLD = ["缺額", "還缺", "急需", "缺人", "缺席", "退件", "拒絕
 const leftovers: string[] = [];
 for (const file of SCREENS) {
   // the old command stays as an alias (and is named in the help so admins know it still works)
-  const text = code(file).replace(/\/缺額班次/g, "");
+  const text = code(file).replace(/\/缺額班次|\/缺額任務/g, ""); // R46: /缺額任務 is an old-style alias too
   for (const word of OLD) if (text.includes(word)) leftovers.push(file + ": " + word);
 }
 check("no old word on the screens, the LINE cards or the spreadsheet (comments and the /缺額班次 alias aside)", leftovers.length === 0, leftovers);
@@ -99,16 +99,17 @@ check("invite panel: 目前新成員加入方式為「僅限邀請」／「自�
   access.includes("目前新成員加入方式為「僅限邀請」，新夥伴需透過邀請連結加入。") && access.includes("目前新成員加入方式為「自由申請」"));
 
 // ================================================================ 5. LINE cards
-check("/有名額班次, the old /缺額班次 and /open are one command", T(COMMANDS.open) === T(["/有名額班次", "/缺額班次", "/open"]) &&
-  ["/有名額班次", "/缺額班次", "/open", "/OPEN", "　/有名額班次　"].every(word => parseCommand(word)?.cmd === "open"));
+// R46 (D-087): the group commands say 任務 (有名額任務); 有名額班次 and 缺額班次 stay as aliases
+check("/有名額任務 (R46), /有名額班次, the old /缺額班次 and /open are one command", T(COMMANDS.open) === T(["/有名額任務", "/有名額班次", "/缺額班次", "/缺額任務", "/open"]) &&
+  ["/有名額任務", "/有名額班次", "/缺額班次", "/open", "/OPEN", "　/有名額班次　"].every(word => parseCommand(word)?.cmd === "open"));
 const listItem = (startMs: number, remaining: number | null, title = "淨灘") =>
   ({ taskTitle: title, location: "海邊", startAt: iso(startMs), endAt: iso(startMs + 2 * 3600_000), remaining, kind: "fixed", signupState: "open", myStatus: null, latestStartAt: null }) as never;
 let m = openMessage([listItem(NOW + DAY, 2), listItem(NOW + 3 * DAY, 3, "環境教育")], settings, SITE) as any;
-check("有名額班次 card: title, 尚有 N 位, alt 尚有 5 位名額, button to #gaps",
-  m.contents.header.contents[0].text === "有名額班次" && T(m).includes("尚有 2 位") && T(m).includes("尚有 3 位") &&
-  m.altText === "有名額班次：未來 14 天有 2 個班次，尚有 5 位名額" && T(m).includes(SITE + "/#gaps"), m.altText);
+check("有名額任務 card: title, 尚有 N 位, alt 尚有 5 位名額, button to #gaps",
+  m.contents.header.contents[0].text === "有名額任務" && T(m).includes("尚有 2 位") && T(m).includes("尚有 3 位") &&
+  m.altText === "有名額任務：未來 14 天有 2 個班次，尚有 5 位名額" && T(m).includes(SITE + "/#gaps"), m.altText);
 m = openMessage([], settings, SITE) as any;
-check("有名額班次 empty: 未來 14 天班次皆已額滿。", T(m).includes("未來 14 天班次皆已額滿。") && m.altText === "有名額班次：未來 14 天班次皆已額滿", m.altText);
+check("有名額任務 empty: 未來 14 天的任務皆已額滿。", T(m).includes("未來 14 天的任務皆已額滿。") && m.altText === "有名額任務：未來 14 天的任務皆已額滿", m.altText);
 const lineShift = (startMs: number, remaining: number | null, names: string[]) => ({
   id: "s" + startMs, taskTitle: "淨灘", location: "海邊", startAt: iso(startMs), endAt: iso(startMs + 3 * 3600_000), flexible: false, taskKind: "duty",
   remaining, registered: names.map(name => ({ name, startAt: null })), waitlisted: [],
@@ -131,15 +132,16 @@ m = hoursMessage({ year: "2026", totals: null, items: [
 ] } as never, "陳小明", settings, SITE, []) as any;
 check("我的時數 card: 未出席 (absent), 出席 3 小時", T(m).includes("\"未出席\"") && T(m).includes("出席 3 小時") && !T(m).includes("缺席"));
 m = groupHelpMessage(settings) as any;
-check("/群組指令: /有名額班次（/open）尚有名額的班次 and the old word named; 下週排班與名額",
-  T(m).includes("/有名額班次（/open）") && T(m).includes("未來 14 天尚有名額的班次（舊的 /缺額班次 也可以用）") && T(m).includes("下週排班與名額") &&
-  m.altText === "群組指令：/今日班表 /明日班表 /本週班表 /下週班表 /有名額班次", m.altText);
-check("admin 功能選單 lists /有名額班次", T(helpMessage(settings, SITE, true)).includes("/有名額班次") && !T(helpMessage(settings, SITE, true)).includes("/缺額班次"));
+check("/群組指令: /有名額任務（/open）尚有名額的任務, old words still named; 下週…任務與名額 (R46)",
+  T(m).includes("/有名額任務（/open）") && T(m).includes("未來 14 天尚有名額的任務") && T(m).includes("舊的指令（例如 /今日班表、/有名額班次）也照樣可用") &&
+  T(m).includes("下週一到週日的任務與名額") && m.altText === "群組指令：/今日任務 /明日任務 /本週任務 /下週任務 /未來5天任務 /有名額任務", m.altText);
+check("admin 功能選單 lists /有名額任務", T(helpMessage(settings, SITE, true)).includes("/有名額任務") && !T(helpMessage(settings, SITE, true)).includes("/缺額班次"));
 m = outsiderMessage(settings) as any;
 check("outsider: 歡迎來到「新店廠志工隊」！此帳號提供本隊成員查詢班表使用。 and the second line kept",
   m.altText === "歡迎來到「新店廠志工隊」！此帳號提供本隊成員查詢班表使用。" && T(m).includes("本隊志工若剛完成加入手續，請等管理員核准後再試。"), m.altText);
-check("系統設定 → LINE 機器人 hint: /有名額班次 (old word works), outsiders get a welcome",
-  read("src/LineBotPanel.tsx").includes("/有名額班次（舊的 /缺額班次 也可以用）") && read("src/LineBotPanel.tsx").includes("其他人會收到歡迎訊息"));
+check("系統設定 → LINE 機器人 help: /有名額任務, old words work, outsiders get a welcome (R46 layout)",
+  read("src/LineBotPanel.tsx").includes("<dt>/有名額任務</dt>") && read("src/LineBotPanel.tsx").includes("舊的指令（例如 /今日班表、/有名額班次）也照樣可用") &&
+  read("src/LineBotPanel.tsx").includes("不論傳什麼都只會收到歡迎訊息"));
 
 // ================================================================ 6. spreadsheet and audit labels
 check("試算表 登記紀錄 出勤: 未出席 for absent", code("worker/sheets.ts").includes('reg.attendance === "absent" ? "未出席" : "未確認"'));
@@ -160,7 +162,7 @@ check("DECISIONS D-086 with the word table and what stays", decisions.includes("
   decisions.includes("不改**資料庫的值") && decisions.includes("琥珀色「即將開始」"));
 check("OPERATIONS 第 27 節 (words, /缺額班次 still works, spreadsheet formulas) and 第 18 節 renamed",
   ops.includes("## 27. 畫面用詞調整（R45）") && ops.includes("改成 `\"未出席\"`") && ops.includes("## 18. 新成員加入方式與邀請連結（R32）") && ops.includes("按「切換為僅限邀請」"));
-check("PRD: /有名額班次, 有名額, 未出席, 新成員加入方式", prd.includes("`/有名額班次`（`/open`；舊的 `/缺額班次` 仍可用）") && prd.includes("「有名額」（預設") &&
+check("PRD: /有名額任務 (R46; old words kept), 有名額, 未出席, 新成員加入方式", prd.includes("| `/有名額任務` |") && prd.includes("`/缺額班次`") && prd.includes("「有名額」（預設") &&
   prd.includes("「出席」「未出席」「改回未確認」") && prd.includes("### 6.11 新成員加入方式與邀請連結（D-073）"));
 check("TEST_RECORD 第 28 節 and the r45 row", record.includes("## 28. R45 實測項目") && record.includes("| r45 |"));
 

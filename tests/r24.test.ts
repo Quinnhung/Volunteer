@@ -43,6 +43,8 @@ const res = (s: number, b: unknown, h: Record<string, string> = {}) => new Respo
 const err = (s: number, st: string) => res(s, { error: { status: st, message: st } });
 let lineClaims: any = {}; let sub = 0;
 let driveRefreshFails = false;
+let aboutCalls = 0;
+let driveQuota: Record<string, string> = { limit: "16106127360", usage: "8053063680", usageInDrive: "7000000000", usageInDriveTrash: "1073741824" };
 const val = (v: any) => v?.stringValue ?? v?.timestampValue ?? (v?.integerValue !== undefined ? Number(v.integerValue) : v?.booleanValue ?? null);
 function matches(fields: any, f: any): boolean {
   const left = fields?.[f.field.fieldPath]; if (!left) return false;
@@ -75,6 +77,8 @@ const liveFolder = (id: string) => files.get(id)?.mimeType === "application/vnd.
   if (url.startsWith("https://www.googleapis.com/") || url.startsWith("https://upload.drive.test/") || url.startsWith("https://sheets.googleapis.com/")) {
     if (!url.startsWith("https://upload.drive.test/") && new Headers(init.headers).get("Authorization") !== "Bearer drive-tok") return res(401, {});
   }
+  // R46 (D-088): the account's space, read after each saved backup
+  if (url === "https://www.googleapis.com/drive/v3/about?fields=storageQuota") { aboutCalls++; return res(200, { storageQuota: driveQuota }); }
   if (url.startsWith("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable")) {
     const meta = JSON.parse(init.body);
     if (!meta.parents.every(liveFolder)) return res(404, {});
@@ -341,6 +345,10 @@ check("every document of every collection present once (restorable)", BACKUP_COL
   return JSON.stringify(inStore) === JSON.stringify(inFile);
 }));
 let sd = statusDoc();
+// R46 (D-088): the weekly look at the Drive space comes with each saved backup (one more outside call, still small)
+check("[R46] space recorded after the backup: used, total, trash, time; status shows it, half full -> no warning",
+  aboutCalls >= 1 && sd.driveUsage === 8053063680 && sd.driveLimit === 16106127360 && sd.driveTrash === 1073741824 && typeof sd.driveCheckedAt === "string" &&
+  (await J(get(SUPER, "/api/admin/backup/status"))).body.driveSpace?.warn === false && (await J(get(SUPER, "/api/admin/backup/status"))).body.driveSpace?.share === 0.5, sd);
 check("status doc: manual time, ok, file, file list; audit backup_manual", sd.manualOk === true && sd.manualFile === mf[0].name && !!sd.manualAt && !!sd.manualSuccessAt &&
   JSON.parse(String(sd.manualFiles)).length === 1 && audits("backup_manual") === 1, sd);
 
@@ -493,6 +501,16 @@ const reports = readFileSync(join(root, "src", "Reports.tsx"), "utf8"), app = re
 // R41: the backup section is a fold (only for the super admin), opened by itself when the backup needs attention
 check("page: backup section only for the super admin; reminder on the 報表 menu item", reports.includes("{superAdmin ? (") && reports.includes("<SystemBackup") &&
   reports.includes("openWhen={backupAlert}") && app.includes("superAdmin={isSuper}") &&
-  app.includes('key === "reports" && backupAlert') && app.includes("/api/admin/backup/status") && panel.includes("/api/admin/backup/manual/step") && panel.includes("/api/admin/backup/manual/finish") && panel.includes("/api/admin/backup/sheet/step"));
+  app.includes('key === "reports" && (backupAlert || driveFull)') && app.includes("/api/admin/backup/status") && panel.includes("/api/admin/backup/manual/step") && panel.includes("/api/admin/backup/manual/finish") && panel.includes("/api/admin/backup/sheet/step"));
+
+// R46 (D-088): nearly full -> warning; no limit (e.g. a large Workspace pool) -> no warning; unreadable -> nothing kept
+driveQuota = { limit: "16106127360", usage: "15300820992", usageInDriveTrash: "0" };
+await manualBackup();
+const nearlyFull = (await J(get(SUPER, "/api/admin/backup/status"))).body.driveSpace;
+driveQuota = { usage: "999999999999" };
+await manualBackup();
+const unlimited = (await J(get(SUPER, "/api/admin/backup/status"))).body.driveSpace;
+check("[R46] 95% full -> warn; no limit -> limit null, no warning", nearlyFull?.warn === true && nearlyFull.share === 0.95 && unlimited?.limit === null && unlimited.warn === false && unlimited.usage === 999999999999,
+  [nearlyFull, unlimited]);
 
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nALL CHECKS PASSED");

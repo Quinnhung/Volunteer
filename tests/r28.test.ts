@@ -249,24 +249,25 @@ check("day start: Taiwan midnight", dayStart(Date.parse("2026-12-13T15:30:00Z"))
 await hook([msg(group(GROUP, LSUPER), "/bind")]);
 check("/bind alias binds the group (super admin)", store.get("systemIntegrations/lineMessaging")?.fields.groupId?.stringValue === GROUP && allText(last()).includes("/群組指令"));
 let m = keep(await say(group(GROUP, LADMIN), "/today"));
-check("/today -> 今日班表 card with today's shift and current names", m?.type === "flex" && m.altText.startsWith("今日班表") && T(m).includes("淨灘") && T(m).includes("林大華") && !T(m).includes("舊名") && !T(m).includes("巡守"), m?.altText);
+// R46 (D-087): the cards say 今日任務／明日任務／本週任務／下週任務／有名額任務; every older word still works
+check("/today -> 今日任務 card with today's shift and current names", m?.type === "flex" && m.altText.startsWith("今日任務") && T(m).includes("淨灘") && T(m).includes("林大華") && !T(m).includes("舊名") && !T(m).includes("巡守"), m?.altText);
 m = keep(await say(group(GROUP, LADMIN), "/TOMORROW"));
-check("/TOMORROW (any case) -> 明日班表 with tomorrow's full shift", m?.altText.startsWith("明日班表") && T(m).includes("巡守") && T(m).includes("已額滿") && !T(m).includes("淨灘"), m?.altText);
+check("/TOMORROW (any case) -> 明日任務 with tomorrow's full shift", m?.altText.startsWith("明日任務") && T(m).includes("巡守") && T(m).includes("已額滿") && !T(m).includes("淨灘"), m?.altText);
 m = keep(await say(group(GROUP, LADMIN), "/明日班表"));
-check("/明日班表 same card", m?.altText.startsWith("明日班表"));
+check("/明日班表 (old word) same card", m?.altText.startsWith("明日任務"));
 m = keep(await say(group(GROUP, LADMIN), "/缺額班次"));
 const openText = T(m);
 // R45 (D-086): the card is titled 有名額班次 and says 尚有 N 位; the old command /缺額班次 still answers
-check("/缺額班次 (old word) -> shifts with places in the next 14 days, with how many", m?.altText.startsWith("有名額班次") && openText.includes("尚有 2 位") && openText.includes("環境教育") && openText.includes("尚有 3 位") &&
+check("/缺額班次 (old word) -> shifts with places in the next 14 days, with how many", m?.altText.startsWith("有名額任務") && openText.includes("尚有 2 位") && openText.includes("環境教育") && openText.includes("尚有 3 位") &&
   openText.includes("導覽") && openText.includes(ORIGIN + "/#gaps"), openText.slice(0, 1500));
 check("/缺額班次 leaves out full, draft, closed, beyond-14-day and started shifts", !openText.includes("交通指揮") && !openText.includes("草稿任務") && !openText.includes("截止任務") && !openText.includes("遠期任務"));
 m = keep(await say(group(GROUP, LADMIN), "/open"));
-check("/open alias", m?.altText.startsWith("有名額班次"));
+check("/open alias", m?.altText.startsWith("有名額任務"));
 check("/有名額班次 (R45) answers the same card", T(keep(await say(group(GROUP, LADMIN), "/有名額班次"))) === openText);
 m = keep(await say(group(GROUP, LADMIN), "/群組指令"));
-check("/群組指令 -> list of group commands", T(m).includes("/今日班表") && T(m).includes("/有名額班次") && T(m).includes("/nextWeek"));
+check("/群組指令 -> list of group commands (R46 names)", T(m).includes("/今日任務") && T(m).includes("/有名額任務") && T(m).includes("/nextWeek") && T(m).includes("/未來5天任務"));
 check("/adminHelp alias", T(keep(await say(group(GROUP, LADMIN), "/adminhelp"))).includes("群組指令"));
-check("/本週班表 and /下週班表 still answered", (await say(group(GROUP, LADMIN), "/本週班表"))?.altText.startsWith("本週班表") && (await say(group(GROUP, LADMIN), "/nextweek"))?.altText.startsWith("下週班表"));
+check("/本週班表 and /下週班表 still answered", (await say(group(GROUP, LADMIN), "/本週班表"))?.altText.startsWith("本週任務") && (await say(group(GROUP, LADMIN), "/nextweek"))?.altText.startsWith("下週任務"));
 replies.length = 0;
 await hook([msg(group(GROUP, LADMIN), "/待辦"), msg(group(GROUP, LSUPER), "/status"), msg(group(GROUP, LADMIN), "/查志工 陳"), msg(group(GROUP, LADMIN), "我的時數"),
   msg(group(GROUP, LVOL), "/today"), msg(group(OTHER, LADMIN), "/today"), msg(group(GROUP, LADMIN), "說明")]);
@@ -348,7 +349,7 @@ m = keep(await say(user(LADMIN), "/查志工 測試志工"));
 check("/查志工 with 7 matches -> 5 shown + '還有 2 位', at most 13 quick replies", T(m).includes("還有 2 位符合") && (T(m).match(/測試志工\d/g) ?? []).length >= 5 && labelsOk(m));
 check("/查志工 no match / no name", T(await say(user(LADMIN), "/查志工 張三")).includes("找不到符合「張三」") && T(await say(user(LADMIN), "/查志工")).includes("請在指令後面加上姓名"));
 m = keep(await say(user(LADMIN), "/today"));
-check("admin in one-to-one chat may use the schedule commands (with quick replies)", m?.altText.startsWith("今日班表") && m.quickReply?.items?.length > 0);
+check("admin in one-to-one chat may use the schedule commands (with quick replies)", m?.altText.startsWith("今日任務") && m.quickReply?.items?.length > 0);
 check("admin menu lists the admin commands", T(keep(await say(user(LADMIN), "說明"))).includes("/查志工 姓名或編號"));
 
 // ---------- limits and logs

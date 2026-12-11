@@ -6,7 +6,7 @@ import { auditWrite, checkWrite, docName, fail, getCaller, json, uploaderCode } 
 import { CANCEL_HOURS, adminTodoForLine, myShiftsForLine, serviceRecords, shiftsForLine, volunteerShiftData, volunteerShiftItems } from "./scheduling";
 import type { LineMyShift, LineShift, VolunteerShiftItem } from "./scheduling";
 import { announcementsForLine } from "./announcements";
-import { STATUS_PATH, needsAttention } from "./backup";
+import { DRIVE_WARN_SHARE, STATUS_PATH, driveSpaceOf, needsAttention } from "./backup";
 import { publicSettings } from "./siteSettings";
 import type { SiteSettings, ThemeId } from "../src/siteConfig";
 import { defaultSettings, tabNameIn } from "../src/siteConfig";
@@ -26,8 +26,11 @@ import { WEBHOOK_BODY_LIMIT, readLimitedBytes } from "./body";
 // - POST /api/line/webhook                 LINE Platform → here. Checks X-Line-Signature, answers 200 at once and
 //                                          handles the events afterwards (waitUntil).
 //   Group chat (only the bound group, only an active admin; anything else gets no reply):
-//     /綁定群組 /bind (super admin) · /今日班表 /today · /明日班表 /tomorrow · /本週班表 /weekList ·
-//     /下週班表 /nextWeek · /有名額班次 /缺額班次 /open · /群組指令 /adminHelp
+//     /綁定群組 /bind (super admin) · /今日任務 /today · /明日任務 /tomorrow · /本週任務 /week · /下週任務 /nextWeek ·
+//     /未來N天任務 /nextN (N = 1～12) · /有名額任務 /open · /群組指令 /adminHelp
+//   R46 (D-087): 班表／班次 became 任務 (a 任務 can be duty, a course or an event); every older word still works
+//   (/今日班表, /本週班表, /有名額班次, /缺額班次 …), and 周 is read as 週 in every command (never in the name after /查志工).
+//   /本週任務 starts today (the days already gone are left out).
 //   One-to-one chat, active volunteer or admin:
 //     我的班表 /my · 任務清單 (可登記班次) /shifts · 我的時數 /hours · 最新公告 /news · 上傳照片 /photo ·
 //     功能選單 說明 /help (and any other text)
@@ -55,6 +58,10 @@ const MAX_MY_SHIFTS = 10;
 // now and still have places).
 /** R28: 有名額班次 (R45; was 缺額班次) and 任務清單 (R38; was 可登記班次) look this many days ahead and list at most LIST_MAX shifts */
 export const LIST_DAYS = 14;
+/** R46: /未來N天任務 shows one card per day, and LINE allows at most 12 cards in a carousel */
+export const NEXT_DAYS_MAX = 12;
+/** R46: LINE refuses a carousel over 50 KB; the cards are made smaller (fewer shifts per day) to stay under this */
+const CAROUSEL_BYTES_MAX = 45_000;
 export const LIST_MAX = 10;
 const HOURS_RECENT = 5;
 const NEWS_MAX = 5;
@@ -69,12 +76,15 @@ export const THEME_COLORS: Record<ThemeId, string> = {
 /** Command words. English words are matched without regard to upper/lower case. /查志工 takes a name or number after it. */
 export const COMMANDS = {
   bind: ["/綁定群組", "/bind"],
-  today: ["/今日班表", "/today"],
-  tomorrow: ["/明日班表", "/tomorrow"],
-  thisWeek: ["/本週班表", "/weekList"],
-  nextWeek: ["/下週班表", "/nextWeek"],
-  open: ["/有名額班次", "/缺額班次", "/open"],
-  groupHelp: ["/群組指令", "/adminHelp"],
+  // R46 (D-087): the first word is the one shown on the cards; the others are older words and short forms
+  today: ["/今日任務", "/今天任務", "/今日班表", "/today"],
+  tomorrow: ["/明日任務", "/明天任務", "/明日班表", "/tomorrow"],
+  thisWeek: ["/本週任務", "/本週班表", "/week", "/weekList"],
+  nextWeek: ["/下週任務", "/下週班表", "/nextWeek"],
+  /** R46: /未來N天任務 — the number is read by parseCommand (NEXT_DAYS), these words are not matched as they are */
+  nextDays: [] as string[],
+  open: ["/有名額任務", "/有名額班次", "/缺額班次", "/缺額任務", "/open"],
+  groupHelp: ["/群組指令", "/指令", "/adminHelp"],
   mine: ["我的班表", "/我的班表", "班表", "/my"],
   shifts: ["任務清單", "/任務清單", "可登記班次", "/可登記班次", "/shifts"],
   hours: ["我的時數", "/我的時數", "/hours"],
@@ -85,8 +95,8 @@ export const COMMANDS = {
   lookup: ["/查志工", "/查"],
 };
 type CommandKey = keyof typeof COMMANDS;
-const GROUP_COMMANDS: CommandKey[] = ["bind", "today", "tomorrow", "thisWeek", "nextWeek", "open", "groupHelp"];
-const SCHEDULE_COMMANDS: CommandKey[] = ["today", "tomorrow", "thisWeek", "nextWeek", "open", "groupHelp"];
+const GROUP_COMMANDS: CommandKey[] = ["bind", "today", "tomorrow", "thisWeek", "nextWeek", "nextDays", "open", "groupHelp"];
+const SCHEDULE_COMMANDS: CommandKey[] = ["today", "tomorrow", "thisWeek", "nextWeek", "nextDays", "open", "groupHelp"];
 
 type WaitUntil = (promise: Promise<unknown>) => void;
 type LineEvent = {
@@ -225,37 +235,54 @@ function shiftBox(shift: LineShift): Flex {
   if (shift.location) contents.push(note("地點：" + shift.location));
   return stack(contents);
 }
-function dayBody(list: LineShift[]): Flex[] {
-  const body = rows(list.slice(0, MAX_SHIFTS_PER_DAY).map(shiftBox));
-  if (list.length > MAX_SHIFTS_PER_DAY) body.push(note("還有 " + (list.length - MAX_SHIFTS_PER_DAY) + " 個班次，請到網站查看"));
+function dayBody(list: LineShift[], perDay = MAX_SHIFTS_PER_DAY): Flex[] {
+  const body = rows(list.slice(0, perDay).map(shiftBox));
+  if (list.length > perDay) body.push(note("還有 " + (list.length - perDay) + " 個班次，請到網站查看"));
   return body;
+}
+function rangeLabel(fromMs: number, toMs: number): string {
+  const last = toMs - DAY_MS;
+  return last <= fromMs ? dayLabel(fromMs) : dayLabel(fromMs) + "～" + dayLabel(last);
 }
 function missingOf(shifts: LineShift[]): number { return shifts.reduce((sum, s) => sum + (s.remaining ?? 0), 0); }
 
-/** One card per day with shifts (a week has at most 7, under LINE's 12-card limit). */
-export function weekMessage(shifts: LineShift[], fromMs: number, label: string, settings: SiteSettings, site: string): Flex {
+/**
+ * One card per day with shifts, for [fromMs, toMs) (R46: the range is the real one — /本週任務 from today, /未來N天任務
+ * for N days; at most NEXT_DAYS_MAX days, LINE's carousel limit). `emptyText` is said when there is nothing.
+ */
+export function weekMessage(shifts: LineShift[], fromMs: number, label: string, settings: SiteSettings, site: string,
+  toMs = fromMs + 7 * DAY_MS, emptyText = label.replace(/任務$/, "") + "沒有安排任務。"): Flex {
   const color = colorOf(settings);
-  const range = dayLabel(fromMs) + "～" + dayLabel(fromMs + 6 * DAY_MS);
+  const range = rangeLabel(fromMs, toMs);
   const link = button("到網站登記", site + "/#gaps", color);
   if (shifts.length === 0) {
-    return flex(label + "：沒有排班", bubble(header(label, color, range), [span(label + "沒有排班。")], link));
+    return flex(label + " " + range + "：沒有安排任務", bubble(header(label, color, range), [span(emptyText)], link));
   }
   const days = new Map<number, LineShift[]>();
   for (const shift of shifts) {
     const key = dayStart(Date.parse(shift.startAt));
     days.set(key, [...(days.get(key) ?? []), shift]);
   }
-  const bubbles = [...days.entries()].sort((a, b) => a[0] - b[0]).map(([day, list]) => bubble(header(dayLabel(day), color, label), dayBody(list), link));
+  const ordered = [...days.entries()].sort((a, b) => a[0] - b[0]);
+  // R46: many busy days could pass LINE's 50 KB; show fewer shifts per day (the rest are on the site) until it fits
+  let perDay = MAX_SHIFTS_PER_DAY;
+  let contents: Flex;
+  for (;;) {
+    const bubbles = ordered.map(([day, list]) => bubble(header(dayLabel(day), color, label), dayBody(list, perDay), link));
+    contents = bubbles.length === 1 ? bubbles[0] : { type: "carousel", contents: bubbles };
+    if (perDay <= 2 || new TextEncoder().encode(JSON.stringify(contents)).length <= CAROUSEL_BYTES_MAX) break;
+    perDay -= 1;
+  }
   const missing = missingOf(shifts);
   const alt = label + " " + range + "：" + shifts.length + " 個班次" + (missing ? "，尚有 " + missing + " 位名額" : "");
-  return flex(alt, bubbles.length === 1 ? bubbles[0] : { type: "carousel", contents: bubbles });
+  return flex(alt, contents);
 }
 
-/** R28: 今日班表 / 明日班表 — one card for one day. */
+/** R28: 今日任務 / 明日任務 (R46; were 今日班表 / 明日班表) — one card for one day. */
 export function dayMessage(shifts: LineShift[], dayMs: number, label: string, settings: SiteSettings, site: string): Flex {
   const color = colorOf(settings);
   const link = button("到網站登記", site + "/#gaps", color);
-  if (shifts.length === 0) return flex(label + " " + dayLabel(dayMs) + "：沒有排班", bubble(header(label, color, dayLabel(dayMs)), [span(label.slice(0, 2) + "沒有排班。")], link));
+  if (shifts.length === 0) return flex(label + " " + dayLabel(dayMs) + "：沒有安排任務", bubble(header(label, color, dayLabel(dayMs)), [span(label.slice(0, 2) + "沒有安排任務。")], link));
   const missing = missingOf(shifts);
   const alt = label + " " + dayLabel(dayMs) + "：" + shifts.length + " 個班次" + (missing ? "，尚有 " + missing + " 位名額" : "");
   return flex(alt, bubble(header(label, color, dayLabel(dayMs)), dayBody(shifts), link));
@@ -267,8 +294,8 @@ function timeRange(item: Pick<ListShift, "startAt" | "endAt" | "kind" | "taskKin
   return dateTime(iso(item.startAt)) + "–" + hm(iso(item.endAt)) + kindNote(item.taskKind, item.kind === "flexible");
 }
 
-/** R28: 有名額班次 (R45; was 缺額班次; group, admins) — shifts in the next LIST_DAYS days that are open for sign-up and
- * still have places. */
+/** R28: 有名額任務 (R46; R45 有名額班次, before that 缺額班次; group, admins) — shifts in the next LIST_DAYS days that
+ * are open for sign-up and still have places. */
 export function openShifts(items: ListShift[], nowMs: number): ListShift[] {
   const until = nowMs + LIST_DAYS * DAY_MS;
   return items.filter((item) => item.signupState === "open" && item.remaining !== null && item.remaining > 0 && (Date.parse(iso(item.startAt)) || 0) < until);
@@ -279,11 +306,11 @@ export function openMessage(items: ListShift[], settings: SiteSettings, site: st
     span(timeRange(item), { weight: "bold" }), span(item.taskTitle), span("尚有 " + item.remaining + " 位", { color: AMBER, size: "xs" }),
     ...(item.location ? [note("地點：" + item.location)] : []),
   ])));
-  if (items.length === 0) body.push(span("未來 " + LIST_DAYS + " 天班次皆已額滿。"));
+  if (items.length === 0) body.push(span("未來 " + LIST_DAYS + " 天的任務皆已額滿。"));
   if (items.length > LIST_MAX) body.push(note("還有 " + (items.length - LIST_MAX) + " 個，請點下方按鈕到網站看全部"));
   const missing = items.reduce((sum, item) => sum + (item.remaining ?? 0), 0);
-  const alt = items.length ? "有名額班次：未來 " + LIST_DAYS + " 天有 " + items.length + " 個班次，尚有 " + missing + " 位名額" : "有名額班次：未來 " + LIST_DAYS + " 天班次皆已額滿";
-  return flex(alt, bubble(header("有名額班次", color, "未來 " + LIST_DAYS + " 天"), body, button("到網站登記", site + "/#gaps", color)));
+  const alt = items.length ? "有名額任務：未來 " + LIST_DAYS + " 天有 " + items.length + " 個班次，尚有 " + missing + " 位名額" : "有名額任務：未來 " + LIST_DAYS + " 天的任務皆已額滿";
+  return flex(alt, bubble(header("有名額任務", color, "未來 " + LIST_DAYS + " 天"), body, button("到網站登記", site + "/#gaps", color)));
 }
 
 /** R28: 任務清單 (one-to-one; R38, was 可登記班次) — shifts in the next LIST_DAYS days that are open for sign-up and that
@@ -405,24 +432,35 @@ export function helpMessage(settings: SiteSettings, site: string, admin = false)
     body.push({ type: "separator" }, note("管理員（只在私訊回覆）"),
       line("/待辦", "待審核、待確認出勤、候補等待處理的數量"),
       line("/查志工 姓名或編號", "某位志工的排班與累計時數"),
-      line("/今日班表 /明日班表 /本週班表 /下週班表 /有名額班次", "全隊排班"));
+      line(GROUP_WORDS, "全隊的任務（和群組指令相同，可先在私訊看卡片）"));
   }
   body.push(note("登記、取消與上傳照片請到網站操作。"));
   return flex("功能選單：" + [n.mine, n.open, "我的時數", "最新公告", n.photos].join("、"), bubble(header(unitName(settings), color, "功能選單"), body, button("開啟網站", site + "/", color)), quickItems(admin, settings));
 }
 
+/** R46 (D-087): the group commands as shown on the cards and in 系統設定 */
+export const GROUP_WORDS = "/今日任務 /明日任務 /本週任務 /下週任務 /未來5天任務 /有名額任務";
+
 /** R28: /群組指令 — what admins can type in the bound group. */
 export function groupHelpMessage(settings: SiteSettings): Flex {
   const color = colorOf(settings);
   const line = (cmd: string, what: string) => stack([span(cmd, { weight: "bold" }), note(what)]);
-  return flex("群組指令：/今日班表 /明日班表 /本週班表 /下週班表 /有名額班次", bubble(header("群組指令", color, "管理員在這個群組輸入"), [
-    line("/今日班表（/today）", "今天的班次、地點與值勤人員"),
-    line("/明日班表（/tomorrow）", "明天的班次與值勤人員"),
-    line("/本週班表（/weekList）", "本週一到週日的排班"),
-    line("/下週班表（/nextWeek）", "下週排班與名額"),
-    line("/有名額班次（/open）", "未來 " + LIST_DAYS + " 天尚有名額的班次（舊的 /缺額班次 也可以用）"),
+  return flex("群組指令：" + GROUP_WORDS, bubble(header("群組指令", color, "管理員在這個群組輸入"), [
+    line("/今日任務（/today）", "今天的任務、地點與值勤人員"),
+    line("/明日任務（/tomorrow）", "明天的任務與值勤人員"),
+    line("/本週任務（/week）", "今天到本週日的任務"),
+    line("/下週任務（/nextWeek）", "下週一到週日的任務與名額"),
+    line("/未來5天任務（/next5）", "從今天起 5 天的任務；天數可改 1～" + NEXT_DAYS_MAX + "，例如 /未來3天"),
+    line("/有名額任務（/open）", "未來 " + LIST_DAYS + " 天尚有名額的任務"),
+    note("「週」「周」都可以；舊的指令（例如 /今日班表、/有名額班次）也照樣可用。"),
     note("只有管理員輸入才會回覆。/待辦、/查志工 請私訊機器人使用。"),
   ]));
+}
+
+/** R46: /未來N天任務 with N outside 1～NEXT_DAYS_MAX */
+export function nextDaysLimitMessage(settings: SiteSettings, quick?: Array<[string, string]>): Flex {
+  return noticeMessage("未來幾天的任務", "一次最多查 " + NEXT_DAYS_MAX + " 天，請輸入 1～" + NEXT_DAYS_MAX + " 天，例如 /未來5天任務。" +
+    "要看更久以後，可以輸入 /有名額任務（未來 " + LIST_DAYS + " 天尚有名額的任務）或到網站查看。", settings, quick);
 }
 
 /** Answer to anyone who is not an active volunteer or admin of this unit. R45 (D-086): a welcome, not a refusal. */
@@ -445,7 +483,7 @@ function noticeMessage(title: string, message: string, settings: SiteSettings, q
 export type Todo = {
   pendingApplications: number; pendingAttendance: number; waitlistShifts: number; waitlistWithRoom: number;
   /** super admin only */
-  newIssues?: number; backup?: { at: string | null; ok: boolean | null; attention: boolean };
+  newIssues?: number; backup?: { at: string | null; ok: boolean | null; attention: boolean; driveShare?: number | null };
 };
 export function todoMessage(todo: Todo, settings: SiteSettings, site: string, quick: Array<[string, string]>): Flex {
   const color = colorOf(settings);
@@ -468,6 +506,8 @@ export function todoMessage(todo: Todo, settings: SiteSettings, site: string, qu
     const b = todo.backup;
     const backupText = !b || !b.at ? "還沒有執行過自動備份" : "上次自動備份 " + dateTime(b.at) + (b.ok === false ? " 失敗" : " 成功");
     body.push(span(backupText, { color: b?.attention ? AMBER : GREY, size: "xs" }));
+    // R46 (D-088): the Drive is nearly full (photos and backups stop when it is full)
+    if (b?.driveShare != null && b.driveShare >= DRIVE_WARN_SHARE) body.push(span("雲端硬碟已用 " + Math.floor(b.driveShare * 100) + "%，請清理空間", { color: AMBER, size: "xs" }));
     // R38: 系統紀錄與備份 is at the bottom of 資料報表 (R24), not in 系統設定 (where 問題回報 is)
     if (b?.attention) body.push(span("備份需要處理，請到「" + n.reports + " → 系統紀錄與備份」查看。", { color: AMBER, size: "xs" }));
     links.push([n.system, site + "/#system"]);
@@ -534,7 +574,8 @@ async function todoFor(ctx: FirestoreContext, superAdmin: boolean): Promise<Todo
     // same rule as the problem report list: anything not marked done is new
     todo.newIssues = (issues ?? []).filter((doc) => fromFields(doc.fields).status !== "done").length;
     const values = fromFields(backup?.fields);
-    todo.backup = { at: typeof values.autoAt === "string" ? values.autoAt : null, ok: typeof values.autoOk === "boolean" ? values.autoOk : null, attention: needsAttention(values, Date.now()) };
+    todo.backup = { at: typeof values.autoAt === "string" ? values.autoAt : null, ok: typeof values.autoOk === "boolean" ? values.autoOk : null, attention: needsAttention(values, Date.now()),
+      driveShare: driveSpaceOf(values)?.share ?? null };
   }
   return todo;
 }
@@ -584,24 +625,62 @@ async function memberOf(ctx: FirestoreContext, sub: string): Promise<Member> {
  * (one-to-one chat), a renamed 我的班表／任務清單／上傳照片 tab name (with or without "/") is understood as well (R38). */
 export function parseCommand(raw: string, settings?: SiteSettings): { cmd: CommandKey; arg: string } | null {
   const value = raw.replace(/　/g, " ").trim();
+  // the name or number after /查志工 is kept as typed (R46: a volunteer named 周… must still be found)
   const lookup = value.match(/^(\/查志工|\/查)(?:\s+([\s\S]*))?$/);
   if (lookup) return { cmd: "lookup", arg: (lookup[2] ?? "").trim().slice(0, 30) };
-  const lower = value.toLowerCase();
+  const lower = sameWeek(value).toLowerCase();
   for (const [key, words] of Object.entries(COMMANDS) as Array<[CommandKey, string[]]>) {
-    if (key !== "lookup" && words.some((word) => word.toLowerCase() === lower)) return { cmd: key, arg: "" };
+    if (key !== "lookup" && words.some((word) => sameWeek(word).toLowerCase() === lower)) return { cmd: key, arg: "" };
   }
+  const days = nextDaysOf(lower);
+  if (days !== null) return { cmd: "nextDays", arg: String(days) };
   if (settings) {
     const names = namesOf(settings);
     for (const [tab, cmd] of NAMED_COMMANDS) {
-      const name = names[tab].toLowerCase();
+      const name = sameWeek(names[tab]).toLowerCase();
       if (lower === name || lower === "/" + name) return { cmd, arg: "" };
     }
   }
   return null;
 }
 
-/** 今日／明日／本週／下週班表 and 有名額班次 (group, or an admin in one-to-one chat). */
-async function scheduleReply(env: Env, ctx: FirestoreContext, token: string, cmd: CommandKey, settings: SiteSettings, site: string, quick?: Array<[string, string]>): Promise<string> {
+/** R46: 周 and 週 are the same word in commands (input methods offer either). */
+function sameWeek(text: string): string {
+  return text.replace(/周/g, "週");
+}
+const CHINESE_NUMBERS: Record<string, number> = {
+  一: 1, 二: 2, 兩: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10, 十一: 11, 十二: 12,
+};
+/**
+ * R46: /未來N天任務, /未來N天, /近N天任務, /近N天, /nextN → N (any whole number; the reply says when it is not 1～12).
+ * N may be typed with full-width digits or as 一～十二. null when the text is not one of these.
+ */
+export function nextDaysOf(lower: string): number | null {
+  const match = lower.match(/^\/(?:未來|近)\s*([0-9０-９]{1,3}|[一二兩三四五六七八九十]{1,2})\s*天(?:任務)?$/) ?? lower.match(/^\/next\s*([0-9]{1,3})$/);
+  if (!match) return null;
+  const word = match[1].replace(/[０-９]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xfee0));
+  if (/^[0-9]+$/.test(word)) return Number(word);
+  return CHINESE_NUMBERS[word] ?? 99; // e.g. 二十: more than the limit, so the reply explains it
+}
+
+/**
+ * R46 (D-087): the days a schedule command covers, [from, to) in Taiwan days, its card title and what an empty card says.
+ * /本週任務 starts today (the days already gone this week are left out); /未來N天任務 is today and the next N-1 days.
+ */
+export function scheduleRange(cmd: "today" | "tomorrow" | "thisWeek" | "nextWeek" | "nextDays", nowMs: number, days = 5): { from: number; to: number; label: string; empty: string } {
+  switch (cmd) {
+    case "today": return { from: dayStart(nowMs, 0), to: dayStart(nowMs, 1), label: "今日任務", empty: "今日沒有安排任務。" };
+    case "tomorrow": return { from: dayStart(nowMs, 1), to: dayStart(nowMs, 2), label: "明日任務", empty: "明日沒有安排任務。" };
+    case "thisWeek": return { from: Math.max(dayStart(nowMs, 0), weekStart(nowMs, 0)), to: weekStart(nowMs, 1), label: "本週任務",
+      empty: "本週接下來沒有安排任務。可以輸入 /下週任務 或 /未來5天任務 看接下來的安排。" };
+    case "nextWeek": return { from: weekStart(nowMs, 1), to: weekStart(nowMs, 2), label: "下週任務", empty: "下週沒有安排任務。" };
+    case "nextDays": return { from: dayStart(nowMs, 0), to: dayStart(nowMs, days), label: "未來" + days + "天任務",
+      empty: "未來 " + days + " 天沒有安排任務。可以輸入 /有名額任務 看未來 " + LIST_DAYS + " 天尚有名額的任務。" };
+  }
+}
+
+/** 今日／明日／本週／下週任務, 未來N天任務 and 有名額任務 (group, or an admin in one-to-one chat). */
+async function scheduleReply(env: Env, ctx: FirestoreContext, token: string, cmd: CommandKey, arg: string, settings: SiteSettings, site: string, quick?: Array<[string, string]>): Promise<string> {
   const nowMs = Date.now();
   let message: Flex;
   let done = "week_sent";
@@ -612,20 +691,29 @@ async function scheduleReply(env: Env, ctx: FirestoreContext, token: string, cmd
     message = openMessage(openShifts(await volunteerShiftItems(ctx, null), nowMs), settings, site);
     done = "open_sent";
   } else if (cmd === "today" || cmd === "tomorrow") {
-    const from = dayStart(nowMs, cmd === "tomorrow" ? 1 : 0);
-    message = dayMessage(await shiftsForLine(ctx, from, from + DAY_MS), from, cmd === "tomorrow" ? "明日班表" : "今日班表", settings, site);
+    const { from, to, label } = scheduleRange(cmd, nowMs);
+    message = dayMessage(await shiftsForLine(ctx, from, to), from, label, settings, site);
     done = "day_sent";
+  } else if (cmd === "nextDays" && !(Number.isInteger(Number(arg)) && Number(arg) >= 1 && Number(arg) <= NEXT_DAYS_MAX)) {
+    message = nextDaysLimitMessage(settings);
+    done = "days_limit";
   } else {
-    const from = weekStart(nowMs, cmd === "nextWeek" ? 1 : 0);
-    message = weekMessage(await shiftsForLine(ctx, from, from + 7 * DAY_MS), from, cmd === "nextWeek" ? "下週班表" : "本週班表", settings, site);
+    const { from, to, label, empty } = scheduleRange(cmd === "nextDays" ? "nextDays" : cmd === "nextWeek" ? "nextWeek" : "thisWeek", nowMs, Number(arg));
+    message = weekMessage(await shiftsForLine(ctx, from, to), from, label, settings, site, to, empty);
+    if (cmd === "nextDays") done = "days_sent";
   }
   if (quick) message.quickReply = flex("x", {}, quick).quickReply;
   return send(env, token, message, done);
 }
 
-/** Handles one event; returns what was done (for the status record and the tests), never throws. */
-export async function handleEvent(env: Env, ctx: FirestoreContext, event: LineEvent, site: string): Promise<string> {
+/**
+ * Handles one event; returns what was done (for the status record and the tests), never throws. R46 (D-088): `database`
+ * may be a function that connects only when called, so group chat that is not a command never touches Firestore, KV or
+ * Google (the bot gets every message of the group).
+ */
+export async function handleEvent(env: Env, database: FirestoreContext | (() => Promise<FirestoreContext>), event: LineEvent, site: string): Promise<string> {
   const quotaBefore = firestoreQuotaHits();
+  const connect = typeof database === "function" ? database : () => Promise.resolve(database);
   try {
     if (event.mode && event.mode !== "active") return "standby";
     const source = event.source ?? {};
@@ -633,6 +721,7 @@ export async function handleEvent(env: Env, ctx: FirestoreContext, event: LineEv
     const token = event.replyToken ?? "";
     // the bot left a group, or was removed: remember it when it was the bound group
     if (event.type === "leave" && source.type === "group") {
+      const ctx = await connect();
       const doc = await getDocument(ctx, LINE_PATH);
       if (fromFields(doc.fields).groupId === source.groupId) {
         await commit(ctx, [{ update: { name: docName(ctx, LINE_PATH), fields: toFields({ groupStatus: "left", groupLeftAt: new Date() }) }, updateMask: { fieldPaths: ["groupStatus", "groupLeftAt"] } }]);
@@ -643,9 +732,11 @@ export async function handleEvent(env: Env, ctx: FirestoreContext, event: LineEv
     const isMessage = event.type === "message" && event.message?.type === "text";
     if (source.type === "group") {
       if (!isMessage || !GROUP_ID.test(source.groupId ?? "") || !USER_ID.test(userId) || !token) return "ignored";
-      const cmd = parseCommand(event.message?.text ?? "")?.cmd;
+      const parsed = parseCommand(event.message?.text ?? "");
+      const cmd = parsed?.cmd;
       // /待辦, /查志工 and the personal commands are never answered in a group
       if (!cmd || !GROUP_COMMANDS.includes(cmd)) return "ignored";
+      const ctx = await connect();
       const [member, doc, settings] = await Promise.all([memberOf(ctx, userId), getDocument(ctx, LINE_PATH), publicSettings(env, false)]);
       if (!member.admin) return "ignored";
       const bound = fromFields(doc.fields);
@@ -666,11 +757,12 @@ export async function handleEvent(env: Env, ctx: FirestoreContext, event: LineEv
         return "bound";
       }
       if (boundGroup !== source.groupId || bound.groupStatus === "left") return "ignored";
-      return scheduleReply(env, ctx, token, cmd, settings, site);
+      return scheduleReply(env, ctx, token, cmd, parsed!.arg, settings, site);
     }
     if (source.type === "user") {
       if (!USER_ID.test(userId) || !token) return "ignored";
       if (!(event.type === "follow" || isMessage)) return "ignored";
+      const ctx = await connect();
       const [member, settings] = await Promise.all([memberOf(ctx, userId), publicSettings(env, false)]);
       if (!member.volunteer && !member.admin) return send(env, token, outsiderMessage(settings), "outsider");
       const parsed = isMessage ? parseCommand(event.message?.text ?? "", settings) : null;
@@ -680,7 +772,7 @@ export async function handleEvent(env: Env, ctx: FirestoreContext, event: LineEv
         case "mine": return send(env, token, myMessage(await myShiftsForLine(ctx, userId), member.name, settings, site, quick), "mine_sent");
         case "shifts": return send(env, token, shiftsMessage(signupShifts(await volunteerShiftItems(ctx, userId), Date.now()), settings, site, quick), "shifts_sent");
         case "hours": return send(env, token, hoursMessage(await serviceRecords(ctx, userId), member.name, settings, site, quick), "hours_sent");
-        case "news": return send(env, token, newsMessage(await announcementsForLine(ctx, NEWS_MAX), settings, site, quick), "news_sent");
+        case "news": return send(env, token, newsMessage(await announcementsForLine(env, ctx, NEWS_MAX), settings, site, quick), "news_sent");
         case "photo": return send(env, token, photoMessage(member.code, settings, site, quick), "photo_sent");
         default: break;
       }
@@ -690,7 +782,7 @@ export async function handleEvent(env: Env, ctx: FirestoreContext, event: LineEv
         const { found, detail } = await lookupFor(ctx, parsed!.arg);
         return send(env, token, lookupMessage(parsed!.arg, found, detail, settings, site, quick), "lookup_sent");
       }
-      if (member.admin && cmd && SCHEDULE_COMMANDS.includes(cmd)) return scheduleReply(env, ctx, token, cmd, settings, site, quick);
+      if (member.admin && cmd && SCHEDULE_COMMANDS.includes(cmd)) return scheduleReply(env, ctx, token, cmd, parsed!.arg, settings, site, quick);
       return send(env, token, helpMessage(settings, site, member.admin), "help");
     }
     return "ignored"; // multi-person chats ("room") and other event types
@@ -711,14 +803,19 @@ export async function handleEvent(env: Env, ctx: FirestoreContext, event: LineEv
 
 const NO_REPLY = new Set(["ignored", "standby", "group_left", "reply_failed", "error"]);
 async function handleEvents(env: Env, events: LineEvent[], site: string): Promise<string[]> {
-  const ctx = await getFirestoreContext(env);
+  // R46 (D-088): connect to Firestore only when an event needs it (one connection for all the events of this delivery)
+  let connecting: Promise<FirestoreContext> | null = null;
+  const connect = () => (connecting ??= getFirestoreContext(env));
   const results: string[] = [];
-  for (const event of events.slice(0, 20)) results.push(await handleEvent(env, ctx, event, site));
+  for (const event of events.slice(0, 20)) results.push(await handleEvent(env, connect, event, site));
   const replied = results.filter((r) => !NO_REPLY.has(r)).length;
   const failed = results.filter((r) => r === "reply_failed" || r === "error").length;
   if (replied || failed) {
     const fields: Record<string, Date | boolean> = failed ? { lastEventAt: new Date(), lastReplyOk: false } : { lastEventAt: new Date(), lastReplyOk: true, lastReplyAt: new Date() };
-    try { await commit(ctx, [{ update: { name: docName(ctx, LINE_PATH), fields: toFields(fields) }, updateMask: { fieldPaths: Object.keys(fields) } }]); } catch { /* status only */ }
+    try {
+      const ctx = await connect();
+      await commit(ctx, [{ update: { name: docName(ctx, LINE_PATH), fields: toFields(fields) }, updateMask: { fieldPaths: Object.keys(fields) } }]);
+    } catch { /* status only */ }
   }
   return results;
 }
