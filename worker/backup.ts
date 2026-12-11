@@ -110,7 +110,9 @@ export const ACTION_LABELS: Record<string, string> = {
   issue_report_status: "變更問題回報狀態",
   issue_report_delete: "刪除問題回報",
   drive_connect: "連線 Google 雲端硬碟",
-  sheets_sync: "同步報表試算表",
+  // R47 (D-089): 「同步到 Google 試算表」 is now 「匯出到雲端硬碟 → 匯出資料報表」 (the code stays)
+  sheets_sync: "匯出資料報表",
+  duty_record_export: "匯出志工執勤紀錄表",
   site_settings_update: "修改網站設定",
   privacy_notice_update: "修改個資告知",
   system_log_sync: "同步系統紀錄試算表",
@@ -650,7 +652,8 @@ function targetText(target: string, targetSub: string, people: People, names: Ma
     case "invites": return "邀請連結" + (targetName ? "（" + targetName + "）" : "");
     case "system": return id === "siteSettings" ? "網站設定" : id === "backupStatus" ? "系統紀錄與備份"
       : id === "serviceImport" ? "補登服務紀錄" + (targetName ? "（" + targetName + "）" : "") : target;
-    case "systemIntegrations": return id === "googleDrive" ? "雲端硬碟連線" : id === "googleSheetsExport" ? "報表試算表" : id === "lineMessaging" ? "LINE 機器人" : target;
+    case "systemIntegrations": return id === "googleDrive" ? "雲端硬碟連線" : id === "googleSheetsExport" ? "報表試算表" : id === "lineMessaging" ? "LINE 機器人"
+      : id === "dutyRecordFiles" ? "志工執勤紀錄表" + (targetName ? "：" + targetName : "") : target;
     default: return target;
   }
 }

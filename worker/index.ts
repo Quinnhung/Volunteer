@@ -8,6 +8,7 @@ import { handleRosterRequest } from "./roster";
 import { handleAnnouncementRequest } from "./announcements";
 import { handleIssueRequest } from "./issues";
 import { handleSheetsRequest } from "./sheets";
+import { handleDutyRecordRequest } from "./dutyRecord";
 import { handleBackupRequest, runAutoBackupStep } from "./backup";
 import { handleBackfillRequest } from "./backfill";
 import { handleArchiveRequest } from "./archive";
@@ -548,6 +549,9 @@ async function route(request: Request, env: Env, url: URL, exec?: ScheduledConte
     if (backupResponse) return backupResponse;
   }
   if (url.pathname.startsWith("/api/admin/reports/")) {
+    // R47 (D-089): 志工月／年執勤紀錄表
+    const dutyResponse = await handleDutyRecordRequest(request, env, url);
+    if (dutyResponse) return dutyResponse;
     const sheetsResponse = await handleSheetsRequest(request, env, url);
     if (sheetsResponse) return sheetsResponse;
   }

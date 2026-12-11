@@ -102,7 +102,7 @@
 | 登記與出勤 | registration_assign、registration_assign_over（超額代排，只限超級管理員；記錄超額幾人）、registration_promote、registration_admin_cancel、registration_start_change、attendance_mark |
 | 公告 | announcement_create、announcement_update、announcement_delete |
 | 問題回報 | issue_report_status、issue_report_delete |
-| 外部服務 | drive_connect、sheets_sync |
+| 外部服務 | drive_connect、sheets_sync（匯出資料報表）、duty_record_export（匯出志工執勤紀錄表，R47） |
 | 系統紀錄與備份 | system_log_sync、backup_manual（自動備份不寫 auditLogs，結果記在 system/backupStatus） |
 | LINE 機器人 | line_group_bind（操作人為在群組傳指令的超級管理員）、line_group_unbind |
 | 照片與影片 | photo_delete（記錄檔名與活動日期，因為上傳紀錄已刪除） |

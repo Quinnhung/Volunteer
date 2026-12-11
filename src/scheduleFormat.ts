@@ -236,8 +236,12 @@ export const ERROR_TEXT: Record<string, string> = {
   RESTORE_REJECTED: "資料庫不接受這批資料（備份檔可能被修改過），已停止",
   RESTORE_INTERNAL_ERROR: "補回時發生錯誤，請稍後再按一次（已補回的不會重複）",
   BACKUP_TOO_LARGE: "資料量超過分批備份的上限（或排程時間內讀不完），請聯絡開發者",
-  SYNC_JOB_INVALID: "同步已逾時或中斷，請重新同步",
-  TOO_MANY_STEPS: "同步步驟太多而停止，請聯絡開發者",
+  SYNC_JOB_INVALID: "已逾時或中斷，請再按一次重新開始",
+  TOO_MANY_STEPS: "步驟太多而停止，請聯絡開發者",
+  // R47 (D-089): 志工執勤紀錄表
+  DUTY_PERIOD_INVALID: "只能匯出今年已經到的月份，或還沒年度封存的去年",
+  DUTY_TOO_LARGE: "這段期間的紀錄太多，請改匯出月執勤紀錄表",
+  DUTY_EXPORT_FAILED: "匯出時發生錯誤，請稍後再試",
   // R39
   TASK_YEAR_MIXED: "同一個任務的班次要在同一個年度（依開始時間，1 月 1 日到 12 月 31 日）。跨年的活動請分成兩個任務。",
   BACKFILL_DISABLED: "補登服務紀錄目前關閉，請超級管理員到「{tab:system}」開啟",

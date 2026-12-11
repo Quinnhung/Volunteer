@@ -32,7 +32,7 @@ Cloudflare Worker  volunteer-flow-sync
 | 登入 | LINE Login v2.1 / OpenID Connect | `worker/index.ts`、`worker/session.ts` |
 | 資料庫 | Firebase Cloud Firestore（REST，不用 firebase-admin） | `worker/firestore.ts`、`worker/gcp.ts`、`worker/google-auth.ts` |
 | 照片 | Google Drive API v3，Resumable Upload | `worker/drive.ts`、`worker/photos.ts` |
-| 報表 | Google Sheets API | `worker/sheets.ts` |
+| 報表 | Google Sheets API | `worker/sheets.ts`、`worker/dutyRecord.ts`（志工執勤紀錄表，R47） |
 | 系統紀錄與備份 | Google Drive API、Google Sheets API、Cloudflare Cron Triggers（每週日 03:00～03:58 每 2 分鐘，R37）、Workers KV 暫存片段 | `worker/backup.ts`、`worker/batchJobs.ts` |
 | LINE 機器人 | LINE Messaging API（webhook＋Reply API）、Flex Message | `worker/line-bot.ts` |
 | 靜態安全標頭 | Cloudflare `_headers` | `public/_headers` |
@@ -54,6 +54,7 @@ Cloudflare Worker  volunteer-flow-sync
 | `rateLimit.ts` | 不用登入的入口（問題回報、檢查邀請連結）在記憶體的大約次數限制（R36，D-077） |
 | `drive.ts`、`photos.ts` | 雲端硬碟連線、照片上傳（先建日期資料夾）、清單（日期摘要＋點開才讀那一天，R35）、誤傳刪除；R46 起讀雲端硬碟空間（`driveSpace`，about.get，`drive.file` 權限即可） |
 | `sheets.ts` | 資料報表試算表同步（R37 起分批：start、step）、試算表共用的建立分頁／寫表頭／附加列 |
+| `dutyRecord.ts` | 志工月／年執勤紀錄表（R47，D-089）：分批讀值勤出席（start、step），算好每格的時數、人次與交通誤餐費，每一份表一個試算表（重畫「執勤紀錄表」分頁、版面與框線） |
 | `line-bot.ts` | LINE 機器人 webhook、指令解析（中文與英文別名；R38 起改過的分頁名稱也可以）、群組綁定、Flex Message 卡片（R38 起標題與按鈕用網站設定的功能表名稱，`tabNameIn`）、管理員 /待辦 與 /查志工、超級管理員狀態面板（R26、R28）；R46 起群組指令用「任務」、「周」視同「週」、`/未來N天任務`（`scheduleRange`），群組裡不是指令的訊息在連線 Firestore 之前就略過；查詢沿用 `scheduling.ts`、`announcements.ts`、`backup.ts` 的同一套計算 |
 | `backup.ts` | 系統紀錄試算表、JSON 備份（手動與每週排程；R24，R37 起全部分批） |
 | `restore.ts` | 從備份補回資料（R44，D-085）：`POST /api/admin/restore/batch`（超級管理員）收一批文件，檢查類別、ID 與 Firestore 值，批次讀取後比對（相同／不同／缺少），補回模式只寫缺少的（exists:false），順帶刪除 `photoStats/summary`、必要時 `system/rosterIndex`，清 KV 暫存，寫操作紀錄 |
@@ -75,6 +76,7 @@ Cloudflare Worker  volunteer-flow-sync
 - **讀取量**（R36，D-077）：我的班表先讀還沒結束的班次，再只讀自己在這些班次的登記；任務管理預設不讀已封存任務；志工名冊的出席／時數暫存在 KV 10 分鐘；Firestore 每日額度用完時 `index.ts` 把該請求的 5xx 改成 503 `DB_QUOTA_EXCEEDED`（`firestore.ts` 記錄 429／RESOURCE_EXHAUSTED 的次數，請求前後比較）。
 - **分批工作**（R37，D-078）：網頁呼叫 `…/start` 取得工作代號，再一直呼叫 `…/step`（`src/steps.ts`：遇到 `BUSY_TRY_AGAIN`、`BACKUP_TEMP_MISSING`、`ARCHIVE_TEMP_MISSING` 稍等再問，最多 3 次）直到回答 done。每一步讀 `batchJobs` 的進度、用 `runQueryPage`（欄位＋`__name__` 排序與游標）讀一頁、寫出結果，再以 updateTime 為前置條件存回進度；同時送出的另一步回 409。
 - **報表**：管理員按同步，Worker 分批讀取（60 個班次與它們的登記、500 筆照片上傳），用同一個 Drive 授權附加到「報表」資料夾裡的試算表（`values.append`），最後寫志工名冊與服務時數。
+- **志工執勤紀錄表**（R47）：管理員選期間與選項，Worker 每一步讀 60 個值勤班次與它們標「出席」的登記，存在 `batchJobs/dutyRecord`；讀完後算好整張表（不用公式），一次 `batchUpdate` 在該表的試算表新增「執勤紀錄表」分頁、刪掉舊的、寫入數值與格式（字型 Noto Sans TC、合併儲存格、框線、凍結前 3 列）。一份表一個檔案，檔案編號記在 `systemIntegrations/dutyRecordFiles`。
 - **備份**（R24，R37 分批）：每一步讀最多 2 頁（500 筆一頁），把檔案中間那一段文字存在 KV（2 小時）；最後一步依序接起來（不解析）上傳成一個 JSON 檔到「系統紀錄與備份」資料夾。自動備份由 Cloudflare 每週日 03:00～03:58（台灣時間）每 2 分鐘呼叫 `scheduled`（`runAutoBackupStep`）一次，每次一步；手動備份由網頁呼叫 step 與 finish。系統紀錄試算表同樣分批附加。雲端硬碟主資料夾底下有「照片」「報表」「系統紀錄與備份」三個子資料夾（D-063），R40 起第一次年度封存時再建「年度封存」。
 - **從備份補回**（R44，D-085）：網頁（`src/RestorePanel.tsx`、`src/restore.ts`）在瀏覽器讀取超級管理員選的備份檔（檢查格式、版本、最後的筆數），每類資料分批（200 筆或 400 KB）送到 `restore.ts`；先「檢查」（不寫入）再「補回」勾選的類別。伺服器不存檔案、不經過 KV，請求內容上限 2 MiB（`body.ts`）。
 - **年度封存**（R40，D-081）：第一段每一步讀那一年的一部分（班次依 startAt 範圍每頁 300 筆、任務批次讀取、跨年檢查用 taskId IN、登記用 shiftId IN、照片上傳依 date 範圍、操作紀錄依 createdAt 範圍），原始文件存成 KV 片段（8 小時），出席明細與待處理清單存在工作進度裡；有待處理事項就停下。之後一步把片段接成 JSON 上傳、一步建立試算表、一步寫服務紀錄與志工時數。確認後：先寫 `archiveYears/{年}`，每步 100 位志工合併到 `serviceHistory/{sub}`（同一年整年取代），再依登記、照片上傳、照片摘要、操作紀錄、班次、任務的順序每步刪除最多 450 筆，最後刪除 `photoStats/summary` 讓照片摘要重建。第二段不會過期，額度用完隔天繼續。
