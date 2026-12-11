@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { errorText, getJson } from "./scheduleFormat";
+import { clockText, forgetThumbs, thumbsFor, type ThumbRecord } from "./thumbs";
 
 // R15 (2026-12-04): upload lists with search and filters. R29: grouped by activity date (count and size, the Drive
 // folder for admins), each group can be folded; a wrong upload can be deleted (own files within 24 hours, admins any
@@ -9,6 +10,10 @@ import { errorText, getJson } from "./scheduleFormat";
 // and after an upload the dates that got new files open). Reading every upload record each time would use up the
 // free database reads once photos add up. The photo/video choice and the search work on the dates that are open;
 // admins can pick one uploader.
+// R48 (2026-12-11, D-090): "我上傳的檔案" is a grid of the photos' thumbnails kept on this phone (src/thumbs.ts; an
+// icon where there is none: videos, other devices, over 7 days). File names moved to the enlarged view, which also
+// has the delete button (not on the grid, against mistaken taps). The admins' list of everyone's uploads is unchanged
+// (no thumbnails: admins open the Drive folder).
 export type UploadItem = {
   id: string; fileName: string; originalFileName: string; kind: string; sizeBytes: number; date: string; uploadedAt: string | null;
   uploaderName?: string; uploaderCode?: string; fileUrl?: string | null;
@@ -43,8 +48,17 @@ export function datesToOpen(days: DaySummary[], open: Set<string>, before: Map<s
   return next;
 }
 
-type Props = { admin: boolean; refreshKey: number; onLoaded?: (data: UploadListResponse) => void; csrfToken?: string; onDeleted?: () => void };
-export default function UploadList({ admin, refreshKey, onLoaded, csrfToken, onDeleted }: Props) {
+/** R48: photo or video icon for a grid cell or picture without a thumbnail */
+export function FileIcon({ kind }: { kind: string }) {
+  return kind === "video" ? (
+    <svg className="file-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="6" width="13" height="12" rx="2" /><path d="M16 10.5 21 7.5v9l-5-3z" /></svg>
+  ) : (
+    <svg className="file-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="5" width="18" height="14" rx="2" /><circle cx="9" cy="10" r="1.8" /><path d="m4 18 5.5-5.5 3.5 3.5 2.5-2.5L20 18" /></svg>
+  );
+}
+
+type Props = { admin: boolean; refreshKey: number; onLoaded?: (data: UploadListResponse) => void; csrfToken?: string; onDeleted?: () => void; thumbVersion?: number };
+export default function UploadList({ admin, refreshKey, onLoaded, csrfToken, onDeleted, thumbVersion = 0 }: Props) {
   const [search, setSearch] = useState("");
   const [kind, setKind] = useState("");
   const [uploader, setUploader] = useState("");
@@ -57,6 +71,10 @@ export default function UploadList({ admin, refreshKey, onLoaded, csrfToken, onD
   const [deleting, setDeleting] = useState("");
   const [deleteError, setDeleteError] = useState("");
   const [reload, setReload] = useState(0);
+  // R48: the thumbnails kept on this phone for the files of the open dates (own list only), and the enlarged file
+  const [thumbs, setThumbs] = useState<Map<string, ThumbRecord>>(new Map());
+  const [viewing, setViewing] = useState<UploadItem | null>(null);
+  const closeViewer = useCallback(() => setViewing(null), []);
   const loaded = useRef(onLoaded);
   loaded.current = onLoaded;
   const openRef = useRef(open);
@@ -108,6 +126,15 @@ export default function UploadList({ admin, refreshKey, onLoaded, csrfToken, onD
     setOpen(old => { const next = new Set(old); if (opening) next.add(date); else next.delete(date); return next; });
     if (opening && !days[date]?.items && !days[date]?.loading) loadDay(date);
   }
+  // R48: thumbnails are read from this phone for the files that are listed (nothing is asked from the server)
+  const loadedIds = useMemo(() => admin ? "" : Object.values(days).flatMap(day => day.items ?? []).filter(item => item.kind !== "video").map(item => item.id).sort().join("|"), [admin, days]);
+  useEffect(() => {
+    if (admin) return;
+    let live = true;
+    void thumbsFor(loadedIds ? loadedIds.split("|") : []).then(found => { if (live) setThumbs(found); });
+    return () => { live = false; };
+  }, [admin, loadedIds, thumbVersion]);
+
   async function remove(item: UploadItem) {
     if (!csrfToken) return;
     if (!window.confirm("確定刪除「" + item.fileName + "」？\n檔案會移到雲端硬碟的垃圾桶（超級管理員 30 天內可以還原）。")) return;
@@ -115,6 +142,9 @@ export default function UploadList({ admin, refreshKey, onLoaded, csrfToken, onD
     try {
       const res = await fetch("/api/photos/files/" + encodeURIComponent(item.id), { method: "DELETE", credentials: "same-origin", headers: { "X-CSRF-Token": csrfToken } });
       if (!res.ok) throw new Error((await res.json().catch(() => ({})) as { error?: string }).error ?? "REQUEST_FAILED");
+      // R48: its pictures on this phone go too
+      await forgetThumbs([item.id]);
+      setViewing(current => current?.id === item.id ? null : current);
       // the page refreshes both lists through refreshKey; on its own the list reads itself again
       if (onDeleted) onDeleted(); else setReload(n => n + 1);
     } catch (caught) {
@@ -229,16 +259,17 @@ export default function UploadList({ admin, refreshKey, onLoaded, csrfToken, onD
                   <div className="upload-group" key={day.date}>
                     {head(day)}
                     {open.has(day.date) ? body(day, items => (
-                      <div className="record-list">
-                        {items.map(item => (
-                          <div className="record-row" key={item.id}>
-                            <span className="record-main">
-                              <strong className="file-name">{item.fileName}</strong>
-                              <span className="hint">{item.kind === "video" ? "影片" : "照片"}・{mb(item.sizeBytes)}・{when(item.uploadedAt)} 上傳{item.canDelete && item.deleteUntil ? "・" + when(item.deleteUntil) + " 前可刪除" : ""}</span>
-                            </span>
-                            {deleteButton(item)}
-                          </div>
-                        ))}
+                      <div className="thumb-grid">
+                        {items.map(item => {
+                          const kept = thumbs.get(item.id);
+                          return (
+                            <button className={"thumb-cell" + (kept ? "" : " thumb-cell-icon")} type="button" key={item.id} onClick={() => setViewing(item)}
+                              aria-label={item.fileName + "，" + when(item.uploadedAt) + " 上傳" + (item.kind === "video" ? "（影片）" : "")}>
+                              {kept ? <img src={kept.thumb} alt="" loading="lazy" decoding="async" /> : <FileIcon kind={item.kind} />}
+                              <span className="thumb-time">{clockText(item.uploadedAt)}</span>
+                            </button>
+                          );
+                        })}
                       </div>
                     )) : null}
                   </div>
@@ -252,6 +283,42 @@ export default function UploadList({ admin, refreshKey, onLoaded, csrfToken, onD
           ) : null}
         </>
       )}
+      {viewing ? <PhotoViewer item={viewing} picture={thumbs.get(viewing.id)?.large ?? null} code={data?.uploaderCode ?? ""}
+        deleteButton={deleteButton(viewing)} onClose={closeViewer} /> : null}
+    </div>
+  );
+}
+
+/** R48: the enlarged picture (from this phone) with the file's details; the delete button lives only here */
+function PhotoViewer({ item, picture, code, deleteButton, onClose }: { item: UploadItem; picture: string | null; code: string; deleteButton: ReactNode; onClose: () => void }) {
+  const closeRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
+    closeRef.current?.focus();
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("keydown", onKey); before?.focus?.(); };
+  }, [onClose]);
+  return (
+    <div className="photo-viewer-backdrop" onClick={onClose}>
+      <div className="photo-viewer" role="dialog" aria-modal="true" aria-label={item.fileName} onClick={event => event.stopPropagation()}>
+        <div className="photo-viewer-picture">
+          {picture ? <img src={picture} alt={item.fileName} /> : (
+            <div className="photo-viewer-none"><FileIcon kind={item.kind} /><span className="hint">{item.kind === "video" ? "影片不顯示預覽" : "這台裝置沒有這張照片的預覽（在別的裝置上傳、超過 7 天，或這個瀏覽器無法製作）"}</span></div>
+          )}
+        </div>
+        <dl className="facts photo-viewer-facts">
+          <div><dt>檔名</dt><dd className="file-name">{item.fileName}</dd></div>
+          <div><dt>上傳時間</dt><dd>{when(item.uploadedAt)}</dd></div>
+          <div><dt>大小</dt><dd>{item.kind === "video" ? "影片" : "照片"}・{mb(item.sizeBytes)}</dd></div>
+          {code ? <div><dt>識別碼</dt><dd>{code}</dd></div> : null}
+          {item.canDelete && item.deleteUntil ? <div><dt>可刪除</dt><dd>{when(item.deleteUntil)} 前</dd></div> : null}
+        </dl>
+        <div className="actions">
+          {deleteButton}
+          <button className="btn" type="button" ref={closeRef} onClick={onClose}>關閉</button>
+        </div>
+      </div>
     </div>
   );
 }

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChangeEvent, DragEvent } from "react";
 import { StatusChip } from "./Feedback";
-import UploadList from "./UploadList";
+import UploadList, { FileIcon } from "./UploadList";
 import type { UploadListResponse } from "./UploadList";
 import { errorText } from "./scheduleFormat";
+import { createThumbQueue, keepThumbs, pruneThumbs, type Thumbs } from "./thumbs";
 
 // R14 (2026-12-04): photo / video upload for approved volunteers and all admins (moved from the super-admin Drive panel).
 // Files go to the super admin's Drive in date folders; the server adds the uploader's code to each file name.
@@ -13,7 +14,11 @@ import { errorText } from "./scheduleFormat";
 // the date folder is made first, then up to 3 files upload at the same time (at most 1 video); one progress card for
 // the whole batch with the file list folded away; the screen is kept on while uploading (where the browser allows);
 // paused files continue by themselves when the page is shown again.
-type PhotoTask = { file: File; name: string; key: string; date: string; id?: string; sent: number; state: string; error?: string };
+// R48 (2026-12-11, D-090): after the files are chosen the browser makes a small thumbnail of each photo, one at a time
+// and apart from the uploads (which do not wait for it). The progress list shows it; once the upload has finished
+// it is kept on this phone for 7 days for "我上傳的檔案" (src/thumbs.ts). Nothing extra is sent to the server.
+// thumb: undefined = still being made (or a video), null = none could be made
+type PhotoTask = { file: File; name: string; key: string; date: string; id?: string; sent: number; state: string; error?: string; thumb?: string | null };
 type Mine = Pick<UploadListResponse, "all" | "uploaderCode" | "driveConnected">;
 
 // R25: types accepted by the server (it also checks the first bytes of each file). A file whose name has no
@@ -90,6 +95,12 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
   const [deletedCount, setDeletedCount] = useState(0);
   const [mine, setMine] = useState<Mine | null>(null);
   const [showAll, setShowAll] = useState(false);
+  // R48: thumbnails being made (one at a time), the pictures waiting for their upload to finish, and the uploads kept
+  const thumbQueue = useRef(createThumbQueue());
+  const madeRef = useRef(new Map<string, Thumbs>());
+  const keptRef = useRef(new Set<string>());
+  const [thumbVersion, setThumbVersion] = useState(0);
+  useEffect(() => { void pruneThumbs(); }, []);
   const onMine = useCallback((data: UploadListResponse) => {
     setMine({ all: data.all, uploaderCode: data.uploaderCode, driveConnected: data.driveConnected });
   }, []);
@@ -114,6 +125,14 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
       next.push({ file, name, key, date: photoDate, id: resumeStore.get(key), sent: 0, state: WAITING });
     }
     setPhotoErrors(errors); setPhotoTasks(old => [...old, ...next]);
+    // R48: thumbnails of the photos, apart from the uploads
+    for (const task of next) {
+      if (!isPhotoName(task.name)) continue;
+      thumbQueue.current.add(task.key, task.file, task.name, made => {
+        if (made) madeRef.current.set(task.key, made);
+        patchPhoto(task.key, { thumb: made?.thumb ?? null });
+      });
+    }
     // R25: start right away (choosing the files was the step people thought finished the upload)
     if (next.length) void pump();
   }
@@ -239,6 +258,7 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
     void pump();
   }
   function clearFinished() {
+    for (const task of tasksRef.current) if (["完成", "已取消"].includes(task.state) && task.thumb !== undefined) madeRef.current.delete(task.key);
     setPhotoTasks(old => old.filter(task => !["完成", "已取消"].includes(task.state)));
   }
   async function cancelPhoto(task: PhotoTask) {
@@ -246,10 +266,24 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
       const res = await fetch("/api/photos/uploads/" + task.id, { method: "DELETE", credentials: "same-origin", headers: { "X-CSRF-Token": csrfToken } });
       if (!res.ok && res.status !== 404) { patchPhoto(task.key, { error: (await res.json() as { error?: string }).error ?? "CANCEL_FAILED" }); return; }
     }
+    thumbQueue.current.drop(task.key); madeRef.current.delete(task.key);
     resumeStore.remove(task.key); patchPhoto(task.key, { state: "已取消" });
   }
 
   const photoBusy = photoTasks.some(task => task.state === WAITING || task.state === "上傳中");
+
+  // R48: a finished upload whose pictures are ready is kept on this phone under its upload ID (only finished ones:
+  // a failed or cancelled upload keeps nothing); the grid below reads them again
+  useEffect(() => {
+    for (const task of photoTasks) {
+      if (task.state !== "完成" || !task.id || keptRef.current.has(task.key)) continue;
+      const made = madeRef.current.get(task.key);
+      if (!made) continue;
+      keptRef.current.add(task.key);
+      madeRef.current.delete(task.key);
+      void keepThumbs(task.id, made).then(ok => { if (ok) setThumbVersion(version => version + 1); });
+    }
+  }, [photoTasks]);
   const driveOff = mine !== null && !mine.driveConnected;
 
   // R34: the lists below are read again once per batch, not after every finished file
@@ -358,8 +392,10 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
           </div>
         ) : null}
         {shownTasks.map(task => (
-          <div className="photo-upload-item" key={task.key}>
-            <div className="photo-upload-heading"><strong>{task.name}</strong><span>{task.state}</span></div>
+          <div className="photo-upload-item photo-upload-row" key={task.key}>
+            <span className="upload-thumb">{task.thumb ? <img src={task.thumb} alt="" /> : <FileIcon kind={isPhotoName(task.name) ? "photo" : "video"} />}</span>
+            <div className="photo-upload-main">
+            <div className="photo-upload-heading"><strong className="photo-upload-name">{task.name}</strong><span>{task.state}</span></div>
             <p className="hint">{(task.sent / 1048576).toFixed(2)} / {(task.file.size / 1048576).toFixed(2)} MB（{Math.floor(task.sent / Math.max(task.file.size, 1) * 100)}%）</p>
             <progress className="photo-progress" max={task.file.size} value={task.sent} />
             <div className="actions">
@@ -367,6 +403,7 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
               {!["完成", "已取消"].includes(task.state) ? <button className="btn btn-small" type="button" disabled={task.state === "上傳中"} onClick={() => void cancelPhoto(task)}>取消</button> : null}
             </div>
             {task.error ? <p className="feedback feedback-error">{errorText(task.error)}</p> : null}
+            </div>
           </div>
         ))}
         {stalled.length > 1 ? (
@@ -377,7 +414,8 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
 
       <section className="task-group">
         <h3>我上傳的檔案</h3>
-        <UploadList admin={false} refreshKey={listVersion + deletedCount} onLoaded={onMine} csrfToken={csrfToken} onDeleted={() => setDeletedCount(n => n + 1)} />
+        <UploadList admin={false} refreshKey={listVersion + deletedCount} onLoaded={onMine} csrfToken={csrfToken} onDeleted={() => setDeletedCount(n => n + 1)} thumbVersion={thumbVersion} />
+        <p className="hint">照片的縮圖只存在這台手機的瀏覽器 7 天，給你自己確認用；點一下可以放大，看檔名或刪除。影片、在別的裝置上傳的、超過 7 天的會顯示圖示。</p>
       </section>
 
       {isAdmin ? (
