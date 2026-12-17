@@ -113,6 +113,7 @@ export const ACTION_LABELS: Record<string, string> = {
   // R47 (D-089): 「同步到 Google 試算表」 is now 「匯出到雲端硬碟 → 匯出資料報表」 (the code stays)
   sheets_sync: "匯出資料報表",
   duty_record_export: "匯出志工執勤紀錄表",
+  photo_watermark: "照片加浮水印",
   site_settings_update: "修改網站設定",
   privacy_notice_update: "修改個資告知",
   system_log_sync: "同步系統紀錄試算表",

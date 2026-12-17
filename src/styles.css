@@ -908,6 +908,13 @@ textarea.input { min-height: 84px; resize: vertical; }
 .photo-viewer-picture img { max-width: 100%; max-height: 62vh; object-fit: contain; border-radius: 8px; display: block; }
 .photo-viewer-none { display: grid; justify-items: center; align-content: center; gap: 8px; padding: 24px 12px; color: #6b7d70; text-align: center; }
 .photo-viewer-facts dd { overflow-wrap: anywhere; }
+/* R50: the facts are pairs in two equal columns that may shrink (a long file name used to widen the first column and
+   push the dialog wider than the screen, seen when there was only an icon); the file name takes the whole row */
+.photo-viewer > * { min-width: 0; }
+.photo-viewer-facts { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.photo-viewer-facts > div { min-width: 0; }
+.photo-viewer-facts > div:first-child { grid-column: 1 / -1; }
+.photo-viewer-none .hint { overflow-wrap: anywhere; }
 .photo-upload-row { display: flex; gap: 10px; align-items: flex-start; }
 .photo-upload-main { flex: 1; min-width: 0; }
 .upload-thumb { flex: none; width: 48px; height: 48px; border-radius: 6px; overflow: hidden; background: #f3f6f3; color: #6b7d70; display: flex; align-items: center; justify-content: center; }
@@ -915,3 +922,5 @@ textarea.input { min-height: 84px; resize: vertical; }
 .upload-thumb .file-icon { width: 24px; height: 24px; }
 .photo-upload-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .photo-viewer-note { margin: 0; text-align: center; }
+.watermark-form { display: grid; gap: 8px; max-width: 520px; }
+.watermark-form select { max-width: 100%; }

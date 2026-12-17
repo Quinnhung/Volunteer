@@ -9,6 +9,7 @@ import { handleAnnouncementRequest } from "./announcements";
 import { handleIssueRequest } from "./issues";
 import { handleSheetsRequest } from "./sheets";
 import { handleDutyRecordRequest } from "./dutyRecord";
+import { handleWatermarkRequest } from "./watermark";
 import { handleBackupRequest, runAutoBackupStep } from "./backup";
 import { handleBackfillRequest } from "./backfill";
 import { handleArchiveRequest } from "./archive";
@@ -554,6 +555,11 @@ async function route(request: Request, env: Env, url: URL, exec?: ScheduledConte
     if (dutyResponse) return dutyResponse;
     const sheetsResponse = await handleSheetsRequest(request, env, url);
     if (sheetsResponse) return sheetsResponse;
+  }
+  // R50 (D-092): 照片加浮水印 (calls the watermark Apps Script)
+  if (url.pathname === "/api/admin/watermark" || url.pathname.startsWith("/api/admin/watermark/")) {
+    const watermarkResponse = await handleWatermarkRequest(request, env, url);
+    if (watermarkResponse) return watermarkResponse;
   }
   // R39: 補登服務紀錄 (pasted from a spreadsheet; off unless a super admin turns it on)
   if (url.pathname === "/api/admin/backfill" || url.pathname.startsWith("/api/admin/backfill/")) {

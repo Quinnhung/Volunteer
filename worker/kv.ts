@@ -16,6 +16,7 @@ import type { Env } from "./env";
 //                        10 min; removed when attendance is marked or a sign-up is cancelled by an admin)
 //   thumbs:v1:<hash>:<date> R49: one person's small photo thumbnails (240 px JPEG data: URLs) of one activity date, for
 //                        their other devices (7 days from the last addition; at most 200; hash of the LINE ID, see photos.ts)
+//   watermark:folders:v1 R50: the date folders the watermark script listed (IDs, names), so /run accepts only those (10 min)
 
 export const KV_MIN_TTL = 60; // Cloudflare's minimum expirationTtl
 
