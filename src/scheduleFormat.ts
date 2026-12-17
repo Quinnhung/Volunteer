@@ -85,7 +85,7 @@ export const NETWORK_TEXT = "網路中斷或讀不到檔案。請按「繼續」
 export const OFFLINE_TEXT = "網路連線中斷，請確認網路後再試一次。";
 export const ERROR_TEXT: Record<string, string> = {
   // R32: member gate and invitation links
-  MEMBER_GATE_CLOSED: "目前採邀請制，新夥伴請向管理員索取專屬邀請連結",
+  MEMBER_GATE_CLOSED: "網站僅限本廠志工使用",
   INVITE_ADMIN_SUPER_ONLY: "只有超級管理員可以邀請或撤銷管理員",
   INVALID_INVITE: "邀請內容不正確：有效時間只能選 24、48 或 72 小時，對象最多 30 字、職稱最多 20 字",
   INVITE_NOT_ACTIVE: "這個邀請連結已經使用、過期或撤銷",

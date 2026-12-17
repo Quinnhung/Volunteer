@@ -7,6 +7,12 @@ import { errorOf, formatDateTime, getJson, postJson } from "./scheduleFormat";
 // R13: announcements. R17 (2026-12-04): admin-only "公告管理" (volunteers read them on the board at the top of
 // every tab), audience 對外公開 / 志工限定, simple HTML editor, filters, short previews.
 type Audience = "public" | "volunteers";
+/** R52 (D-094): only one announcement is pinned; the server names the ones it unpinned */
+export function unpinNote(result: Record<string, unknown>): string {
+  const titles = Array.isArray(result.unpinned) ? result.unpinned.filter((title): title is string => typeof title === "string") : [];
+  return titles.length ? "。" + titles.map(title => `已取消「${title}」的置頂`).join("，") : "";
+}
+
 type Item = { id: string; title: string; body: string; audience: Audience; pinned: boolean; publishedAt: string | null; status: "draft" | "published"; updatedAt: string | null };
 type Draft = { id: string | null; title: string; body: string; audience: Audience; pinned: boolean };
 type Filter = "all" | "published" | "draft" | "public" | "volunteers";
@@ -65,12 +71,12 @@ export default function Announcements({ csrfToken, onChanged }: { csrfToken: str
     void (async () => {
       try {
         const body = { title: current.title, body: current.body, audience: current.audience, pinned: current.pinned, ...(publish ? { status: "published" } : current.id ? {} : { status: "draft" }) };
-        if (current.id) await postJson(`/api/admin/announcements/${current.id}`, csrfToken, body);
-        else await postJson("/api/admin/announcements", csrfToken, body);
+        const result = current.id ? await postJson(`/api/admin/announcements/${current.id}`, csrfToken, body)
+          : await postJson("/api/admin/announcements", csrfToken, body);
         setDraft(null);
         await load();
         onChanged();
-        fb.ok(current.id ?? "list", publish ? (current.audience === "public" ? "已發布，首頁與登入後都看得到" : "已發布，志工登入後看得到") : "已儲存");
+        fb.ok(current.id ?? "list", (publish ? (current.audience === "public" ? "已發布，首頁與登入後都看得到" : "已發布，志工登入後看得到") : "已儲存") + unpinNote(result));
       } catch (caught) {
         fb.error(at, errorOf(caught));
       } finally {
@@ -87,8 +93,8 @@ export default function Announcements({ csrfToken, onChanged }: { csrfToken: str
   }
   function togglePin(item: Item) {
     void run(item.id, async () => {
-      await postJson(`/api/admin/announcements/${item.id}`, csrfToken, { pinned: !item.pinned });
-      return item.pinned ? "已取消置頂" : "已置頂，會完整顯示在每一頁上方";
+      const result = await postJson(`/api/admin/announcements/${item.id}`, csrfToken, { pinned: !item.pinned });
+      return item.pinned ? "已取消置頂" : "已置頂，會顯示在每一頁上方" + unpinNote(result);
     });
   }
   function remove(item: Item) {
@@ -117,7 +123,7 @@ export default function Announcements({ csrfToken, onChanged }: { csrfToken: str
             <span><strong>對外公開</strong>：未登入的首頁「最新消息」也看得到</span></label>
         </fieldset>
         <label className="check"><input type="checkbox" checked={draft.pinned} onChange={event => setDraft({ ...draft, pinned: event.target.checked })} />
-          <span>置頂（登入後每一頁上方完整顯示標題與內容）</span></label>
+          <span>置頂（登入後每一頁上方顯示；只能置頂一則，置頂這則會取消原本的置頂）</span></label>
         <div className="field">內容（5000 字以內）
           <RichTextEditor key={draft.id ?? "new"} initialHtml={draft.body} placeholder="在這裡輸入公告內容…" onChange={html => setDraft(old => old ? { ...old, body: html } : old)} />
         </div>
@@ -137,7 +143,7 @@ export default function Announcements({ csrfToken, onChanged }: { csrfToken: str
   return (
     <div className="stack">
       <div className="toolbar">
-        <p className="section-intro">「對外公開」的公告未登入也看得到（首頁「最新消息」）；「志工限定」只有登入的志工與管理員看得到。置頂的公告會在每一頁上方完整顯示，其他公告列出標題。</p>
+        <p className="section-intro">「對外公開」的公告未登入也看得到（首頁「最新消息」）；「志工限定」只有登入的志工與管理員看得到。置頂的公告會顯示在每一頁上方，只能置頂一則；置頂新的一則時，原本置頂的會自動取消。</p>
         {!draft || draft.id ? <button className="btn btn-primary" type="button" onClick={() => { fb.clear(); setDraft({ ...EMPTY }); }}>＋ 新增公告</button> : null}
       </div>
       {draft && !draft.id ? form() : null}

@@ -90,7 +90,8 @@ step(false, 49);
 step(true, 49); step(false, 50); // 繼續 -> the last one finishes
 check("a batch of 50 files (one paused, then resumed) reads the lists 2 times, not 50", refreshes === 2, refreshes);
 const photo = read("src/PhotoUpload.tsx");
-check("both lists use the batch counter", (photo.match(/refreshKey=\{listVersion \+ deletedCount\}/g) ?? []).length === 2 && !photo.includes("doneCount + deletedCount"));
+// R52: the new volunteer screens have their own copy of 我上傳的檔案 (3 lists: new, old, admin)
+check("both lists use the batch counter", (photo.match(/refreshKey=\{listVersion \+ deletedCount\}/g) ?? []).length === 3 && !photo.includes("doneCount + deletedCount"));
 
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nALL CHECKS PASSED");
 if (failures) process.exit(1);

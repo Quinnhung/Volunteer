@@ -257,7 +257,8 @@ export type QueryFilter = {
   field: string;
   // R19: "IN" with up to 30 string values (single-field, no composite index needed)
   op: "EQUAL" | "GREATER_THAN_OR_EQUAL" | "LESS_THAN" | "IN";
-  value: string | Date | string[];
+  /** R52: a boolean for EQUAL (e.g. pinned == true) */
+  value: string | Date | string[] | boolean;
 };
 
 /** Structured query on one collection (R10). Returns up to `limit` documents. */
@@ -270,7 +271,9 @@ export async function runQuery(
     fieldFilter: {
       field: { fieldPath: filter.field },
       op: filter.op,
-      value: filter.value instanceof Date
+      value: typeof filter.value === "boolean"
+        ? { booleanValue: filter.value }
+        : filter.value instanceof Date
         ? { timestampValue: filter.value.toISOString() }
         : Array.isArray(filter.value)
           ? { arrayValue: { values: filter.value.map((item) => ({ stringValue: item })) } }
@@ -326,7 +329,9 @@ export async function runQueryPage(
     fieldFilter: {
       field: { fieldPath: filter.field },
       op: filter.op,
-      value: filter.value instanceof Date
+      value: typeof filter.value === "boolean"
+        ? { booleanValue: filter.value }
+        : filter.value instanceof Date
         ? { timestampValue: filter.value.toISOString() }
         : Array.isArray(filter.value)
           ? { arrayValue: { values: filter.value.map((item) => ({ stringValue: item })) } }

@@ -253,8 +253,9 @@ check("current version -> 201, version recorded on the application", ap.status =
 
 // ================================================================ shared settings helpers (page and Worker)
 check("mergeSettings: unknown keys ignored, invalid values -> default, blankable empty kept", (() => {
-  const m = mergeSettings({ siteName: 5, footer: "", subtitle: "", theme: "berry", junk: "x", f1Title: "" });
-  return m.siteName === "志工服務平台" && m.footer === "" && m.subtitle === "" && m.theme === "berry" && !("junk" in m) && m.f1Title === "登記班次";
+  const m = mergeSettings({ siteName: 5, footer: "", subtitle: "", theme: "berry", junk: "x", mark: "" });
+  // R52: 特色 titles and texts are blankable now (不顯示), so a field that is not is used here
+  return m.siteName === "志工服務平台" && m.footer === "" && m.subtitle === "" && m.theme === "berry" && !("junk" in m) && m.mark === "V";
 })());
 check("every field has a default within its own limit", TEXT_FIELDS.every(f => cleanField(f, f.def) === f.def));
 check("telHref / lineContact", telHref("02-2345-6789 轉 12") === "tel:0223456789" && lineContact("@abc1234")?.href === "https://line.me/R/ti/p/%40abc1234" &&
