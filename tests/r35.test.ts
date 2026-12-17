@@ -210,9 +210,11 @@ check("uploader-date and uploader summaries with the latest name and code", n("p
   n("photoUsers/" + V, "count") === 3 && n("photoUsers/" + V, "bytes") === 4 * CH && store.get("photoUsers/" + V)?.fields.code?.stringValue === "V012" && store.get("photoUsers/" + V)?.fields.name?.stringValue === "王小明");
 allQueries.length = 0;
 mine = await J(call("GET", "/api/photos/mine", { Cookie: ckV }));
-check("my list straight from the summaries (no rebuild, no upload records read)", JSON.stringify(mine.body.days) === JSON.stringify([
+// R49: the dates come from the summaries (no rebuild); then only the files of the dates uploaded to in the last 7 days
+check("my list from the summaries (no rebuild) plus my files of the 2 recent dates", JSON.stringify(mine.body.days) === JSON.stringify([
   { date: today, count: 2, bytes: 3 * CH, videos: 0 }, { date: yday, count: 1, bytes: CH, videos: 1 }].sort((a, b) => (a.date < b.date ? 1 : -1))) && mine.body.all === 3 &&
-  allQueries.every(x => x.coll !== "photoUploads"), { days: mine.body.days, q: allQueries.map(x => x.coll) });
+  allQueries.map(x => x.coll).join() === "photoUserDays,photoUploads,photoUploads" && Boolean(store.get("photoUserDays/" + userDayId(V, today))?.fields.lastUploadAt?.timestampValue),
+  { days: mine.body.days, q: allQueries.map(x => x.coll) });
 
 // ---------- a failed finishing commit leaves the summaries alone
 const before = n("photoDays/" + today, "count");

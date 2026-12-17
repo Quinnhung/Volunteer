@@ -333,27 +333,31 @@ function seed(id: string, f: { by: string; name: string; orig?: string; kind?: s
 }
 for (const [k] of [...store.entries()].filter(([p]) => /^(photoUploads|photoDays|photoUserDays|photoUsers|photoStats)\//.test(p))) store.delete(k);
 // V: 70 uploads over Nov/Dec (photos and videos); W: 5 uploads; one upload by V under an old code / name
+// R49: uploaded in the last 7 days (the old one long before, so it is not in V's own list)
+const UPB = Date.now() - 2 * 86400e3;
 for (let i = 0; i < 70; i++) {
   const day = i < 40 ? "2026-12-0" + (1 + (i % 3)) : "2026-11-2" + (i % 2);
   seed("v" + String(i).padStart(3, "0"), { by: V, name: (i % 10 === 0 ? "Clip_" : "IMG_") + i + "_V012." + (i % 10 === 0 ? "MOV" : "JPG"), orig: (i % 10 === 0 ? "Clip_" : "IMG_") + i + "." + (i % 10 === 0 ? "MOV" : "JPG"),
-    kind: i % 10 === 0 ? "video" : "photo", date: day, at: new Date(Date.UTC(2026, 11, 3, 0, 0, i)).toISOString(), uname: "王小明", code: "V012" });
+    kind: i % 10 === 0 ? "video" : "photo", date: day, at: new Date(UPB + i * 1000).toISOString(), uname: "王小明", code: "V012" });
 }
-for (let i = 0; i < 5; i++) seed("w" + i, { by: W, name: "beach_" + i + "_9E8D.jpg", date: "2026-12-02", at: new Date(Date.UTC(2026, 11, 3, 1, 0, i)).toISOString(), uname: "林阿美", code: "9E8D" });
+for (let i = 0; i < 5; i++) seed("w" + i, { by: W, name: "beach_" + i + "_9E8D.jpg", date: "2026-12-02", at: new Date(UPB + 3600e3 + i * 1000).toISOString(), uname: "林阿美", code: "9E8D" });
 seed("old", { by: V, name: "old_X1.jpg", date: "2026-10-05", at: "2026-10-05T00:00:00Z", uname: "王小明舊名", code: "X1" });
 const mineQ = async (qs: string, ck = ckV) => (await (await call("GET", "/api/photos/mine" + qs, { Cookie: ck })).json()) as any;
 const allQ = async (qs: string) => (await (await call("GET", "/api/admin/photos" + qs, { Cookie: ckC })).json()) as any;
 const keys = (prefix: string) => [...store.keys()].filter(k => k.startsWith(prefix));
 let m = await mineQ("");
 const state = store.get("photoStats/summary")?.fields;
-check("R35 no summaries yet (uploads made before R35) -> rebuilt from the upload records, state recorded", state?.version?.integerValue === "1" && state?.files?.integerValue === "76" &&
+check("R35 no summaries yet (uploads made before R35) -> rebuilt from the upload records, state recorded", state?.version?.integerValue === "2" && state?.files?.integerValue === "76" &&
   keys("photoDays/").length === 6 && keys("photoUserDays/").length === 7 && keys("photoUsers/").length === 2, { state, d: keys("photoDays/") });
-check("R35 my dates: newest first, count, size and videos per date; total 71; only own", JSON.stringify(m.days.map((d: any) => [d.date, d.count, d.videos])) === JSON.stringify([
-  ["2026-12-03", 13, 1], ["2026-12-02", 13, 1], ["2026-12-01", 14, 2], ["2026-11-21", 15, 0], ["2026-11-20", 15, 3], ["2026-10-05", 1, 0]]) && m.all === 71 && m.bytes === 71000 &&
-  m.days.every((d: any) => !("folderUrl" in d)), m.days);
+check("R35/R49 my dates (last 7 days): newest first, count, size and videos per date; total 70 (the October upload is older); only own", JSON.stringify(m.days.map((d: any) => [d.date, d.count, d.videos])) === JSON.stringify([
+  ["2026-12-03", 13, 1], ["2026-12-02", 13, 1], ["2026-12-01", 14, 2], ["2026-11-21", 15, 0], ["2026-11-20", 15, 3]]) && m.all === 70 && m.bytes === 70000 &&
+  m.days.every((d: any) => !("folderUrl" in d)) && m.files["2026-12-02"].length === 13 && m.windowDays === 7, m.days);
 allQueries.length = 0;
 m = await mineQ("");
-check("R35 my list afterwards reads only my date summaries (one query by sub), not the upload records", allQueries.length === 1 && allQueries[0].coll === "photoUserDays" &&
-  allQueries[0].q.where?.fieldFilter?.field?.fieldPath === "sub" && allQueries[0].q.where.fieldFilter.value.stringValue === V && m.all === 71, allQueries.map(x => x.coll));
+check("R49 my list afterwards: my date summaries (one query by sub) and the files of the 5 recent dates only (date + uploadedBy)", allQueries.length === 6 && allQueries[0].coll === "photoUserDays" &&
+  allQueries[0].q.where?.fieldFilter?.field?.fieldPath === "sub" && allQueries[0].q.where.fieldFilter.value.stringValue === V && m.all === 70 &&
+  allQueries.slice(1).every(x => x.coll === "photoUploads" && x.q.where.compositeFilter.filters.length === 2) &&
+  !allQueries.some(x => JSON.stringify(x.q).includes("2026-10-05")), allQueries.map(x => x.coll));
 allQueries.length = 0;
 let d = await (await call("GET", "/api/photos/mine/day?date=2026-12-02", { Cookie: ckV })).json() as any;
 const dq = allQueries[0]?.q;
