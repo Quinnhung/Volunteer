@@ -14,6 +14,12 @@
 //   runs out of memory reloads the whole page (uploads then resume, R33, but it is disruptive).
 // - Videos, HEIC on browsers that cannot decode it, broken files, private browsing or LINE's browser refusing storage:
 //   the grid shows an icon instead; no error is shown.
+// R49 (2026-12-17, D-091): the uploader's other devices. After an upload the small thumbnail (not the larger picture)
+// is also sent to the Worker, which keeps it in Workers KV for 7 days (createThumbSync: a few at a time, or after a
+// short pause, and right away when the page is hidden). Another phone or computer of the same person that lists the
+// file without a thumbnail asks for that date's thumbnails once (fillThumbs keeps them here too). An enlarged picture
+// missing here is fetched once from Drive's own preview through the Worker (loadPreview, about 800 px) and kept as
+// `large`. Records made that way may have an empty `thumb` or `large` ("" = not available here).
 
 export const THUMB_EDGE = 240;
 export const LARGE_EDGE = 800;
@@ -24,6 +30,7 @@ export const MAX_PIXELS = 50_000_000;
 /** pause after each photo so an older phone stays responsive (uploads run meanwhile) */
 export const PAUSE_MS = 120;
 
+/** thumb / large: JPEG data: URLs, "" when not available on this device (R49); at: upload time (ms) */
 export type ThumbRecord = { id: string; thumb: string; large: string; at: number };
 export type Thumbs = { thumb: string; large: string };
 
@@ -66,6 +73,27 @@ export async function keepThumbs(id: string, thumbs: Thumbs, now = Date.now()): 
   } catch { return false; }
   await pruneThumbs(now);
   return true;
+}
+
+/**
+ * R49: pictures from the server (KV thumbnails, Drive previews) kept with what is already here — a non-empty picture
+ * is never replaced by an empty one. `at` is the upload time, so they expire 7 days after the upload. Never throws.
+ */
+export async function fillThumbs(records: Array<{ id: string; thumb?: string; large?: string; at: number }>, now = Date.now()): Promise<ThumbRecord[]> {
+  const fresh = records.filter(record => record.id && now - record.at <= KEEP_MS);
+  const merged: ThumbRecord[] = [];
+  const db = store();
+  let have = new Map<string, ThumbRecord>();
+  if (db && fresh.length) { try { have = new Map((await db.get(fresh.map(record => record.id))).map(record => [record.id, record])); } catch { /* not kept */ } }
+  for (const record of fresh) {
+    const old = have.get(record.id);
+    merged.push({ id: record.id, thumb: old?.thumb || record.thumb || "", large: old?.large || record.large || "", at: old?.at ?? record.at });
+  }
+  if (db && merged.length) {
+    try { for (const record of merged) await db.put(record); } catch { /* not kept: still shown this time */ }
+    await pruneThumbs(now);
+  }
+  return merged;
 }
 
 /** The file was deleted here: its pictures go too. Never throws. */
@@ -312,4 +340,116 @@ export function createThumbQueue(make: (file: File, name: string) => Promise<Thu
 export function clockText(value: string | null): string {
   if (!value) return "";
   return new Date(value).toLocaleTimeString("zh-TW", { timeZone: "Asia/Taipei", hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
+// ---------------------------------------------------------------- R49: other devices
+
+/** a thumbnail the server accepts (worker/photos.ts validThumb: JPEG data: URL, at most 40,000 characters) */
+export const SYNC_THUMB_MAX = 40000;
+/** one request: at most SYNC_MAX_ITEMS thumbnails and SYNC_MAX_CHARS characters (the Worker reads at most 256 KB) */
+export const SYNC_MAX_ITEMS = 10;
+export const SYNC_MAX_CHARS = 180_000;
+/** pause after the last finished upload before what is waiting is sent */
+export const SYNC_IDLE_MS = 4000;
+/** requests sent while the page is being hidden use keepalive, which browsers allow only up to 64 KB */
+export const KEEPALIVE_CHARS = 60_000;
+export type SyncSend = (date: string, thumbs: Record<string, string>, keepalive: boolean) => Promise<void>;
+type Timers = { set: (fn: () => void, ms: number) => unknown; clear: (handle: unknown) => void };
+const realTimers: Timers = { set: (fn, ms) => setTimeout(fn, ms), clear: handle => clearTimeout(handle as ReturnType<typeof setTimeout>) };
+
+/**
+ * R49: collects the thumbnails of finished uploads and sends them in batches — when SYNC_MAX_ITEMS (or SYNC_MAX_CHARS)
+ * are waiting, SYNC_IDLE_MS after the last one, or at once on flush() (the page is hidden or closed). One request at a
+ * time; a failed one is dropped (the other device then shows an icon).
+ */
+export function createThumbSync(send: SyncSend, timers: Timers = realTimers, idleMs = SYNC_IDLE_MS) {
+  const waiting = new Map<string, Map<string, string>>();
+  let timer: unknown = null;
+  let chain: Promise<void> = Promise.resolve();
+  const chars = (items: Map<string, string>) => { let n = 0; for (const [id, url] of items) n += id.length + url.length + 8; return n; };
+  function takeBatch(date: string, maxChars: number): Record<string, string> | null {
+    const items = waiting.get(date);
+    if (!items || items.size === 0) return null;
+    const batch: Record<string, string> = {};
+    let used = 0, count = 0;
+    for (const [id, url] of items) {
+      const size = id.length + url.length + 8;
+      if (count > 0 && (count >= SYNC_MAX_ITEMS || used + size > maxChars)) break;
+      batch[id] = url; used += size; count += 1;
+      items.delete(id);
+    }
+    if (items.size === 0) waiting.delete(date);
+    return batch;
+  }
+  function sendAll(date: string, keepalive: boolean) {
+    for (let batch = takeBatch(date, keepalive ? KEEPALIVE_CHARS : SYNC_MAX_CHARS); batch; batch = takeBatch(date, keepalive ? KEEPALIVE_CHARS : SYNC_MAX_CHARS)) {
+      const body = batch;
+      chain = chain.then(() => send(date, body, keepalive)).catch(() => undefined);
+    }
+  }
+  function flush(keepalive = false) {
+    if (timer !== null) { timers.clear(timer); timer = null; }
+    for (const date of [...waiting.keys()]) sendAll(date, keepalive);
+    return chain;
+  }
+  return {
+    add(date: string, id: string, thumb: string) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^[A-Za-z0-9]{20}$/.test(id) || !thumb.startsWith("data:image/jpeg;base64,") || thumb.length > SYNC_THUMB_MAX) return;
+      const items = waiting.get(date) ?? new Map<string, string>();
+      items.set(id, thumb);
+      waiting.set(date, items);
+      if (items.size >= SYNC_MAX_ITEMS || chars(items) >= SYNC_MAX_CHARS) sendAll(date, false);
+      if (timer !== null) timers.clear(timer);
+      timer = waiting.size ? timers.set(() => { timer = null; flush(false); }, idleMs) : null;
+    },
+    flush,
+    get waiting() { let n = 0; for (const items of waiting.values()) n += items.size; return n; },
+    /** resolves when every request started so far has ended (tests) */
+    settled() { return chain; },
+  };
+}
+
+/** R49: sends one batch to the Worker (errors are left to createThumbSync, which drops them). */
+export function postThumbs(csrfToken: () => string): SyncSend {
+  return async (date, thumbs, keepalive) => {
+    const res = await fetch("/api/photos/mine/thumbs", { method: "POST", credentials: "same-origin", keepalive,
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken() }, body: JSON.stringify({ date, thumbs }) });
+    if (!res.ok) throw new Error("THUMBS_NOT_SAVED");
+  };
+}
+
+/** R49: this date's thumbnails kept for my other devices (an empty object when there are none or on any error). */
+export async function loadKvThumbs(date: string): Promise<Record<string, string>> {
+  try {
+    const res = await fetch("/api/photos/mine/thumbs?date=" + encodeURIComponent(date), { credentials: "same-origin" });
+    if (!res.ok) return {};
+    const data = await res.json() as { thumbs?: Record<string, unknown> };
+    const out: Record<string, string> = {};
+    for (const [id, url] of Object.entries(data.thumbs ?? {})) if (typeof url === "string" && url.startsWith("data:image/jpeg;base64,")) out[id] = url;
+    return out;
+  } catch { return {}; }
+}
+
+/**
+ * R49: Drive's preview of one of my files through the Worker, as a data: URL (the page's CSP allows data:, not other
+ * sites). "not_ready" when Drive has no picture yet; null on other errors.
+ */
+export async function loadPreview(id: string): Promise<string | "not_ready" | null> {
+  try {
+    const res = await fetch("/api/photos/files/" + encodeURIComponent(id) + "/preview", { credentials: "same-origin" });
+    if (res.status === 202) return "not_ready";
+    const type = (res.headers.get("Content-Type") ?? "").toLowerCase();
+    if (!res.ok || !type.startsWith("image/")) return null;
+    return await blobToDataUrl(await res.blob());
+  } catch { return null; }
+}
+/** bytes to a data: URL (no FileReader, so it also runs in the tests) */
+export async function blobToDataUrl(blob: Blob): Promise<string | null> {
+  const type = (blob.type || "").split(";")[0].trim().toLowerCase();
+  if (!/^image\/(jpeg|png|webp)$/.test(type)) return null;
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  if (!bytes.length) return null;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return "data:" + type + ";base64," + btoa(binary);
 }

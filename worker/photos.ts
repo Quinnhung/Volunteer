@@ -7,6 +7,8 @@ import { verifyCsrf } from "./session";
 import type { Caller } from "./access";
 import { getCaller, uploaderCode } from "./access";
 import { JSON_BODY_LIMIT, readLimitedText } from "./body";
+import { keyHash, kvGetJson, kvPutJson } from "./kv";
+import { take, type Limit } from "./rateLimit";
 
 // R14 (2026-12-04): approved volunteers and all admins can upload photos / videos. Files are still written with the
 // super admin's Drive connection (one Drive, date folders), so each file name gets the uploader's short code at the end
@@ -23,13 +25,36 @@ import { JSON_BODY_LIMIT, readLimitedText } from "./body";
 // (photoUsers) — and a delete takes it off again. The lists read only these summaries; the files of one date are read
 // when that date is opened. Summaries for uploads made before R35 (or after photoStats/summary is deleted, e.g. when
 // clearing the beta data) are rebuilt from photoUploads the next time a list is opened.
+// R49 (2026-12-17, D-091): "我上傳的檔案" is a 7-day check-and-undo area. It lists only the files the person uploaded in
+// the last 7 days (by upload time, grouped by activity date), they may delete them during those same 7 days, and the
+// small thumbnails made in the browser are also kept in Workers KV for 7 days (one value per person and activity date)
+// so another phone or computer of the same person can show them. An enlarged picture missing on a device is fetched
+// once from Drive's own preview (=s800, about 100 KB, never the original) through the Worker. The admins' list of
+// everyone's uploads is unchanged.
 
 export const CHUNK_SIZE = 8388608;
 export const PHOTO_MAX_BYTES = 31457280;
 export const SESSION_URI_AAD = "vfs:drive-session-uri:v1";
 export const UPLOAD_SESSION_DAYS = 6;
-/** R29: how long uploaders may delete their own files */
-export const OWN_DELETE_HOURS = 24;
+/** R29: how long uploaders may delete their own files (R49: 7 days, the same as their list) */
+export const OWN_DELETE_HOURS = 168;
+/** R49: "我上傳的檔案" lists uploads of the last MINE_DAYS days (by upload time) */
+export const MINE_DAYS = 7;
+export const MINE_WINDOW_MS = MINE_DAYS * 86400_000;
+/** R49: at most this many activity dates are read for the list (the ones uploaded to most recently) */
+export const MINE_DATES_MAX = 10;
+/** R49: thumbnails in KV — 7 days, at most THUMB_DAY_MAX per person and date, THUMB_BATCH_MAX per request */
+export const THUMB_TTL_SECONDS = 7 * 86400;
+export const THUMB_DAY_MAX = 200;
+export const THUMB_BATCH_MAX = 12;
+export const THUMB_CHARS_MAX = 40000;
+const THUMB_PREFIX = "data:image/jpeg;base64,";
+/** R49: Drive's preview of one file, long edge PREVIEW_EDGE */
+export const PREVIEW_EDGE = 800;
+export const PREVIEW_MAX_BYTES = 1_500_000;
+/** R49: per person and copy of the Worker (rateLimit.ts), against a page stuck in a loop */
+export const THUMB_LIMIT: Limit = { limit: 120, windowMs: 10 * 60_000 };
+export const PREVIEW_LIMIT: Limit = { limit: 120, windowMs: 10 * 60_000 };
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
@@ -263,6 +288,8 @@ async function deleteFile(request: Request, env: Env, url: URL, id: string): Pro
     if (error instanceof FirestoreError && (error.status === 404 || error.grpcStatus === "NOT_FOUND")) return json({ ok: true, deleted: false });
     throw error;
   }
+  // R49: its thumbnail leaves KV too (a failure is fine: the file is no longer listed and the value expires in 7 days)
+  if (typeof item.uploadedBy === "string" && typeof item.date === "string") await forgetKvThumb(env, item.uploadedBy, item.date, id);
   return json({ ok: true, deleted: true, driveTrashed });
 }
 
@@ -398,7 +425,7 @@ function uploadItem(id: string, v: Meta, admin: boolean, caller?: Pick<Caller, "
     id, fileName: v.fileName ?? "", originalFileName: v.originalFileName ?? v.fileName ?? "", kind: v.kind ?? "photo",
     sizeBytes: typeof v.sizeBytes === "number" ? v.sizeBytes : 0, date: v.date ?? "", uploadedAt: v.uploadedAt ?? null,
   };
-  // R29: whether the person looking may delete it (own uploads within 24 hours; admins always)
+  // R29: whether the person looking may delete it (own uploads within OWN_DELETE_HOURS; admins always)
   if (caller) {
     const rule = deleteRule({ uploadedBy: v.uploadedBy ?? (admin ? undefined : caller.userSub), uploadedAt: v.uploadedAt }, caller, nowMs);
     item.canDelete = rule.allowed;
@@ -420,7 +447,8 @@ export const DAYS = "photoDays";
 export const USER_DAYS = "photoUserDays";
 export const USERS = "photoUsers";
 export const STATE_PATH = "photoStats/summary";
-export const SUMMARY_VERSION = 1;
+/** R49: 2 — photoUserDays got lastUploadAt; older summaries are rebuilt once */
+export const SUMMARY_VERSION = 2;
 /** files of one date read at a time; date summaries read for a list */
 export const DAY_SCAN = 1000;
 const SUMMARY_SCAN = 3000;
@@ -454,7 +482,8 @@ export function summaryWrites(ctx: FirestoreContext, item: SummaryItem, sign: 1 
   const write = (path: string, fields: Meta) => { const w = counts(fields); return { ...w, update: { name: docName(ctx, path), ...w.update } }; };
   return [
     write(DAYS + "/" + item.date, { date: item.date, updatedAt: now, ...folder }),
-    write(USER_DAYS + "/" + userDayId(item.sub, item.date), { sub: item.sub, date: item.date, updatedAt: now, ...folder }),
+    // R49: lastUploadAt changes only when a file is added, so the 7-day list knows which dates to read
+    write(USER_DAYS + "/" + userDayId(item.sub, item.date), { sub: item.sub, date: item.date, updatedAt: now, ...folder, ...(adding ? { lastUploadAt: now } : {}) }),
     write(USERS + "/" + item.sub, { sub: item.sub, updatedAt: now, ...person }),
   ];
 }
@@ -464,7 +493,7 @@ const num = (value: unknown) => (typeof value === "number" && Number.isFinite(va
 /** R35: the summaries computed from upload records (used to rebuild them) */
 export function computeSummaries(rows: Array<Record<string, unknown>>) {
   const days = new Map<string, Totals & { date: string; folderId: string }>();
-  const userDays = new Map<string, Totals & { sub: string; date: string; folderId: string }>();
+  const userDays = new Map<string, Totals & { sub: string; date: string; folderId: string; latest: number }>();
   const users = new Map<string, Totals & { sub: string; name: string; code: string; latest: number }>();
   for (const row of rows) {
     const date = String(row.date ?? ""), sub = String(row.uploadedBy ?? "");
@@ -476,8 +505,9 @@ export function computeSummaries(rows: Array<Record<string, unknown>>) {
     day.count += 1; day.bytes += bytes; day.videos += video; if (folderId) day.folderId = folderId;
     days.set(date, day);
     const key = userDayId(sub, date);
-    const userDay = userDays.get(key) ?? { sub, date, folderId: "", count: 0, bytes: 0, videos: 0 };
+    const userDay = userDays.get(key) ?? { sub, date, folderId: "", count: 0, bytes: 0, videos: 0, latest: 0 };
     userDay.count += 1; userDay.bytes += bytes; userDay.videos += video; if (folderId) userDay.folderId = folderId;
+    if (at > userDay.latest) userDay.latest = at;
     userDays.set(key, userDay);
     const user = users.get(sub) ?? { sub, name: "", code: "", latest: -1, count: 0, bytes: 0, videos: 0 };
     user.count += 1; user.bytes += bytes; user.videos += video;
@@ -505,7 +535,8 @@ export async function rebuildSummaries(ctx: FirestoreContext, state: { exists: b
   const writes: Array<Record<string, unknown>> = [];
   const put = (path: string, fields: Meta) => writes.push({ update: { name: docName(ctx, path), fields: toFields(fields) } });
   for (const d of days.values()) put(DAYS + "/" + d.date, { date: d.date, count: d.count, bytes: d.bytes, videos: d.videos, updatedAt: now, ...(d.folderId ? { folderId: d.folderId } : {}) });
-  for (const [id, d] of userDays) put(USER_DAYS + "/" + id, { sub: d.sub, date: d.date, count: d.count, bytes: d.bytes, videos: d.videos, updatedAt: now, ...(d.folderId ? { folderId: d.folderId } : {}) });
+  for (const [id, d] of userDays) put(USER_DAYS + "/" + id, { sub: d.sub, date: d.date, count: d.count, bytes: d.bytes, videos: d.videos, updatedAt: now,
+    ...(d.folderId ? { folderId: d.folderId } : {}), ...(d.latest > 0 ? { lastUploadAt: new Date(d.latest) } : {}) });
   for (const u of users.values()) put(USERS + "/" + u.sub, { sub: u.sub, name: u.name, code: u.code, count: u.count, bytes: u.bytes, videos: u.videos, updatedAt: now });
   const keep = (collection: string, ids: Set<string>) => (doc: { id: string }) => { if (!ids.has(doc.id)) writes.push({ delete: docName(ctx, collection + "/" + doc.id) }); };
   oldDays.forEach(keep(DAYS, new Set(days.keys())));
@@ -546,36 +577,170 @@ function dayParam(request: Request): string {
   return DAY_ID.test(date) ? date : "";
 }
 
-/** R35: my dates (count and size per date), my file-name code and whether Drive is ready. */
+/** R49: true when an upload time is within the last MINE_DAYS days */
+export function withinMine(uploadedAt: unknown, nowMs: number): boolean {
+  const at = typeof uploadedAt === "string" ? Date.parse(uploadedAt) : uploadedAt instanceof Date ? uploadedAt.getTime() : NaN;
+  return Number.isFinite(at) && at > nowMs - MINE_WINDOW_MS && at <= nowMs + 5 * 60_000;
+}
+/**
+ * R49: which of my dates to read for the 7-day list — dates a file was added to in the last 7 days (lastUploadAt),
+ * the most recently uploaded to first, at most MINE_DATES_MAX.
+ */
+export function recentDates(rows: Array<Record<string, unknown>>, nowMs: number, max = MINE_DATES_MAX): string[] {
+  return rows.filter(v => DAY_ID.test(String(v.date ?? "")) && num(v.count) > 0 && withinMine(v.lastUploadAt, nowMs))
+    .sort((a, b) => (Date.parse(String(b.lastUploadAt)) || 0) - (Date.parse(String(a.lastUploadAt)) || 0))
+    .slice(0, max).map(v => String(v.date));
+}
+/** R35 (R49: date given): my files of one date, newest first. Two equality filters need no composite index; if the
+ * database still asks for one, the date alone is queried and the files filtered here. */
+async function myFilesOf(ctx: FirestoreContext, sub: string, date: string): Promise<Array<{ id: string; v: Record<string, unknown> }>> {
+  let docs;
+  try {
+    docs = await runQuery(ctx, "photoUploads", { filters: [{ field: "date", op: "EQUAL", value: date }, { field: "uploadedBy", op: "EQUAL", value: sub }], limit: DAY_SCAN, select: LIST_FIELDS });
+  } catch (error) {
+    if (!(error instanceof FirestoreError) || error.grpcStatus !== "FAILED_PRECONDITION") throw error;
+    docs = await runQuery(ctx, "photoUploads", { filters: [{ field: "date", op: "EQUAL", value: date }], limit: DAY_SCAN, select: LIST_FIELDS });
+  }
+  return docs.map((doc) => ({ id: doc.id, v: fromFields(doc.fields) as Record<string, unknown> })).filter(({ v }) => v.uploadedBy === sub);
+}
+
+/**
+ * R35 / R49: my uploads of the last 7 days, grouped by activity date (count and size count only those files), with the
+ * files themselves (so opening a date reads nothing more), my file-name code and whether Drive is ready.
+ */
 async function listMine(request: Request, env: Env): Promise<Response> {
   const a = await auth(request, env); if (isAuth(a)) return a;
   const docs = await batchGet(a.ctx, [INTEGRATION_PATH, STATE_PATH]);
   await ensureSummaries(a.ctx, docs.get(STATE_PATH) ?? { exists: false });
   const integration = docs.get(INTEGRATION_PATH) ?? { exists: false, fields: undefined };
   const drive = fromFields(integration.fields);
-  const days = daysFrom(await runQuery(a.ctx, USER_DAYS, { filters: [{ field: "sub", op: "EQUAL", value: a.userSub }], limit: SUMMARY_SCAN }), false);
+  const nowMs = Date.now();
+  const rows = (await runQuery(a.ctx, USER_DAYS, { filters: [{ field: "sub", op: "EQUAL", value: a.userSub }], limit: SUMMARY_SCAN }))
+    .map((doc) => fromFields(doc.fields) as Record<string, unknown>);
+  const dates = recentDates(rows, nowMs);
+  const perDate = await Promise.all(dates.map(async (date) => ({ date, files: (await myFilesOf(a.ctx, a.userSub, date)).filter(({ v }) => withinMine(v.uploadedAt, nowMs)) })));
+  const files: Record<string, unknown[]> = {};
+  const days: DaySummary[] = [];
+  for (const { date, files: found } of perDate) {
+    if (!found.length) continue;
+    files[date] = found.map(({ id, v }) => uploadItem(id, v as Meta, false, a.caller, nowMs)).sort(byNewest);
+    days.push({ date, count: found.length, bytes: found.reduce((n, { v }) => n + Math.max(0, num(v.sizeBytes)), 0), videos: found.filter(({ v }) => v.kind === "video").length });
+  }
+  days.sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : 0));
   return json({
-    days, ...sum(days),
+    days, ...sum(days), files, windowDays: MINE_DAYS,
     uploaderCode: uploaderCode(a.caller), photoMaxBytes: PHOTO_MAX_BYTES,
     driveConnected: integration.exists && drive.status === "connected" && typeof drive.folderId === "string" && drive.folderId !== "",
   });
 }
-/** R35: my files of one date, newest first. Two equality filters need no composite index; if the database still
- * asks for one, the date alone is queried and the files filtered here. */
+/** R35: my files of one date, newest first (R49: only those uploaded in the last 7 days; the page now gets them with
+ * the list, this stays for pages opened before the update). */
 async function listMineDay(request: Request, env: Env): Promise<Response> {
   const a = await auth(request, env); if (isAuth(a)) return a;
   const date = dayParam(request); if (!date) return json({ error: "INVALID_DATE" }, 400);
-  let docs;
-  try {
-    docs = await runQuery(a.ctx, "photoUploads", { filters: [{ field: "date", op: "EQUAL", value: date }, { field: "uploadedBy", op: "EQUAL", value: a.userSub }], limit: DAY_SCAN, select: LIST_FIELDS });
-  } catch (error) {
-    if (!(error instanceof FirestoreError) || error.grpcStatus !== "FAILED_PRECONDITION") throw error;
-    docs = await runQuery(a.ctx, "photoUploads", { filters: [{ field: "date", op: "EQUAL", value: date }], limit: DAY_SCAN, select: LIST_FIELDS });
-  }
   const nowMs = Date.now();
-  const items = docs.map((doc) => ({ id: doc.id, v: fromFields(doc.fields) })).filter(({ v }) => v.uploadedBy === a.userSub)
-    .map(({ id, v }) => uploadItem(id, v, false, a.caller, nowMs)).sort(byNewest);
+  const items = (await myFilesOf(a.ctx, a.userSub, date)).filter(({ v }) => withinMine(v.uploadedAt, nowMs))
+    .map(({ id, v }) => uploadItem(id, v as Meta, false, a.caller, nowMs)).sort(byNewest);
   return json({ date, items });
+}
+
+// ---------------------------------------------------------------- R49: thumbnails in KV, Drive preview (D-091)
+/** KV key of one person's thumbnails of one activity date; the LINE ID is not in the key */
+export async function thumbKey(sub: string, date: string): Promise<string> {
+  return "thumbs:v1:" + await keyHash("thumbs-sub:" + sub) + ":" + date;
+}
+type ThumbMap = Record<string, string>;
+const UPLOAD_ID = /^[A-Za-z0-9]{20}$/;
+/** a thumbnail the page made: a JPEG data: URL, not too long, nothing but base64 after the prefix */
+export function validThumb(value: unknown): value is string {
+  return typeof value === "string" && value.length <= THUMB_CHARS_MAX && value.length > THUMB_PREFIX.length + 16 &&
+    value.startsWith(THUMB_PREFIX) && /^[A-Za-z0-9+/]+={0,2}$/.test(value.slice(THUMB_PREFIX.length));
+}
+/** merges new thumbnails into the stored ones; new IDs beyond THUMB_DAY_MAX are left out (stored ones are kept) */
+export function mergeThumbs(stored: ThumbMap | null, added: ThumbMap, max = THUMB_DAY_MAX): ThumbMap {
+  const out: ThumbMap = {};
+  for (const [id, url] of Object.entries(stored ?? {})) if (UPLOAD_ID.test(id) && validThumb(url)) out[id] = url;
+  for (const [id, url] of Object.entries(added)) if (id in out || Object.keys(out).length < max) out[id] = url;
+  return out;
+}
+async function forgetKvThumb(env: Env, sub: string, date: string, id: string): Promise<void> {
+  if (!env.VFS_CACHE || !DAY_ID.test(date) || !SUB_ID.test(sub)) return;
+  try {
+    const key = await thumbKey(sub, date);
+    const stored = await kvGetJson<ThumbMap>(env, key);
+    if (!stored || !(id in stored)) return;
+    delete stored[id];
+    await kvPutJson(env, key, stored, THUMB_TTL_SECONDS);
+  } catch { /* expires by itself */ }
+}
+/** POST /api/photos/mine/thumbs {date, thumbs: {uploadId: dataUrl}} — saved (merged) for 7 days; KV failing is not an error. */
+async function saveThumbs(request: Request, env: Env, url: URL): Promise<Response> {
+  const a = await auth(request, env); if (isAuth(a)) return a;
+  const origin = await checkMutation(request, url, a.sessionHash, env); if (origin) return origin;
+  if (!take("thumbs:" + a.userSub, THUMB_LIMIT)) return json({ error: "TOO_MANY_REQUESTS" }, 429);
+  let body: { date?: unknown; thumbs?: unknown };
+  try { body = JSON.parse((await readLimitedText(request, JSON_BODY_LIMIT)) ?? "") as typeof body; } catch { return json({ error: "THUMBS_INVALID" }, 400); }
+  const date = typeof body.date === "string" ? body.date : "";
+  if (!DAY_ID.test(date)) return json({ error: "INVALID_DATE" }, 400);
+  const given = body.thumbs && typeof body.thumbs === "object" && !Array.isArray(body.thumbs) ? Object.entries(body.thumbs as Record<string, unknown>) : [];
+  if (given.length === 0 || given.length > THUMB_BATCH_MAX || !given.every(([id, value]) => UPLOAD_ID.test(id) && validThumb(value))) return json({ error: "THUMBS_INVALID" }, 400);
+  if (!env.VFS_CACHE) return json({ ok: true, saved: 0 });
+  const key = await thumbKey(a.userSub, date);
+  const merged = mergeThumbs(await kvGetJson<ThumbMap>(env, key), Object.fromEntries(given) as ThumbMap);
+  const saved = await kvPutJson(env, key, merged, THUMB_TTL_SECONDS);
+  return json({ ok: true, saved: saved ? given.filter(([id]) => id in merged).length : 0 });
+}
+/** GET /api/photos/mine/thumbs?date= — my thumbnails of that date ({} when none or KV is not available). */
+async function readThumbs(request: Request, env: Env): Promise<Response> {
+  const a = await auth(request, env); if (isAuth(a)) return a;
+  const date = dayParam(request); if (!date) return json({ error: "INVALID_DATE" }, 400);
+  const stored = await kvGetJson<ThumbMap>(env, await thumbKey(a.userSub, date));
+  return json({ date, thumbs: mergeThumbs(stored, {}) });
+}
+/** Drive's thumbnail link with the size set to `edge`; null when it is not a Google image host (the Drive token is only sent there). */
+export function previewUrl(link: unknown, edge = PREVIEW_EDGE): string | null {
+  if (typeof link !== "string") return null;
+  let parsed: URL;
+  try { parsed = new URL(link); } catch { return null; }
+  if (parsed.protocol !== "https:" || !parsed.hostname.endsWith(".googleusercontent.com")) return null;
+  const sized = /=s\d+[^/=]*$/.test(link) ? link.replace(/=s\d+[^/=]*$/, "=s" + edge) : link + "=s" + edge;
+  return sized;
+}
+/**
+ * GET /api/photos/files/{id}/preview — the picture Drive made of the file, about 800 px, sent as image/jpeg (never the
+ * original, never Drive's address). Own uploads of the last 7 days (admins: any). 202 PREVIEW_NOT_READY when Drive has
+ * no picture yet (just uploaded, or a type it cannot preview).
+ */
+async function previewFile(request: Request, env: Env, id: string): Promise<Response> {
+  const a = await auth(request, env); if (isAuth(a)) return a;
+  if (!UPLOAD_ID.test(id)) return json({ error: "NOT_FOUND" }, 404);
+  if (!take("preview:" + a.userSub, PREVIEW_LIMIT)) return json({ error: "TOO_MANY_REQUESTS" }, 429);
+  const snap = await getDocument(a.ctx, "photoUploads/" + id);
+  const item = fromFields(snap.fields);
+  if (!snap.exists || (!a.caller.adminRole && (item.uploadedBy !== a.userSub || !withinMine(item.uploadedAt, Date.now())))) return json({ error: "NOT_FOUND" }, 404);
+  const fileId = typeof item.driveFileId === "string" ? item.driveFileId : "";
+  if (!fileId) return json({ error: "PREVIEW_NOT_READY" }, 202);
+  const tok = await token(env, a.ctx); if (tok instanceof Response) return tok;
+  const auth2 = { Authorization: "Bearer " + tok };
+  const meta = await fetch(DRIVE_FILES_URL + "/" + encodeURIComponent(fileId) + "?fields=thumbnailLink,trashed", { headers: auth2 });
+  if (meta.status === 404) return json({ error: "NOT_FOUND" }, 404);
+  if (!meta.ok) return json({ error: "PREVIEW_FAILED" }, 502);
+  const info = await meta.json() as { thumbnailLink?: string; trashed?: boolean };
+  if (info.trashed === true) return json({ error: "NOT_FOUND" }, 404);
+  const link = previewUrl(info.thumbnailLink);
+  if (!link) return json({ error: "PREVIEW_NOT_READY" }, 202);
+  const picture = await fetch(link, { headers: auth2, redirect: "follow" });
+  const type = (picture.headers.get("Content-Type") ?? "").split(";")[0].trim().toLowerCase();
+  if (picture.status === 404 || picture.status === 403) return json({ error: "PREVIEW_NOT_READY" }, 202);
+  if (!picture.ok || !/^image\/(jpeg|png|webp)$/.test(type)) return json({ error: "PREVIEW_FAILED" }, 502);
+  const declared = Number(picture.headers.get("Content-Length") ?? "0");
+  if (declared > PREVIEW_MAX_BYTES) return json({ error: "PREVIEW_FAILED" }, 502);
+  const bytes = await picture.arrayBuffer();
+  if (bytes.byteLength === 0 || bytes.byteLength > PREVIEW_MAX_BYTES) return json({ error: "PREVIEW_FAILED" }, 502);
+  return new Response(bytes, { status: 200, headers: {
+    "Content-Type": type, "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+    "Content-Disposition": "inline",
+  } });
 }
 async function adminCaller(request: Request, env: Env): Promise<{ ctx: FirestoreContext; caller: Caller } | Response> {
   const ctx = await getFirestoreContext(env);
@@ -637,6 +802,19 @@ export async function handlePhotoRequest(request: Request, env: Env, url: URL): 
   if (url.pathname === "/api/photos/folders") {
     if (request.method !== "POST") return json({ error: "METHOD_NOT_ALLOWED" }, 405);
     try { return await prepareFolder(request, env, url); } catch { return json({ error: "PHOTO_INTERNAL_ERROR" }, 500); }
+  }
+  // R49: thumbnails kept for my other devices, and Drive's preview of one file
+  if (url.pathname === "/api/photos/mine/thumbs") {
+    try {
+      if (request.method === "GET") return await readThumbs(request, env);
+      if (request.method === "POST") return await saveThumbs(request, env, url);
+      return json({ error: "METHOD_NOT_ALLOWED" }, 405);
+    } catch { return json({ error: "PHOTO_INTERNAL_ERROR" }, 500); }
+  }
+  const previewMatch = url.pathname.match(/^\/api\/photos\/files\/([^/]+)\/preview$/);
+  if (previewMatch) {
+    if (request.method !== "GET") return json({ error: "METHOD_NOT_ALLOWED" }, 405);
+    try { return await previewFile(request, env, previewMatch[1]); } catch { return json({ error: "PHOTO_INTERNAL_ERROR" }, 500); }
   }
   const fileMatch = url.pathname.match(/^\/api\/photos\/files\/([^/]+)$/);
   if (fileMatch) {

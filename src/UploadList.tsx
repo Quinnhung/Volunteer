@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { errorText, getJson } from "./scheduleFormat";
-import { clockText, forgetThumbs, thumbsFor, type ThumbRecord } from "./thumbs";
+import { clockText, fillThumbs, forgetThumbs, loadKvThumbs, loadPreview, thumbsFor, type ThumbRecord } from "./thumbs";
 
 // R15 (2026-12-04): upload lists with search and filters. R29: grouped by activity date (count and size, the Drive
 // folder for admins), each group can be folded; a wrong upload can be deleted (own files within 24 hours, admins any
@@ -14,6 +14,10 @@ import { clockText, forgetThumbs, thumbsFor, type ThumbRecord } from "./thumbs";
 // icon where there is none: videos, other devices, over 7 days). File names moved to the enlarged view, which also
 // has the delete button (not on the grid, against mistaken taps). The admins' list of everyone's uploads is unchanged
 // (no thumbnails: admins open the Drive folder).
+// R49 (2026-12-17, D-091): "我上傳的檔案" lists only the files uploaded in the last 7 days (grouped by activity date) and
+// they come with the list, so opening a date reads nothing more. A file without a thumbnail on this device (uploaded on
+// another one) gets it from the server once per date; the enlarged view fetches Drive's preview when this device has
+// no larger picture. No "顯示更早的日期" there any more.
 export type UploadItem = {
   id: string; fileName: string; originalFileName: string; kind: string; sizeBytes: number; date: string; uploadedAt: string | null;
   uploaderName?: string; uploaderCode?: string; fileUrl?: string | null;
@@ -24,6 +28,8 @@ export type UploadListResponse = {
   days: DaySummary[]; all: number; bytes: number;
   uploaders?: Array<{ key: string; name: string; code: string; count: number }>;
   uploaderCode?: string; photoMaxBytes?: number; driveConnected?: boolean;
+  /** R49, own list: the files of each date (last 7 days) */
+  files?: Record<string, UploadItem[]>; windowDays?: number;
 };
 type DayState = { items?: UploadItem[]; loading: boolean; error: string };
 
@@ -47,6 +53,12 @@ export function datesToOpen(days: DaySummary[], open: Set<string>, before: Map<s
   for (const day of days) if (day.count > (before.get(day.date) ?? 0)) next.add(day.date);
   return next;
 }
+
+/** R49: IDs listed without a thumbnail here whose date's thumbnails have not been asked for yet */
+export function missingThumbs(items: UploadItem[], have: Map<string, ThumbRecord>, asked: Set<string>): string[] {
+  return items.filter(item => item.kind !== "video" && !have.get(item.id)?.thumb && !asked.has(item.id)).map(item => item.id);
+}
+const uploadedMs = (item: UploadItem) => Date.parse(item.uploadedAt ?? "") || Date.now();
 
 /** R48: photo or video icon for a grid cell or picture without a thumbnail */
 export function FileIcon({ kind }: { kind: string }) {
@@ -73,6 +85,11 @@ export default function UploadList({ admin, refreshKey, onLoaded, csrfToken, onD
   const [reload, setReload] = useState(0);
   // R48: the thumbnails kept on this phone for the files of the open dates (own list only), and the enlarged file
   const [thumbs, setThumbs] = useState<Map<string, ThumbRecord>>(new Map());
+  // R49: pictures from the server this time (also shown when this browser does not keep them), the IDs already asked
+  // for, and the list of thumbnails read from this device (the server is asked only after that)
+  const fetched = useRef(new Map<string, ThumbRecord>());
+  const asked = useRef(new Set<string>());
+  const [thumbsReadFor, setThumbsReadFor] = useState<string | null>(null);
   const [viewing, setViewing] = useState<UploadItem | null>(null);
   const closeViewer = useCallback(() => setViewing(null), []);
   const loaded = useRef(onLoaded);
@@ -107,6 +124,11 @@ export default function UploadList({ admin, refreshKey, onLoaded, csrfToken, onD
         const next = datesToOpen(result.days, openRef.current, before.current);
         before.current = new Map(result.days.map(day => [day.date, day.count]));
         setOpen(next);
+        if (!admin) {
+          // R49: my files of the last 7 days came with the list
+          setDays(Object.fromEntries(result.days.map(day => [day.date, { items: result.files?.[day.date] ?? [], loading: false, error: "" }])));
+          return;
+        }
         // files of closed dates are forgotten (read again when opened); open dates are read again
         setDays(old => Object.fromEntries(Object.entries(old).filter(([date]) => next.has(date))));
         for (const date of next) loadDay(date);
@@ -124,16 +146,61 @@ export default function UploadList({ admin, refreshKey, onLoaded, csrfToken, onD
   function toggle(date: string) {
     const opening = !open.has(date);
     setOpen(old => { const next = new Set(old); if (opening) next.add(date); else next.delete(date); return next; });
-    if (opening && !days[date]?.items && !days[date]?.loading) loadDay(date);
+    if (admin && opening && !days[date]?.items && !days[date]?.loading) loadDay(date);
   }
   // R48: thumbnails are read from this phone for the files that are listed (nothing is asked from the server)
-  const loadedIds = useMemo(() => admin ? "" : Object.values(days).flatMap(day => day.items ?? []).filter(item => item.kind !== "video").map(item => item.id).sort().join("|"), [admin, days]);
+  // R49: videos too (their enlarged view may have Drive's preview kept here)
+  const loadedIds = useMemo(() => admin ? "" : Object.values(days).flatMap(day => day.items ?? []).map(item => item.id).sort().join("|"), [admin, days]);
   useEffect(() => {
     if (admin) return;
     let live = true;
-    void thumbsFor(loadedIds ? loadedIds.split("|") : []).then(found => { if (live) setThumbs(found); });
+    void thumbsFor(loadedIds ? loadedIds.split("|") : []).then(found => {
+      if (!live) return;
+      for (const [id, record] of fetched.current) {
+        const here = found.get(id);
+        found.set(id, { ...record, thumb: here?.thumb || record.thumb, large: here?.large || record.large });
+      }
+      setThumbs(found);
+      setThumbsReadFor(loadedIds + "#" + thumbVersion);
+    });
     return () => { live = false; };
   }, [admin, loadedIds, thumbVersion]);
+  /** R49: pictures from the server — kept on this device and shown now */
+  const addFetched = useCallback((records: ThumbRecord[]) => {
+    if (!records.length) return;
+    for (const record of records) {
+      const old = fetched.current.get(record.id);
+      fetched.current.set(record.id, { ...record, thumb: record.thumb || old?.thumb || "", large: record.large || old?.large || "" });
+    }
+    setThumbs(old => {
+      const next = new Map(old);
+      for (const record of records) {
+        const here = next.get(record.id);
+        next.set(record.id, { id: record.id, at: here?.at ?? record.at, thumb: here?.thumb || record.thumb, large: here?.large || record.large });
+      }
+      return next;
+    });
+  }, []);
+  // R49: an open date with photos that have no thumbnail here: ask the server once for that date's thumbnails
+  useEffect(() => {
+    if (admin || thumbsReadFor !== loadedIds + "#" + thumbVersion) return;
+    for (const date of open) {
+      const items = days[date]?.items ?? [];
+      const missing = missingThumbs(items, thumbs, asked.current);
+      if (!missing.length) continue;
+      for (const id of missing) asked.current.add(id);
+      void loadKvThumbs(date).then(async found => {
+        const records = items.filter(item => missing.includes(item.id) && found[item.id]).map(item => ({ id: item.id, thumb: found[item.id], large: "", at: uploadedMs(item) }));
+        if (!records.length) return;
+        addFetched(await fillThumbs(records).then(kept => kept.length ? kept : records));
+      });
+    }
+  }, [admin, open, days, thumbs, thumbsReadFor, loadedIds, thumbVersion, addFetched]);
+  const onPreview = useCallback((item: UploadItem, large: string) => {
+    const record = { id: item.id, thumb: "", large, at: uploadedMs(item) };
+    addFetched([record]);
+    void fillThumbs([record]);
+  }, [addFetched]);
 
   async function remove(item: UploadItem) {
     if (!csrfToken) return;
@@ -144,6 +211,7 @@ export default function UploadList({ admin, refreshKey, onLoaded, csrfToken, onD
       if (!res.ok) throw new Error((await res.json().catch(() => ({})) as { error?: string }).error ?? "REQUEST_FAILED");
       // R48: its pictures on this phone go too
       await forgetThumbs([item.id]);
+      fetched.current.delete(item.id);
       setViewing(current => current?.id === item.id ? null : current);
       // the page refreshes both lists through refreshKey; on its own the list reads itself again
       if (onDeleted) onDeleted(); else setReload(n => n + 1);
@@ -193,7 +261,8 @@ export default function UploadList({ admin, refreshKey, onLoaded, csrfToken, onD
     if (items.length === 0) return note(<span className="hint">{text || kind ? "這一天沒有符合的檔案" : "這一天沒有檔案"}</span>);
     return render(items);
   }
-  const visible = listed.slice(0, shown);
+  // R49: the own list is at most 7 days, so all its dates are shown
+  const visible = admin ? listed.slice(0, shown) : listed;
 
   return (
     <div className="stack">
@@ -220,10 +289,10 @@ export default function UploadList({ admin, refreshKey, onLoaded, csrfToken, onD
       {!data ? <p className="hint">載入中…</p> : (
         <>
           <p className="hint list-count" aria-live="polite">
-            共 {data.all} 個檔案・{mb(data.bytes)}・{data.days.length} 個日期{text ? "（搜尋只找展開的日期）" : ""}
+            {admin ? "共" : "最近 " + (data.windowDays ?? 7) + " 天上傳"} {data.all} 個檔案・{mb(data.bytes)}・{data.days.length} 個日期{text ? "（搜尋只找展開的日期）" : ""}
             {loading ? "・更新中…" : ""}
           </p>
-          {data.all === 0 ? <p className="empty">{admin ? (uploader ? "這位上傳者沒有檔案" : "還沒有任何上傳紀錄") : "還沒有上傳過檔案"}</p>
+          {data.all === 0 ? <p className="empty">{admin ? (uploader ? "這位上傳者沒有檔案" : "還沒有任何上傳紀錄") : "最近 " + (data.windowDays ?? 7) + " 天沒有上傳的檔案"}</p>
             : listed.length === 0 ? <p className="empty">沒有符合條件的檔案，可以清除篩選。</p>
             : admin ? (
               <div className="table-wrap">
@@ -261,11 +330,11 @@ export default function UploadList({ admin, refreshKey, onLoaded, csrfToken, onD
                     {open.has(day.date) ? body(day, items => (
                       <div className="thumb-grid">
                         {items.map(item => {
-                          const kept = thumbs.get(item.id);
+                          const picture = thumbs.get(item.id)?.thumb || thumbs.get(item.id)?.large || "";
                           return (
-                            <button className={"thumb-cell" + (kept ? "" : " thumb-cell-icon")} type="button" key={item.id} onClick={() => setViewing(item)}
+                            <button className={"thumb-cell" + (picture ? "" : " thumb-cell-icon")} type="button" key={item.id} onClick={() => setViewing(item)}
                               aria-label={item.fileName + "，" + when(item.uploadedAt) + " 上傳" + (item.kind === "video" ? "（影片）" : "")}>
-                              {kept ? <img src={kept.thumb} alt="" loading="lazy" decoding="async" /> : <FileIcon kind={item.kind} />}
+                              {picture ? <img src={picture} alt="" loading="lazy" decoding="async" /> : <FileIcon kind={item.kind} />}
                               <span className="thumb-time">{clockText(item.uploadedAt)}</span>
                             </button>
                           );
@@ -276,22 +345,27 @@ export default function UploadList({ admin, refreshKey, onLoaded, csrfToken, onD
                 ))}
               </div>
             )}
-          {listed.length > shown ? (
+          {admin && listed.length > shown ? (
             <div className="actions">
               <button className="btn" type="button" onClick={() => setShown(value => value + DAYS_SHOWN)}>顯示更早的日期（還有 {listed.length - shown} 個）</button>
             </div>
           ) : null}
         </>
       )}
-      {viewing ? <PhotoViewer item={viewing} picture={thumbs.get(viewing.id)?.large ?? null} code={data?.uploaderCode ?? ""}
-        deleteButton={deleteButton(viewing)} onClose={closeViewer} /> : null}
+      {viewing ? <PhotoViewer key={viewing.id} item={viewing} picture={thumbs.get(viewing.id)?.large || null} small={thumbs.get(viewing.id)?.thumb || null}
+        code={data?.uploaderCode ?? ""} deleteButton={deleteButton(viewing)} onClose={closeViewer} onPreview={onPreview} /> : null}
     </div>
   );
 }
 
-/** R48: the enlarged picture (from this phone) with the file's details; the delete button lives only here */
-function PhotoViewer({ item, picture, code, deleteButton, onClose }: { item: UploadItem; picture: string | null; code: string; deleteButton: ReactNode; onClose: () => void }) {
+/**
+ * R48: the enlarged picture (from this phone) with the file's details; the delete button lives only here.
+ * R49: without a larger picture here, Drive's preview is fetched once (the thumbnail is shown meanwhile).
+ */
+function PhotoViewer({ item, picture, small, code, deleteButton, onClose, onPreview }: { item: UploadItem; picture: string | null; small: string | null; code: string;
+  deleteButton: ReactNode; onClose: () => void; onPreview: (item: UploadItem, large: string) => void }) {
   const closeRef = useRef<HTMLButtonElement>(null);
+  const [preview, setPreview] = useState<"idle" | "loading" | "not_ready" | "failed">("idle");
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
     closeRef.current?.focus();
@@ -299,14 +373,31 @@ function PhotoViewer({ item, picture, code, deleteButton, onClose }: { item: Upl
     document.addEventListener("keydown", onKey);
     return () => { document.removeEventListener("keydown", onKey); before?.focus?.(); };
   }, [onClose]);
+  useEffect(() => {
+    if (picture) return;
+    let live = true;
+    setPreview("loading");
+    void loadPreview(item.id).then(result => {
+      if (!live) return;
+      if (result === "not_ready") setPreview("not_ready");
+      else if (!result) setPreview("failed");
+      else { setPreview("idle"); onPreview(item, result); }
+    });
+    return () => { live = false; };
+    // asked once each time the view opens (the view is keyed by the file)
+  }, []);
+  const shown = picture || small;
+  const note = preview === "loading" ? "正在載入預覽…" : preview === "not_ready" ? "雲端硬碟還在產生預覽，稍後再打開看看"
+    : preview === "failed" ? "預覽暫時載入不了" : "";
   return (
     <div className="photo-viewer-backdrop" onClick={onClose}>
       <div className="photo-viewer" role="dialog" aria-modal="true" aria-label={item.fileName} onClick={event => event.stopPropagation()}>
         <div className="photo-viewer-picture">
-          {picture ? <img src={picture} alt={item.fileName} /> : (
-            <div className="photo-viewer-none"><FileIcon kind={item.kind} /><span className="hint">{item.kind === "video" ? "影片不顯示預覽" : "這台裝置沒有這張照片的預覽（在別的裝置上傳、超過 7 天，或這個瀏覽器無法製作）"}</span></div>
+          {shown ? <img src={shown} alt={item.fileName} /> : (
+            <div className="photo-viewer-none"><FileIcon kind={item.kind} /><span className="hint">{note || (item.kind === "video" ? "這部影片沒有預覽" : "沒有這張照片的預覽")}</span></div>
           )}
         </div>
+        {shown && note ? <p className="hint photo-viewer-note" role="status">{note}</p> : null}
         <dl className="facts photo-viewer-facts">
           <div><dt>檔名</dt><dd className="file-name">{item.fileName}</dd></div>
           <div><dt>上傳時間</dt><dd>{when(item.uploadedAt)}</dd></div>

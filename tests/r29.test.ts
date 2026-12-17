@@ -192,24 +192,27 @@ const seed = (id: string, f: { by: string; date: string; hoursAgo: number; size?
   sizeBytes: { integerValue: String(f.size ?? 1048576) }, date: { stringValue: f.date }, uploadedAt: { timestampValue: new Date(NOW - f.hoursAgo * HOUR).toISOString() },
   uploaderName: { stringValue: "志工" }, uploaderCode: { stringValue: "V1" }, driveFileId: { stringValue: "drv-" + id }, folderId: { stringValue: f.folder ?? "fold-x" }, status: { stringValue: "completed" } } });
 const id = (s: string) => s.padEnd(20, "0");
-const NEW1 = id("Newone"), NEW2 = id("Newtwo"), OLD1 = id("Oldone"), WFILE = id("Wfile"), GONE = id("Gone"), FAILS = id("Fails");
+const NEW1 = id("Newone"), NEW2 = id("Newtwo"), OLD1 = id("Oldone"), MID1 = id("Midone"), WFILE = id("Wfile"), GONE = id("Gone"), FAILS = id("Fails");
 seed(NEW1, { by: V, date: "2026-12-05", hoursAgo: 1, size: 2 * 1048576, folder: "fold-a" });
 seed(NEW2, { by: V, date: "2026-12-05", hoursAgo: 23, size: 3 * 1048576, folder: "fold-a" });
-seed(OLD1, { by: V, date: "2026-12-01", hoursAgo: 30, folder: "fold-b" });
+// R49: 7 days (168 hours) instead of 24 hours
+seed(OLD1, { by: V, date: "2026-12-01", hoursAgo: 170, folder: "fold-b" });
+seed(MID1, { by: V, date: "2026-12-01", hoursAgo: 100, folder: "fold-b" });
 seed(WFILE, { by: W, date: "2026-12-01", hoursAgo: 2, folder: "fold-b" });
 let mine = await J(call("GET", "/api/photos/mine", { Cookie: ckV }));
 let mineDay = await J(call("GET", "/api/photos/mine/day?date=2026-12-05", { Cookie: ckV }));
 const oldDay = await J(call("GET", "/api/photos/mine/day?date=2026-12-01", { Cookie: ckV }));
 const byId = (list: any[], key: string) => list.find((x: any) => x.id === key);
-check("my list: own files within 24 hours can be deleted (and until when); older ones cannot", byId(mineDay.body.items, NEW1).canDelete === true && byId(mineDay.body.items, NEW2).canDelete === true &&
-  byId(oldDay.body.items, OLD1).canDelete === false && Math.abs(Date.parse(byId(mineDay.body.items, NEW1).deleteUntil) - (NOW - HOUR + 24 * HOUR)) < 2000, mineDay.body.items);
-check("my list by date: newest date first, count and size per date, no Drive folder or IDs (R35: from the date summaries)", JSON.stringify(mine.body.days) === JSON.stringify([
+check("R49 my list: own files within 7 days can be deleted (and until when); a file uploaded 170 hours ago is no longer listed", byId(mineDay.body.items, NEW1).canDelete === true && byId(mineDay.body.items, NEW2).canDelete === true &&
+  byId(oldDay.body.items, MID1).canDelete === true && !byId(oldDay.body.items, OLD1) && !byId(mine.body.files["2026-12-01"], OLD1) &&
+  Math.abs(Date.parse(byId(mineDay.body.items, NEW1).deleteUntil) - (NOW - HOUR + 168 * HOUR)) < 2000, mineDay.body.items);
+check("my list by date: newest date first, count and size per date (only files of the last 7 days), no Drive folder or IDs", JSON.stringify(mine.body.days) === JSON.stringify([
   { date: "2026-12-05", count: 2, bytes: 5 * 1048576, videos: 0 }, { date: "2026-12-01", count: 1, bytes: 1048576, videos: 0 }]) &&
   mineDay.body.items.every((x: any) => !("folderId" in x) && !("fileUrl" in x)), mine.body.days);
 let all = await J(call("GET", "/api/admin/photos", { Cookie: ckC }));
 const allDay = await J(call("GET", "/api/admin/photos/day?date=2026-12-01", { Cookie: ckC }));
-check("admin list: every file can be deleted; dates have the date folder link; items carry no folder ID", allDay.body.items.length === 2 && allDay.body.items.every((x: any) => x.canDelete === true && x.deleteUntil === null && !("folderId" in x)) &&
-  all.body.days.find((g: any) => g.date === "2026-12-01").folderUrl === "https://drive.google.com/drive/folders/fold-b" && all.body.days.find((g: any) => g.date === "2026-12-01").count === 2, all.body.days);
+check("admin list: every file can be deleted (older than 7 days too); dates have the date folder link; items carry no folder ID", allDay.body.items.length === 3 && allDay.body.items.every((x: any) => x.canDelete === true && x.deleteUntil === null && !("folderId" in x)) &&
+  all.body.days.find((g: any) => g.date === "2026-12-01").folderUrl === "https://drive.google.com/drive/folders/fold-b" && all.body.days.find((g: any) => g.date === "2026-12-01").count === 3, all.body.days);
 
 // ---------- delete
 const delFile = (key: string, ck = ckV, cs: string | null = csV) => call("DELETE", "/api/photos/files/" + key, H(ck, cs));
@@ -218,14 +221,14 @@ check("delete: CSRF 403, other origin 403, bad id 404, GET 405", (await delFile(
   (await call("DELETE", "/api/photos/files/" + NEW1, H(ckV, csV, "https://evil.test"))).status === 403 && (await delFile("bad!", ckV)).status === 404 &&
   (await call("GET", "/api/photos/files/" + NEW1, { Cookie: ckV })).status === 405 && store.has("photoUploads/" + NEW1));
 r = await J(delFile(NEW1));
-check("own file within 24 hours: Drive file to the trash, record removed, audit photo_delete with the file name", r.status === 200 && r.body.deleted === true && r.body.driveTrashed === true &&
+check("own file within 7 days: Drive file to the trash, record removed, audit photo_delete with the file name", r.status === 200 && r.body.deleted === true && r.body.driveTrashed === true &&
   trashed.includes("drv-" + NEW1) && !store.has("photoUploads/" + NEW1) && audits().length === 1 &&
   audits()[0].fields.targetName.stringValue.includes(NEW1 + ".jpg") && audits()[0].fields.target.stringValue === "photoUploads/" + NEW1 && audits()[0].fields.actorSub.stringValue === V, r);
 r = await J(delFile(OLD1));
-check("own file after 24 hours: refused (DELETE_WINDOW_PASSED), nothing changed", r.status === 403 && r.body.error === "DELETE_WINDOW_PASSED" && store.has("photoUploads/" + OLD1) && !trashed.includes("drv-" + OLD1));
-clockOffset = 22 * HOUR;
+check("own file after 7 days: refused (DELETE_WINDOW_PASSED), nothing changed", r.status === 403 && r.body.error === "DELETE_WINDOW_PASSED" && store.has("photoUploads/" + OLD1) && !trashed.includes("drv-" + OLD1));
+clockOffset = 146 * HOUR;
 r = await J(delFile(NEW2));
-check("the 24 hours count from the upload time (23 h + 22 h later: refused)", r.status === 403 && store.has("photoUploads/" + NEW2));
+check("the 7 days count from the upload time (23 h + 146 h later: refused)", r.status === 403 && r.body.hours === 168 && store.has("photoUploads/" + NEW2));
 clockOffset = 0;
 check("someone else's file: not found for a volunteer", (await delFile(WFILE)).status === 404 && store.has("photoUploads/" + WFILE));
 r = await J(delFile(OLD1, ckC, csC));
@@ -243,7 +246,7 @@ trashMode = "ok";
 check("deleted twice: second time not found", (await delFile(NEW1)).status === 404);
 mine = await J(call("GET", "/api/photos/mine", { Cookie: ckV }));
 mineDay = await J(call("GET", "/api/photos/mine/day?date=2026-12-05", { Cookie: ckV }));
-check("list after deleting: counts and dates updated", mine.body.all === 2 && !byId(mineDay.body.items, NEW1) && mine.body.days[0].count === 2 && mine.body.days.length === 1, mine.body);
+check("list after deleting: counts and dates updated", mine.body.all === 3 && !byId(mineDay.body.items, NEW1) && mine.body.days[0].count === 2 && mine.body.days.length === 2, mine.body);
 check("audit action has a Chinese name", ACTION_LABELS.photo_delete === "刪除上傳的照片或影片");
 
 // ---------- which file uploads next (the page)

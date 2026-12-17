@@ -4,7 +4,7 @@ import { StatusChip } from "./Feedback";
 import UploadList, { FileIcon } from "./UploadList";
 import type { UploadListResponse } from "./UploadList";
 import { errorText } from "./scheduleFormat";
-import { createThumbQueue, keepThumbs, pruneThumbs, type Thumbs } from "./thumbs";
+import { createThumbQueue, createThumbSync, keepThumbs, postThumbs, pruneThumbs, type Thumbs } from "./thumbs";
 
 // R14 (2026-12-04): photo / video upload for approved volunteers and all admins (moved from the super-admin Drive panel).
 // Files go to the super admin's Drive in date folders; the server adds the uploader's code to each file name.
@@ -16,7 +16,9 @@ import { createThumbQueue, keepThumbs, pruneThumbs, type Thumbs } from "./thumbs
 // paused files continue by themselves when the page is shown again.
 // R48 (2026-12-11, D-090): after the files are chosen the browser makes a small thumbnail of each photo, one at a time
 // and apart from the uploads (which do not wait for it). The progress list shows it; once the upload has finished
-// it is kept on this phone for 7 days for "我上傳的檔案" (src/thumbs.ts). Nothing extra is sent to the server.
+// it is kept on this phone for 7 days for "我上傳的檔案" (src/thumbs.ts).
+// R49 (2026-12-17, D-091): the small thumbnail is also sent to the server (a few at a time) for 7 days, so the same
+// person's other devices can show it; the list below shows the last 7 days of uploads.
 // thumb: undefined = still being made (or a video), null = none could be made
 type PhotoTask = { file: File; name: string; key: string; date: string; id?: string; sent: number; state: string; error?: string; thumb?: string | null };
 type Mine = Pick<UploadListResponse, "all" | "uploaderCode" | "driveConnected">;
@@ -101,6 +103,17 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
   const keptRef = useRef(new Set<string>());
   const [thumbVersion, setThumbVersion] = useState(0);
   useEffect(() => { void pruneThumbs(); }, []);
+  // R49: thumbnails sent for my other devices; what is still waiting goes at once when the page is hidden or left
+  const csrfRef = useRef(csrfToken);
+  csrfRef.current = csrfToken;
+  const thumbSync = useRef(createThumbSync(postThumbs(() => csrfRef.current)));
+  useEffect(() => {
+    const sync = thumbSync.current;
+    const onHide = () => { if (document.visibilityState === "hidden") void sync.flush(true); };
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", onHide);
+    return () => { document.removeEventListener("visibilitychange", onHide); window.removeEventListener("pagehide", onHide); void sync.flush(false); };
+  }, []);
   const onMine = useCallback((data: UploadListResponse) => {
     setMine({ all: data.all, uploaderCode: data.uploaderCode, driveConnected: data.driveConnected });
   }, []);
@@ -282,6 +295,8 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
       keptRef.current.add(task.key);
       madeRef.current.delete(task.key);
       void keepThumbs(task.id, made).then(ok => { if (ok) setThumbVersion(version => version + 1); });
+      // R49: and for my other devices (kept 7 days on the server)
+      thumbSync.current.add(task.date, task.id, made.thumb);
     }
   }, [photoTasks]);
   const driveOff = mine !== null && !mine.driveConnected;
@@ -414,8 +429,9 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
 
       <section className="task-group">
         <h3>我上傳的檔案</h3>
+        <p className="hint">只顯示最近 7 天內上傳的檔案（依活動日期分組），方便核對與刪除誤傳；超過 7 天會自動從這裡隱藏，原檔仍保存在雲端硬碟。點一下可以放大，看檔名或刪除。</p>
         <UploadList admin={false} refreshKey={listVersion + deletedCount} onLoaded={onMine} csrfToken={csrfToken} onDeleted={() => setDeletedCount(n => n + 1)} thumbVersion={thumbVersion} />
-        <p className="hint">照片的縮圖只存在這台手機的瀏覽器 7 天，給你自己確認用；點一下可以放大，看檔名或刪除。影片、在別的裝置上傳的、超過 7 天的會顯示圖示。</p>
+        <p className="hint">照片的小縮圖會暫存 7 天（這台裝置與網站各一份），讓你用自己的其他手機或電腦登入也看得到，到期自動清除。</p>
       </section>
 
       {isAdmin ? (

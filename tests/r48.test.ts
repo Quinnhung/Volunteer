@@ -113,8 +113,9 @@ check("a photo that cannot be decoded (or HEIC elsewhere) gets an icon, not an e
 
 // ---------------------------------------------------------------- the page
 const thumbs = code("src/thumbs.ts"), upload = code("src/PhotoUpload.tsx"), list = code("src/UploadList.tsx");
-check("nothing is sent anywhere: no fetch in thumbs.ts; data: pictures (the CSP is unchanged, no blob:)",
-  !thumbs.includes("fetch(") && !thumbs.includes("createObjectURL") && thumbs.includes('toDataURL("image/jpeg"') && read("public/_headers").includes("img-src 'self' data:;") && !read("public/_headers").includes("blob:"));
+// R49 (D-091) sends the small thumbnail to the Worker (KV, 7 days) and reads Drive previews; still data: only
+check("pictures are data: URLs (the CSP is unchanged, no blob:); the only requests are R49's own thumbnail and preview addresses",
+  [...thumbs.matchAll(/fetch\("([^"]+)"/g)].every(m => m[1].startsWith("/api/photos/")) && !thumbs.includes("createObjectURL") && thumbs.includes('toDataURL("image/jpeg"') && read("public/_headers").includes("img-src 'self' data:;") && !read("public/_headers").includes("blob:"));
 check("decoding: createImageBitmap one photo at a time, closed after use; videos skipped",
   thumbs.includes("createImageBitmap(file") && thumbs.includes("bitmap.close()") && thumbs.includes("isPhoto(name)"));
 check("upload page: thumbnails apart from the uploads, kept only after the upload finished, the cancelled one dropped",
@@ -131,7 +132,8 @@ check("my files: the enlarged view has the picture, file name, time, size, numbe
 check("my files: deleting removes the pictures on this phone; only the own list reads them (admins' table unchanged)",
   list.includes("await forgetThumbs([item.id])") && list.includes("if (admin) return;") && list.includes("<th>檔名</th><th>上傳者</th>"));
 check("search still works on the open dates (D-041), results in the grid", list.includes("state.items.filter(matches)") && list.includes("在展開的日期中搜尋檔名"));
-check("no server change: worker files do not mention thumbnails", !["worker/photos.ts", "worker/index.ts"].some(f => code(f).toLowerCase().includes("thumb")));
+// R49 (D-091) added the server side (worker/photos.ts); worker/index.ts still only routes
+check("worker/index.ts has nothing of its own about thumbnails (R49's are in photos.ts)", !code("worker/index.ts").toLowerCase().includes("thumb"));
 
 // ---------------------------------------------------------------- docs
 const decisions = read("docs/DECISIONS.md");

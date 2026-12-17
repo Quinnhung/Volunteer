@@ -14,6 +14,8 @@ import type { Env } from "./env";
 //                        Google Drive when the last piece is read, see backup.ts)
 //   roster-totals:v2     R36 (R41: v2, by task type): 志工名冊's 出席／時數 per volunteer, keyed by a hash of the LINE ID (filled on a miss for
 //                        10 min; removed when attendance is marked or a sign-up is cancelled by an admin)
+//   thumbs:v1:<hash>:<date> R49: one person's small photo thumbnails (240 px JPEG data: URLs) of one activity date, for
+//                        their other devices (7 days from the last addition; at most 200; hash of the LINE ID, see photos.ts)
 
 export const KV_MIN_TTL = 60; // Cloudflare's minimum expirationTtl
 
