@@ -238,9 +238,9 @@ super_admin 只能在 Firebase 主控台建立或調整。admin 由 super_admin 
 | 集合／文件 ID | 欄位 | 說明 |
 |---|---|---|
 | `photoDays/{YYYY-MM-DD}` | date、count、bytes、videos、folderId、updatedAt | 該活動日期全部檔案的數量、總大小、影片數；folderId 為日期資料夾（管理員清單的「開啟雲端資料夾」） |
-| `photoUserDays/{sub}_{YYYY-MM-DD}` | sub、date、count、bytes、videos、folderId、updatedAt | 某位上傳者在該日期的檔案（「我上傳的檔案」與管理員選上傳者時的日期清單） |
+| `photoUserDays/{sub}_{YYYY-MM-DD}` | sub、date、count、bytes、videos、folderId、updatedAt、lastUploadAt | 某位上傳者在該日期的檔案（管理員選上傳者時的日期清單）；lastUploadAt（R49）是最近一次上傳完成的時間，只在上傳時寫入（刪除不改），「我上傳的檔案」用它選出 7 天內有上傳的日期 |
 | `photoUsers/{sub}` | sub、name、code、count、bytes、videos、updatedAt | 某位上傳者的全部檔案；name、code 為最近一次上傳時的姓名與識別碼（管理員的上傳者選單） |
-| `photoStats/summary` | version（目前 1）、builtAt、files | 摘要已建立的紀錄 |
+| `photoStats/summary` | version（目前 2；R49 起為 2，版本較舊時自動重建一次以補上 lastUploadAt）、builtAt、files | 摘要已建立的紀錄 |
 
 - count 為 0（檔案都刪了）的摘要不顯示。
 - **重建**：`photoStats/summary` 不存在（R35 以前上傳的檔案、清空封測資料、還原備份後）時，下一次打開照片清單會讀 photoUploads（最多 5,000 筆）重新計算三種摘要、刪除已經沒有檔案的摘要，最後寫入 `photoStats/summary`。要重算時刪除這份文件即可。
@@ -532,6 +532,7 @@ Channel secret 與 access token 不在這裡（只在 Cloudflare 祕密）。這
 - announcements：status（= published）
 - photoUploads（R35）：date（管理員看某一天）；date＋uploadedBy 兩個等號條件（我上傳的檔案的某一天；Firestore 可合併單欄位索引，萬一要求複合索引就改為只用 date 再在 Worker 篩選）；只讀列表需要的欄位
 - photoUserDays：sub（我的日期、管理員選上傳者）；photoDays、photoUsers：不加條件（每個日期、每位上傳者各一份，數量小）
+- 「我上傳的檔案」（R49）：photoUserDays 依 sub 讀出後在 Worker 選 lastUploadAt 在 7 天內的日期（最多 10 個），每個日期用 date＋uploadedBy 兩個等號條件讀檔案，再在 Worker 篩出 uploadedAt 在 7 天內的；不用 uploadedAt 的範圍條件（會要求複合索引）
 - issueReports：不加條件
 - privacyNotices：不加條件（最多 100 筆，在 Worker 內依序號排序）
 - invites：不加條件（R32）；受邀志工送出申請時由 users 的 inviteHash 直接讀邀請文件，不用查詢
@@ -575,3 +576,4 @@ R23 起 Worker 用 Cloudflare Workers KV（命名空間 `volunteer-flow-sync-cac
 | `roster-totals:v2` | 志工名冊每位志工今年的出席統計：`{ "LINE sub 的 SHA-256 前 16 碼": [值勤次數, 服務時數, 增能課程次數, 訓練時數, 活動次數] }`，不含 LINE sub 與姓名（R36，D-077；R41 依類型改為 5 個數字並換鍵名，舊的 `roster-totals:v1` 不再讀，到期自然消失，D-082） | 10 分鐘；管理員標出勤或取消登記時刪除（R43 起重算只查今年的出席，D-084） |
 | `backup:v1:{工作}:{序號}:{亂數}` | 分批備份的一段（備份檔中間的原始文字，UTF-8 位元組；含個人資料），最後一步依序接成一個檔案上傳（R37，D-078） | 2 小時 |
 | `archive:v1:{工作}:{序號}:{亂數}` | 年度封存檔的一段（同上，含個人資料；R40，D-081） | 8 小時 |
+| `thumbs:v1:{雜湊}:{YYYY-MM-DD}` | 一位上傳者在一個活動日期的照片小縮圖：`{ "上傳紀錄編號": "data:image/jpeg;base64,…" }`（240 像素，每張最多 40,000 字元，最多 200 張）；雜湊為 LINE sub 的 SHA-256 前 16 碼，鍵與內容都不含 LINE sub（R49，D-091） | 7 天（每次加入時重算）；本人或管理員刪除檔案時移除那一張 |

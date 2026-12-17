@@ -82,9 +82,11 @@
 - Refresh Token 以 AES-256-GCM 加密存在 Firestore，金鑰為 `DRIVE_TOKEN_ENCRYPTION_KEY`；Access Token 只在 Worker 記憶體使用。Refresh Token 失效時改為 reauth_required，停止上傳並提示重新連線。
 - Drive 上傳工作階段網址以 AES-256-GCM 加密保存（與 Refresh Token 使用不同的 AAD），不傳給瀏覽器。
 - 上傳前檢查檔案大小、類型與檔頭，不只相信瀏覽器提供的 MIME type；上傳工作階段只有建立者本人可續傳與取消。
-- 刪除上傳的檔案（DELETE /api/photos/files/{id}，CSRF＋同源）：志工只能刪自己的、且在上傳後 24 小時內（時間以伺服器記錄的上傳完成時間計算）；別人的檔案對志工一律回 404，不透露是否存在。管理員可刪任何檔案。雲端檔案只移到垃圾桶不永久刪除，寫入 auditLogs（photo_delete）。建立日期資料夾（POST /api/photos/folders）的權限與上傳相同。
-- 照片清單（R35）：`GET /api/photos/mine`（我的日期摘要）與 `/api/photos/mine/day?date=`（我某一天的檔案）限可上傳的人，只回自己的；`GET /api/admin/photos`（全部日期與上傳者）與 `/api/admin/photos/day?date=&uploader=` 限管理員。上傳者以 LINE sub 雜湊後的 16 碼代號（uploaderKey）表示，回應不含 LINE sub、Drive 資料夾 ID 或上傳工作階段網址。
+- 刪除上傳的檔案（DELETE /api/photos/files/{id}，CSRF＋同源）：志工只能刪自己的、且在上傳後 7 天（168 小時）內（時間以伺服器記錄的上傳完成時間計算；R49 前為 24 小時，D-091）；別人的檔案對志工一律回 404，不透露是否存在。管理員可刪任何檔案。雲端檔案只移到垃圾桶不永久刪除，寫入 auditLogs（photo_delete）。建立日期資料夾（POST /api/photos/folders）的權限與上傳相同。
+- 照片清單（R35）：`GET /api/photos/mine`（R49 起：我最近 7 天上傳的檔案，依活動日期分組）與 `/api/photos/mine/day?date=`（我某一天 7 天內上傳的檔案）限可上傳的人，只回自己的；`GET /api/admin/photos`（全部日期與上傳者）與 `/api/admin/photos/day?date=&uploader=` 限管理員。上傳者以 LINE sub 雜湊後的 16 碼代號（uploaderKey）表示，回應不含 LINE sub、Drive 資料夾 ID 或上傳工作階段網址。
 - 超額代排（R31，D-072）：POST /api/admin/shifts/{id}/assign 帶 allowOverCapacity 時，後端檢查呼叫者為超級管理員，否則回 403 OVER_CAPACITY_SUPER_ONLY；名額檢查與計數更新都在同一個 Firestore 交易中，同時多筆超額代排不會算錯。超額期間遞補由後端拒絕（OVER_CAPACITY）。每次超額代排寫 auditLogs（registration_assign_over）。
+- 跨裝置縮圖（R49，D-091）：`POST /api/photos/mine/thumbs`（CSRF＋同源，限可上傳的人）只收本人的 240 像素縮圖：日期格式、上傳紀錄編號 20 碼英數、`data:image/jpeg;base64,` 開頭且其後只有 base64 字元、每張最多 40,000 字元、每次最多 12 張、請求內容最多 256 KB；存在 KV 鍵 `thumbs:v1:{LINE sub 雜湊}:{日期}`（每人自己的鍵，別人讀不到），7 天到期、每人每天最多 200 張。`GET /api/photos/mine/thumbs?date=` 只讀自己的鍵。每人每 10 分鐘最多 120 次寫入（Worker 記憶體計數）。
+- 雲端硬碟預覽（R49）：`GET /api/photos/files/{id}/preview` 限本人 7 天內的上傳（管理員不限；別人的對志工回 404）；Worker 讀 `thumbnailLink`，只在網址為 `https://*.googleusercontent.com` 時才帶超級管理員的 Drive 權杖抓取（其他網址不抓，回 202），尺寸固定 `=s800`、最多 1.5 MB、只接受 JPEG／PNG／WebP，回應為圖片本身（`private, no-store`、`nosniff`），不含雲端硬碟網址或權杖；每人每 10 分鐘最多 120 次。
 - Drive 檔名與檔案說明只寫姓名、識別碼與原始檔名，不寫 LINE sub。
 - 試算表寫入使用 USER_ENTERED，以 `=`、`+`、`-`、`@` 開頭的文字前面加單引號，避免被當成公式。試算表在超級管理員的雲端硬碟，其他人需手動共用。
 
@@ -123,7 +125,7 @@
 
 ## 9a. Workers KV 快取
 
-- KV（綁定 `VFS_CACHE`）只放：Firestore 與 Google Drive 的存取權杖（比實際到期早約 10 分鐘失效）、公開的網站設定與對外公告（D-062），以及志工名冊的出席次數與時數（10 分鐘，以 LINE sub 的 SHA-256 前 16 碼對應，R36，D-077；R41 起鍵 `roster-totals:v2`，每人 5 個數字：值勤次數與服務時數、增能課程次數與訓練時數、活動次數，仍不含 LINE sub 與姓名，D-082）。R46 起另放登入後看到的公告清單（鍵 `members:news:v1`，置頂與最新的 50 則已發布公告，含「志工限定」的公告內容；不含 LINE sub，D-088）：只有登入的志工與管理員的 API 會讀它，管理員修改公告時更新。不放 refresh token、Session、權限、名額或班表。
+- KV（綁定 `VFS_CACHE`）只放：Firestore 與 Google Drive 的存取權杖（比實際到期早約 10 分鐘失效）、公開的網站設定與對外公告（D-062），以及志工名冊的出席次數與時數（10 分鐘，以 LINE sub 的 SHA-256 前 16 碼對應，R36，D-077；R41 起鍵 `roster-totals:v2`，每人 5 個數字：值勤次數與服務時數、增能課程次數與訓練時數、活動次數，仍不含 LINE sub 與姓名，D-082）。R46 起另放登入後看到的公告清單（鍵 `members:news:v1`，置頂與最新的 50 則已發布公告，含「志工限定」的公告內容；不含 LINE sub，D-088）：只有登入的志工與管理員的 API 會讀它，管理員修改公告時更新。R49 起另放上傳者自己照片的 240 像素小縮圖（鍵 `thumbs:v1:{LINE sub 雜湊}:{日期}`，7 天到期，D-091）：只有本人的 API 會讀它；Cloudflare 帳號成員在 KV 頁面看得到這些縮圖（照片內容），和備份片段一樣要求帳號成員少。不放 refresh token、Session、權限、名額或班表。
 - **例外：分批備份的暫存片段**（R37，D-078，鍵 `backup:v1:` 開頭）是備份檔的一段，**含個人資料**（姓名、LINE sub、登記、出勤、問題回報內容等，和備份檔相同），2 小時後自動刪除；備份完成後不再讀取。年度封存的暫存片段（R40，D-081，鍵 `archive:v1:` 開頭）同樣含個人資料，8 小時後自動刪除。Cloudflare 帳號成員在 KV 頁面看得到這些片段，所以 Cloudflare 帳號成員要和超級管理員一樣少。片段不出現在 API 回應或記錄；鍵名只有工作代號、序號與亂數。
 - 權杖存在 KV，Cloudflare 帳號的成員看得到；權杖 1 小時內失效。Cloudflare 帳號成員要盡量少，成員異動時可在 KV 刪除 `gtoken:`、`drive-token:` 開頭的鍵（下次請求會重新取得）。
 - 權杖不出現在 API 回應、Worker 記錄或錯誤訊息（r23 模擬測試檢查）。

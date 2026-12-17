@@ -98,7 +98,7 @@ Cloudflare Worker  volunteer-flow-sync
 
 任務類型（R41，D-082）在 `src/taskKinds.ts`，網頁與 Worker 共用：四種類型與中文名稱、`kindOf`（沒有或不認得的值視為固定班次）、依類型加總出席（`addPresent`：值勤次數與服務時數、增能課程次數與訓練時數、活動次數）與一行文字（`totalsLine`）。出勤 API 標出席時在同一個交易讀任務，活動的時數存 null；我的班表、名冊、LINE、報表同步與年度封存都用同一套加總。
 
-上傳照片的縮圖（R48，D-090）在 `src/thumbs.ts`，只在瀏覽器：選好檔案後一次一張用 `createImageBitmap` 解碼（解碼前讀 JPEG／PNG 檔頭，超過 5,000 萬畫素不做；瀏覽器沒有轉正時依 EXIF 方向在 canvas 轉正），畫成長邊 240 與 800 像素的 JPEG `data:` 文字；上傳完成後以上傳紀錄編號存進 IndexedDB `vfs-thumbs`（7 天、300 張）。`src/UploadList.tsx` 的「我上傳的檔案」以本人清單的編號讀出，格狀顯示並有放大畫面；Worker 與資料都不變。
+上傳照片的縮圖（R48，D-090）在 `src/thumbs.ts`，只在瀏覽器：選好檔案後一次一張用 `createImageBitmap` 解碼（解碼前讀 JPEG／PNG 檔頭，超過 5,000 萬畫素不做；瀏覽器沒有轉正時依 EXIF 方向在 canvas 轉正），畫成長邊 240 與 800 像素的 JPEG `data:` 文字；上傳完成後以上傳紀錄編號存進 IndexedDB `vfs-thumbs`（7 天、300 張）。`src/UploadList.tsx` 的「我上傳的檔案」以本人清單的編號讀出，格狀顯示並有放大畫面。R49（D-091）起「我上傳的檔案」只列 7 天內上傳的（`GET /api/photos/mine` 依 `photoUserDays.lastUploadAt` 選日期、連同檔案回傳）；小縮圖另由 `createThumbSync` 分批送到 `POST /api/photos/mine/thumbs`，存 Workers KV `thumbs:v1:{雜湊}:{日期}` 7 天，別台裝置缺縮圖時讀 `GET /api/photos/mine/thumbs?date=` 並存回自己的 IndexedDB；放大畫面缺放大圖時讀 `GET /api/photos/files/{id}/preview`（Worker 以 Drive 的 `thumbnailLink` 取 `=s800` 圖片後回傳，網頁轉成 `data:`）。
 
 系統設定與資料報表的每個部分用 `src/Fold.tsx` 折疊（R41）：收合時不畫出內容，所以那一部分的資料要打開才讀；標題旁的提示（新成員加入方式、未處理問題回報、雲端硬碟要重新連線、備份需要處理、年度封存未完成）來自頁面本來就讀的網站設定、問題回報筆數與 `GET /api/admin/backup/status`（R41 加 driveStatus、archive）。
 
