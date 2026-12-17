@@ -8,6 +8,7 @@ import ArchivePanel from "./ArchivePanel";
 import Fold from "./Fold";
 import { runSteps } from "./steps";
 import DutyExport from "./DutyExport";
+import WatermarkPanel from "./WatermarkPanel";
 
 type Status = { driveConnected: boolean; url: string | null; lastSyncedAt: string | null };
 type SyncResult = { url: string; syncedAt: string; created: boolean; counts: { volunteers: number; registrations: number; shifts: number; photos?: number } };
@@ -17,7 +18,7 @@ export type SuperNotes = { driveStatus: string; archive: { year: string; state: 
 
 /** R41: 資料報表 in three folds, each drawn (and its data read) only when opened; the backup and the annual archive open
  * by themselves when they need the super admin. R47 (D-089): the first fold is 匯出到雲端硬碟 (before R47 it was the Google spreadsheet sync):
- * 資料報表 as before, and the 志工月／年執勤紀錄表. */
+ * 資料報表 as before, and the 志工月／年執勤紀錄表. R50 (D-092): a fourth fold, 照片加浮水印 (src/WatermarkPanel.tsx). */
 export default function Reports({ csrfToken, superAdmin = false, backupAlert = false, notes = { driveStatus: "", archive: null }, onBackupChanged = () => {} }: {
   csrfToken: string; superAdmin?: boolean; backupAlert?: boolean; notes?: SuperNotes; onBackupChanged?: () => void;
 }) {
@@ -27,6 +28,10 @@ export default function Reports({ csrfToken, superAdmin = false, backupAlert = f
       <Fold title="匯出到雲端硬碟">
         <SheetSync csrfToken={csrfToken} />
         <DutyExport csrfToken={csrfToken} />
+      </Fold>
+      {/* R50 (D-092): every admin; the list is read from the watermark script when the fold opens */}
+      <Fold title="照片加浮水印">
+        <WatermarkPanel csrfToken={csrfToken} />
       </Fold>
       {superAdmin ? (
         <Fold title="系統紀錄與備份" note={backupAlert ? "! 備份需要處理" : undefined} tone="red" openWhen={backupAlert}>

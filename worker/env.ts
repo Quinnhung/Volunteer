@@ -25,4 +25,7 @@ export interface Env {
   /** R26: LINE Official Account (Messaging API channel in the same provider as LINE Login). Both Secret. Optional: without them the bot is off. */
   LINE_MESSAGING_CHANNEL_SECRET?: string;
   LINE_MESSAGING_ACCESS_TOKEN?: string;
+  /** R50: the watermark Apps Script Web App (…/exec, Text) and its secret (Secret). Optional: without them 照片加浮水印 is off. */
+  GAS_WATERMARK_URL?: string;
+  GAS_WATERMARK_WEBHOOK_TOKEN?: string;
 }
