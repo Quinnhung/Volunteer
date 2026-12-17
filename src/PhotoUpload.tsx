@@ -90,7 +90,8 @@ export function externalBrowserUrl(href = typeof location === "undefined" ? "/" 
   } catch { return "/?openExternalBrowser=1"; }
 }
 
-export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string; isAdmin: boolean }) {
+/** R52 (D-094): `simple` = the new volunteer screens: big date and button, the long explanations under 「說明 ▼」 */
+export default function PhotoUpload({ csrfToken, isAdmin, simple = false }: { csrfToken: string; isAdmin: boolean; simple?: boolean }) {
   const [photoDate, setPhotoDate] = useState(() => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei" }).format(new Date()));
   const [photoTasks, setTasksState] = useState<PhotoTask[]>([]);
   // R25: the queue reads the latest list from a ref, so files chosen while another file is uploading join the queue
@@ -388,6 +389,85 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
   const detailsOpen = showDetails || photoTasks.length <= BATCH_DETAIL_OPEN;
   const shownTasks = detailsOpen ? photoTasks : stalled;
   const mbText = (bytes: number) => (bytes / 1048576).toFixed(bytes >= 104857600 ? 0 : 1) + " MB";
+  const fileInput = useRef<HTMLInputElement>(null);
+  const progressCard = batch.length ? (
+    <div className="batch-card" aria-live="polite">
+      <div className="batch-card-head">
+        <strong>{photoBusy ? `正在上傳，完成 ${batchDone} / ${batch.length}` : batchDone === batch.length ? `全部完成（${batchDone} 個）` : `完成 ${batchDone} / ${batch.length}`}</strong>
+        <span className="hint">{mbText(batchSent)} / {mbText(batchBytes)}</span>
+      </div>
+      <progress className="photo-progress" max={Math.max(batchBytes, 1)} value={batchSent} />
+      <div className="actions">
+        {photoTasks.length > BATCH_DETAIL_OPEN ? (
+          <button className="btn btn-small" type="button" aria-expanded={detailsOpen} onClick={() => setShowDetails(open => !open)}>{detailsOpen ? "收合明細" : `顯示明細（${photoTasks.length} 個）`}</button>
+        ) : null}
+        {!photoBusy && photoTasks.some(task => ["完成", "已取消"].includes(task.state)) ? <button className="btn btn-small" type="button" onClick={clearFinished}>清除已完成</button> : null}
+      </div>
+    </div>
+  ) : null;
+  const taskRows = shownTasks.map(task => (
+    <div className="photo-upload-item photo-upload-row" key={task.key}>
+      <span className="upload-thumb">{task.thumb ? <img src={task.thumb} alt="" /> : <FileIcon kind={isPhotoName(task.name) ? "photo" : "video"} />}</span>
+      <div className="photo-upload-main">
+      <div className="photo-upload-heading"><strong className="photo-upload-name">{task.name}</strong><span>{task.state}</span></div>
+      <p className="hint">{(task.sent / 1048576).toFixed(2)} / {(task.file.size / 1048576).toFixed(2)} MB（{Math.floor(task.sent / Math.max(task.file.size, 1) * 100)}%）</p>
+      <progress className="photo-progress" max={task.file.size} value={task.sent} />
+      <div className="actions">
+        {["已暫停", "失敗"].includes(task.state) ? <button className="btn btn-small" type="button" onClick={() => resume([task.key])}>繼續</button> : null}
+        {!["完成", "已取消"].includes(task.state) ? <button className="btn btn-small" type="button" disabled={task.state === "上傳中"} onClick={() => void cancelPhoto(task)}>取消</button> : null}
+      </div>
+      {task.error ? <p className="feedback feedback-error">{errorText(task.error)}</p> : null}
+      </div>
+    </div>
+  ));
+  const adminPart = (
+        <section className="task-group">
+          <h3>全部上傳紀錄（管理員）</h3>
+          {showAll ? (
+            <>
+              <UploadList admin refreshKey={listVersion + deletedCount} csrfToken={csrfToken} onDeleted={() => setDeletedCount(n => n + 1)} />
+              <p className="hint">檔案存放在超級管理員的雲端硬碟；其他管理員要開啟，需由超級管理員共用資料夾。</p>
+            </>
+          ) : (
+            <div className="actions"><button className="btn" type="button" onClick={() => setShowAll(true)}>顯示全部上傳紀錄</button></div>
+          )}
+        </section>
+  );
+  if (simple) {
+    return (
+      <div className="stack simple">
+        <article className="simple-card">
+          {driveOff ? <p className="simple-stop">目前無法上傳，請聯絡管理員</p> : null}
+          <label className="simple-select simple-date">活動日期<input className="input" type="date" value={photoDate} onChange={event => setPhotoDate(event.target.value)} /></label>
+          {inLineApp() ? (
+            <p className="simple-line-hint">在 LINE 裡上傳常會失敗，建議<a href={externalBrowserUrl()}>改用瀏覽器開啟</a></p>
+          ) : null}
+          <input ref={fileInput} className="visually-hidden" type="file" multiple disabled={driveOff} tabIndex={-1} aria-hidden="true"
+            accept="image/jpeg,image/png,image/heic,image/heif,video/mp4,video/quicktime,.jpg,.jpeg,.jfif,.png,.heic,.heif,.mp4,.mov" onChange={changePhotoFiles} />
+          <button className="btn btn-primary btn-block" type="button" disabled={driveOff} onClick={() => fileInput.current?.click()}>選照片上傳</button>
+          {photoErrors.map((error, i) => <p className="feedback feedback-error" key={i}>{error}</p>)}
+          {photoBusy ? <p className="feedback feedback-warn upload-banner" role="status">上傳中，請不要關閉這個頁面（還有 {remaining} 個）</p> : null}
+          {progressCard}
+          {taskRows}
+          {stalled.length > 1 ? <button className="btn btn-primary btn-block" type="button" onClick={() => resume(stalled.map(task => task.key))}>全部繼續上傳（{stalled.length} 個）</button> : null}
+          <details className="simple-fold simple-help">
+            <summary className="simple-fold-button">說明</summary>
+            <div className="simple-fold-body">
+              <p className="simple-detail">照片每張 30 MB 以內，影片不限大小，都保留原始畫質。</p>
+              <p className="simple-detail">可以一次選很多張，選好就會自動上傳。</p>
+              <p className="simple-detail">如果中途關掉了，重新選同一個檔案、同一個日期，會從中斷的地方繼續。</p>
+              <p className="simple-detail">下面只列出最近 7 天上傳的檔案，可以點開放大或刪除誤傳的檔案。</p>
+            </div>
+          </details>
+        </article>
+        <section className="stack">
+          <h2 className="simple-group-title">我最近上傳的</h2>
+          <UploadList admin={false} refreshKey={listVersion + deletedCount} onLoaded={onMine} csrfToken={csrfToken} onDeleted={() => setDeletedCount(n => n + 1)} thumbVersion={thumbVersion} />
+        </section>
+        {isAdmin ? adminPart : null}
+      </div>
+    );
+  }
   return (
     <div className="stack">
       <article className="card">
@@ -458,19 +538,7 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
         <p className="hint">照片的小縮圖會暫存 7 天（這台裝置與網站各一份），讓你用自己的其他手機或電腦登入也看得到，到期自動清除。</p>
       </section>
 
-      {isAdmin ? (
-        <section className="task-group">
-          <h3>全部上傳紀錄（管理員）</h3>
-          {showAll ? (
-            <>
-              <UploadList admin refreshKey={listVersion + deletedCount} csrfToken={csrfToken} onDeleted={() => setDeletedCount(n => n + 1)} />
-              <p className="hint">檔案存放在超級管理員的雲端硬碟；其他管理員要開啟，需由超級管理員共用資料夾。</p>
-            </>
-          ) : (
-            <div className="actions"><button className="btn" type="button" onClick={() => setShowAll(true)}>顯示全部上傳紀錄</button></div>
-          )}
-        </section>
-      ) : null}
+      {isAdmin ? adminPart : null}
     </div>
   );
 }

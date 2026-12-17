@@ -60,7 +60,7 @@ check("within 24 hours: 如需調整／如需請假或取消，請聯絡管理�
 check("服務紀錄: 未出席 (still the stored value absent)", shifts.includes('record.attendance === "absent" ? <StatusChip tone="red">未出席</StatusChip>'));
 check("server messages: CANCEL_DEADLINE_PASSED, CHANGE_DEADLINE_PASSED, MEMBER_GATE_CLOSED",
   errorText("CANCEL_DEADLINE_PASSED") === "開始前 24 小時內如需請假或取消，請聯絡管理員" && errorText("CHANGE_DEADLINE_PASSED") === "開始前 24 小時內如需調整，請聯絡管理員" &&
-  errorText("MEMBER_GATE_CLOSED") === "目前採邀請制，新夥伴請向管理員索取專屬邀請連結",
+  errorText("MEMBER_GATE_CLOSED") === "網站僅限本廠志工使用", // R52 (D-094)
   [errorText("CANCEL_DEADLINE_PASSED"), errorText("CHANGE_DEADLINE_PASSED"), errorText("MEMBER_GATE_CLOSED")]);
 
 // ================================================================ 3. admin screens
@@ -83,8 +83,8 @@ check("applicant: 志工申請已退回; 您先前的申請已退回，可以修
   app.includes('if (account.roles.application === "rejected") return "志工申請已退回";') && app.includes('<p className="feedback feedback-warn">您先前的申請已退回，可以修改後重新送出。</p>'));
 
 // ================================================================ 4. 新成員加入方式 and the turned-away login
-check("texts: 目前採邀請制…專屬邀請連結。 and 此 LINE 帳號尚未加入本隊。",
-  GATE_CLOSED_TEXT === "目前採邀請制，新夥伴請向管理員索取專屬邀請連結。" && NOT_MEMBER_TEXT === "此 LINE 帳號尚未加入本隊。");
+check("texts (R52): 網站僅限本廠志工使用。 and 此 LINE 帳號尚未加入本隊。",
+  GATE_CLOSED_TEXT === "網站僅限本廠志工使用。" && NOT_MEMBER_TEXT === "此 LINE 帳號尚未加入本隊。");
 check("login turned away: 此 LINE 帳號尚未加入本隊。目前採邀請制… in amber (not red); the home page's 第一次使用 shows only the second sentence",
   app.includes("{loginClosed ? <p className=\"feedback feedback-warn\" role=\"status\">{NOT_MEMBER_TEXT}{GATE_CLOSED_TEXT}</p> : null}") &&
   app.includes('site.memberGate === "closed" ? { ...site, firstUse: GATE_CLOSED_TEXT } : site'));

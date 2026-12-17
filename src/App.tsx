@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import AdminAccounts from "./AdminAccounts";
 import AdminTasks from "./AdminTasks";
 import Announcements from "./Announcements";
-import { AnnouncementBoard, PublicNews } from "./AnnouncementViews";
+import { AnnouncementBoard, PublicNews, SimpleBoard } from "./AnnouncementViews";
 import { IssueReportDialog, IssueReportList } from "./IssueReport";
 import DrivePanel from "./DrivePanel";
 import LineBotPanel from "./LineBotPanel";
@@ -13,6 +13,8 @@ import Reports, { type SuperNotes } from "./Reports";
 import Fold from "./Fold";
 import VolunteerRoster from "./VolunteerRoster";
 import VolunteerShifts from "./VolunteerShifts";
+import SimpleShifts from "./SimpleShifts";
+import { leaveSimpleUi, readFont, saveFont, simpleUi, takeNewPath, type FontSize } from "./simpleUi";
 import SiteSettingsPage from "./SiteSettings";
 import { InvitePanel, MemberGatePanel } from "./MemberAccess";
 import { BrandMark, LandingCard, SiteFooter } from "./SiteViews";
@@ -159,6 +161,9 @@ export default function App() {
   const [logoutError, setLogoutError] = useState("");
   const [driveNotice, setDriveNotice] = useState("");
   const [tab, setTab] = useState<string>(() => tabFromHash());
+  // R52 (D-094): the new volunteer screens, opened from "/new" and remembered on this device
+  const [simple, setSimple] = useState(() => { takeNewPath(); return simpleUi(); });
+  const [font, setFont] = useState<FontSize>(() => readFont());
   const [applicationInfo, setApplicationInfo] = useState<ApplicationMe | null>(null);
   const [applicationLoading, setApplicationLoading] = useState(false);
   const [applicationName, setApplicationName] = useState("");
@@ -558,11 +563,140 @@ export default function App() {
     );
   }
 
+  function adminPanel(active: TabKey) {
+    if (!account?.authenticated) return null;
+    const tabs = tabsFor(account);
+    const groups = TAB_GROUPS.map(group => ({ ...group, keys: group.keys.filter(key => tabs.includes(key)) })).filter(group => group.keys.length > 0);
+    return (
+              <section className={"tab-panel tab-panel-" + groupOf(active).tone} aria-labelledby="page-title">
+                <div className="tab-panel-head">
+                  {groups.length > 1 ? <span className="tab-panel-group">{groupName(groupOf(active).tone)}</span> : null}
+                  <h1 className="page-title" id="page-title">{tabName(active)}</h1>
+                </div>
+                {active === "mine" ? <VolunteerShifts key="mine" csrfToken={account.csrfToken} view="mine" /> : null}
+                {active === "open" ? <VolunteerShifts key="open" csrfToken={account.csrfToken} view="open" /> : null}
+                {active === "photos" ? <PhotoUpload csrfToken={account.csrfToken} isAdmin={account.roles.admin !== null} /> : null}
+                {active === "news" ? <Announcements csrfToken={account.csrfToken} onChanged={() => setNewsKey(key => key + 1)} /> : null}
+                {active === "apply" ? applicationTab(account) : null}
+                {active === "roster" ? (
+                  <>
+                    <InvitePanel csrfToken={account.csrfToken} scope="volunteer" />
+                    <VolunteerRoster csrfToken={account.csrfToken} onChanged={async () => { await refreshMe(); await refreshPending(); }} />
+                  </>
+                ) : null}
+                {active === "reports" ? <Reports csrfToken={account.csrfToken} superAdmin={isSuper} backupAlert={backupAlert} notes={superNotes} onBackupChanged={() => void refreshBackup()} /> : null}
+                {active === "tasks" ? <AdminTasks csrfToken={account.csrfToken} superAdmin={isSuper} /> : null}
+                {active === "system" ? (
+                  <>
+                    {/* R41: every part is folded; a part is drawn (and its data read) only when opened */}
+                    <Fold title="管理員">
+                      <AdminAccounts csrfToken={account.csrfToken} />
+                    </Fold>
+                    <Fold id="member-access" title="新成員加入方式與邀請連結" note={site.memberGate === "closed" ? "僅限邀請" : "自由申請"}>
+                      <MemberGatePanel csrfToken={account.csrfToken} settings={site} onChanged={settings => { markSiteSaved(); showSettings(settings); }} />
+                      <InvitePanel key={site.memberGate} csrfToken={account.csrfToken} scope="all" />
+                    </Fold>
+                    <Fold title="雲端硬碟（照片與報表）" note={driveNote || undefined} tone="red" openWhen={driveNote !== ""}>
+                      <DrivePanel csrfToken={account.csrfToken} />
+                    </Fold>
+                    <Fold title="LINE 機器人">
+                      <LineBotPanel csrfToken={account.csrfToken} />
+                    </Fold>
+                    <Fold id="backfill" title="補登服務紀錄">
+                      <BackfillSwitch csrfToken={account.csrfToken} />
+                    </Fold>
+                    <Fold id="issue-reports" title="問題回報" note={issueCount > 0 ? `${issueCount} 筆未處理` : undefined} tone="amber">
+                      <IssueReportList csrfToken={account.csrfToken} onChanged={() => void refreshIssues()} />
+                    </Fold>
+                  </>
+                ) : null}
+                {active === "site" ? <SiteSettingsPage csrfToken={account.csrfToken} onSaved={showSettings} /> : null}
+              </section>
+    );
+  }
+
   // ------------------------------------------------------------ signed in: compact header, side menu (desktop) or scrolling tabs (mobile)
   if (meState === "ready" && account?.authenticated) {
     const tabs = tabsFor(account);
     const active: TabKey | null = tabs.includes(tab as TabKey) ? tab as TabKey : tabs[0] ?? null;
     const groups = TAB_GROUPS.map(group => ({ ...group, keys: group.keys.filter(key => tabs.includes(key)) })).filter(group => group.keys.length > 0);
+    // R52: a volunteer (not an admin) gets fixed buttons under the header instead of the scrolling menu
+    const fixedNav = simple && groups.length === 1 && tabs.length > 1;
+    const volunteerTab = active !== null && groupOf(active).tone === "volunteer";
+    const chooseFont = (size: FontSize) => { setFont(size); saveFont(size); };
+    if (simple) {
+      return (
+        <div className={"app app-simple" + (font === "large" ? " font-large" : "")}>
+          <header className="simple-header">
+            <div className="simple-header-row">
+              <a className="app-brand" href="/" aria-label={site.siteName + "首頁"}>
+                <BrandMark mark={site.mark} />
+                <span className="app-brand-name">{site.siteName}</span>
+              </a>
+              <button className="btn btn-outline simple-logout" type="button" onClick={logout}>登出</button>
+            </div>
+            <div className="simple-header-row">
+              <span className="simple-who">{account.displayName || "已登入"}</span>
+              <span className="simple-font" role="group" aria-label="字體大小">
+                <span>字體：</span>
+                <button type="button" aria-pressed={font === "normal"} onClick={() => chooseFont("normal")}>標準</button>
+                <button type="button" aria-pressed={font === "large"} onClick={() => chooseFont("large")}>大</button>
+              </span>
+            </div>
+          </header>
+          {offlineBanner}
+          {logoutError ? <p className="notice-bar" role="alert">{logoutError}</p> : null}
+          {fixedNav ? (
+            <nav className="simple-nav" aria-label="功能選單">
+              {tabs.map(key => (
+                <button key={key} type="button" data-tab={key} aria-current={active === key ? "page" : undefined}
+                  className={active === key ? "simple-nav-on" : undefined} onClick={() => chooseTab(key)}>{tabName(key)}</button>
+              ))}
+            </nav>
+          ) : null}
+          <div className={"app-body" + (tabs.length > 1 && !fixedNav ? "" : " app-body-single")}>
+            {tabs.length > 1 && !fixedNav ? (
+              <nav className="app-nav" aria-label="功能選單" ref={navRef}>
+                {groups.map(group => (
+                  <div className={"nav-group nav-group-" + group.tone} key={group.tone}>
+                    {groups.length > 1 ? <p className="nav-label">{groupName(group.tone)}</p> : null}
+                    {group.keys.map(key => (
+                      <button key={key} type="button" data-tab={key} aria-current={active === key ? "page" : undefined}
+                        className={"nav-item" + (active === key ? " nav-item-active" : "")} onClick={() => chooseTab(key)}>
+                        <span>{tabName(key)}</span>
+                        {key === "tasks" && attendanceCount > 0 ? <span className="nav-badge" aria-label={attendanceCount + " 班待確認出勤"}>{attendanceCount}</span> : null}
+                        {key === "roster" && pendingCount > 0 ? <span className="nav-badge" aria-label={pendingCount + " 筆待審核"}>{pendingCount}</span> : null}
+                        {key === "reports" && (backupAlert || driveFull) ? <span className="nav-badge" aria-label={backupAlert ? "自動備份失敗" : "雲端硬碟空間快滿了"}>!</span> : null}
+                        {key === "system" && issueCount > 0 ? <span className="nav-badge" aria-label={issueCount + " 筆未處理的問題回報"}>{issueCount}</span> : null}
+                      </button>
+                    ))}
+                  </div>
+                ))}
+              </nav>
+            ) : null}
+            <main className="app-main">
+              {driveNotice ? <p className="feedback feedback-ok" role="status">{driveNotice}</p> : null}
+              {joinedNotice ? <p className="feedback feedback-ok" role="status">{joinedNotice}</p> : null}
+              {account.roles.volunteer === "active" || account.roles.admin ? <SimpleBoard refreshKey={newsKey} /> : null}
+              {active === null ? (
+                <article className="simple-card"><p className="simple-task">志工資格已停權</p><p className="simple-detail">目前無法登記班次，如有疑問請聯絡管理員。</p></article>
+              ) : volunteerTab ? (
+                <section className="simple-panel" aria-labelledby="page-title">
+                  <h1 className="simple-title" id="page-title">{tabName(active)}</h1>
+                  {active === "mine" ? <SimpleShifts key="mine" csrfToken={account.csrfToken} view="mine" onGoOpen={() => chooseTab("open")} /> : null}
+                  {active === "open" ? <SimpleShifts key="open" csrfToken={account.csrfToken} view="open" /> : null}
+                  {active === "photos" ? <PhotoUpload csrfToken={account.csrfToken} isAdmin={account.roles.admin !== null} simple /> : null}
+                  {active === "apply" ? applicationTab(account) : null}
+                </section>
+              ) : adminPanel(active)}
+            </main>
+          </div>
+          <SiteFooter settings={site} className="app-footer" onIssue={() => setIssueOpen(true)} contact />
+          <p className="simple-old"><button className="link-button" type="button" onClick={() => { leaveSimpleUi(); setSimple(false); }}>回到舊版畫面</button></p>
+          {issueOpen ? <IssueReportDialog loggedIn onClose={closeIssue} /> : null}
+        </div>
+      );
+    }
     return (
       <div className="app">
         <header className="app-header">
@@ -621,50 +755,7 @@ export default function App() {
                 <p className="hint">目前無法登記班次，如有疑問請聯絡管理員。</p>
               </article>
             ) : (
-              <section className={"tab-panel tab-panel-" + groupOf(active).tone} aria-labelledby="page-title">
-                <div className="tab-panel-head">
-                  {groups.length > 1 ? <span className="tab-panel-group">{groupName(groupOf(active).tone)}</span> : null}
-                  <h1 className="page-title" id="page-title">{tabName(active)}</h1>
-                </div>
-                {active === "mine" ? <VolunteerShifts key="mine" csrfToken={account.csrfToken} view="mine" /> : null}
-                {active === "open" ? <VolunteerShifts key="open" csrfToken={account.csrfToken} view="open" /> : null}
-                {active === "photos" ? <PhotoUpload csrfToken={account.csrfToken} isAdmin={account.roles.admin !== null} /> : null}
-                {active === "news" ? <Announcements csrfToken={account.csrfToken} onChanged={() => setNewsKey(key => key + 1)} /> : null}
-                {active === "apply" ? applicationTab(account) : null}
-                {active === "roster" ? (
-                  <>
-                    <InvitePanel csrfToken={account.csrfToken} scope="volunteer" />
-                    <VolunteerRoster csrfToken={account.csrfToken} onChanged={async () => { await refreshMe(); await refreshPending(); }} />
-                  </>
-                ) : null}
-                {active === "reports" ? <Reports csrfToken={account.csrfToken} superAdmin={isSuper} backupAlert={backupAlert} notes={superNotes} onBackupChanged={() => void refreshBackup()} /> : null}
-                {active === "tasks" ? <AdminTasks csrfToken={account.csrfToken} superAdmin={isSuper} /> : null}
-                {active === "system" ? (
-                  <>
-                    {/* R41: every part is folded; a part is drawn (and its data read) only when opened */}
-                    <Fold title="管理員">
-                      <AdminAccounts csrfToken={account.csrfToken} />
-                    </Fold>
-                    <Fold id="member-access" title="新成員加入方式與邀請連結" note={site.memberGate === "closed" ? "僅限邀請" : "自由申請"}>
-                      <MemberGatePanel csrfToken={account.csrfToken} settings={site} onChanged={settings => { markSiteSaved(); showSettings(settings); }} />
-                      <InvitePanel key={site.memberGate} csrfToken={account.csrfToken} scope="all" />
-                    </Fold>
-                    <Fold title="雲端硬碟（照片與報表）" note={driveNote || undefined} tone="red" openWhen={driveNote !== ""}>
-                      <DrivePanel csrfToken={account.csrfToken} />
-                    </Fold>
-                    <Fold title="LINE 機器人">
-                      <LineBotPanel csrfToken={account.csrfToken} />
-                    </Fold>
-                    <Fold id="backfill" title="補登服務紀錄">
-                      <BackfillSwitch csrfToken={account.csrfToken} />
-                    </Fold>
-                    <Fold id="issue-reports" title="問題回報" note={issueCount > 0 ? `${issueCount} 筆未處理` : undefined} tone="amber">
-                      <IssueReportList csrfToken={account.csrfToken} onChanged={() => void refreshIssues()} />
-                    </Fold>
-                  </>
-                ) : null}
-                {active === "site" ? <SiteSettingsPage csrfToken={account.csrfToken} onSaved={showSettings} /> : null}
-              </section>
+              adminPanel(active)
             )}
           </main>
         </div>
@@ -676,7 +767,7 @@ export default function App() {
 
   // ------------------------------------------------------------ signed out / checking: one compact card with the login button
   return (
-    <div className="landing">
+    <div className={"landing" + (simple ? " landing-simple" : "")}>
       {offlineBanner}
       {/* R32: while the gate is closed the 「第一次使用」 text says that new members join by invitation (R45: 邀請制) */}
       <LandingCard settings={site.memberGate === "closed" ? { ...site, firstUse: GATE_CLOSED_TEXT } : site} login={loginArea}

@@ -183,13 +183,31 @@ async function listAll(ctx: FirestoreContext): Promise<Response> {
   return json({ items: sortItems(docs.map((doc) => view(doc.id, fromFields(doc.fields), true))) });
 }
 
+// R52 (2026-12, D-094): only one announcement is pinned. Pinning one unpins the others in the same write (and the
+// answer names them, so the page can say 「已取消『○○』的置頂」). Usually there is one other at most; the query reads
+// only the title of pinned announcements (a single-field filter, no composite index).
+const PINNED_SCAN_MAX = 20;
+async function otherPinned(ctx: FirestoreContext, id: string): Promise<Array<{ id: string; title: string }>> {
+  const docs = await runQuery(ctx, "announcements", { filters: [{ field: "pinned", op: "EQUAL", value: true }], select: ["title"], limit: PINNED_SCAN_MAX });
+  return docs.filter((doc) => doc.id !== id).map((doc) => ({ id: doc.id, title: str(fromFields(doc.fields).title) }));
+}
+function unpinWrites(ctx: FirestoreContext, others: Array<{ id: string }>, now: Date): Array<Record<string, unknown>> {
+  return others.map((other) => ({
+    update: { name: docName(ctx, "announcements/" + other.id), fields: toFields({ pinned: false, updatedAt: now }) },
+    updateMask: { fieldPaths: ["pinned", "updatedAt"] },
+    currentDocument: { exists: true },
+  }));
+}
+
 async function create(ctx: FirestoreContext, actor: string, raw: Record<string, unknown>): Promise<Response> {
   const input = parseInput(raw, false);
   if (input instanceof Response) return input;
   const id = randomId();
   const now = new Date();
   const path = "announcements/" + id;
+  const others = input.pinned ? await otherPinned(ctx, id) : [];
   await commit(ctx, [
+    ...unpinWrites(ctx, others, now),
     {
       update: {
         name: docName(ctx, path),
@@ -202,7 +220,7 @@ async function create(ctx: FirestoreContext, actor: string, raw: Record<string, 
     },
     auditWrite(ctx, actor, "announcement_create", path, now),
   ]);
-  return json({ id }, 201);
+  return json({ id, unpinned: others.map((other) => other.title) }, 201);
 }
 
 async function update(ctx: FirestoreContext, actor: string, id: string, raw: Record<string, unknown>, remove: boolean): Promise<Response> {
@@ -211,6 +229,7 @@ async function update(ctx: FirestoreContext, actor: string, id: string, raw: Rec
   if (!doc.exists || !doc.updateTime) return fail("NOT_FOUND", 404);
   const now = new Date();
   let write: Record<string, unknown>;
+  let others: Array<{ id: string; title: string }> = [];
   if (remove) {
     write = { delete: docName(ctx, path), currentDocument: { updateTime: doc.updateTime } };
   } else {
@@ -220,6 +239,7 @@ async function update(ctx: FirestoreContext, actor: string, id: string, raw: Rec
     const current = fromFields(doc.fields);
     const fields: Record<string, string | boolean | Date | null> = { ...input, updatedAt: now };
     if (input.status === "published" && current.status !== "published") fields.publishedAt = now;
+    if (input.pinned === true) others = await otherPinned(ctx, id);
     write = {
       update: { name: docName(ctx, path), fields: toFields(fields) },
       updateMask: { fieldPaths: Object.keys(fields) },
@@ -227,12 +247,12 @@ async function update(ctx: FirestoreContext, actor: string, id: string, raw: Rec
     };
   }
   try {
-    await commit(ctx, [write, auditWrite(ctx, actor, remove ? "announcement_delete" : "announcement_update", path, now)]);
+    await commit(ctx, [write, ...unpinWrites(ctx, others, now), auditWrite(ctx, actor, remove ? "announcement_delete" : "announcement_update", path, now)]);
   } catch (error) {
     if (error instanceof FirestoreError && (error.grpcStatus === "FAILED_PRECONDITION" || error.status === 409)) return fail("ANNOUNCEMENT_CHANGED", 409);
     throw error;
   }
-  return json({ ok: true });
+  return json({ ok: true, unpinned: others.map((other) => other.title) });
 }
 
 export async function handleAnnouncementRequest(request: Request, env: Env, url: URL): Promise<Response | null> {

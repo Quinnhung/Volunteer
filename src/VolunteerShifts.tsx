@@ -7,14 +7,14 @@ import { Refreshing } from "./Feedback";
 import ServiceHistory, { KindTag, type PendingYear } from "./ServiceHistory";
 import { emptyTotals, type KindTotals, type TaskKind } from "./taskKinds";
 
-type ServiceRecord = {
+export type ServiceRecord = {
   shiftId: string; taskTitle: string; startAt: string; durationHours: number; durationMaxHours: number | null;
   attendance: "present" | "absent" | null; serviceHours: number | null; kind?: TaskKind;
 };
 // R40 (D-081): this year only (Taiwan time); earlier years still online come as `pending`, archived years from /api/shifts/history
-type Records = { year: string; items: ServiceRecord[]; presentCount: number; totalHours: number; totals?: KindTotals; pending?: PendingYear[] };
+export type Records = { year: string; items: ServiceRecord[]; presentCount: number; totalHours: number; totals?: KindTotals; pending?: PendingYear[] };
 
-type Shift = {
+export type Shift = {
   id: string;
   taskId: string;
   taskTitle: string;
@@ -80,20 +80,20 @@ export function hasGap(item: GapFields): boolean {
 export function isUrgent(item: GapFields, nowMs: number): boolean {
   return item.remaining !== null && item.remaining > 0 && Date.parse(item.startAt) - nowMs <= URGENT_DAYS * DAY_MS;
 }
-const byStart = (a: { startAt: string }, b: { startAt: string }) => Date.parse(a.startAt) - Date.parse(b.startAt);
-const CHANGE_HOURS_MS = 24 * 3600_000;
+export const byStart = (a: { startAt: string }, b: { startAt: string }) => Date.parse(a.startAt) - Date.parse(b.startAt);
+export const CHANGE_HOURS_MS = 24 * 3600_000;
 
 /** "09:00–12:00", "08:30 起，約 1～3 小時"; flexible slot: "08:30～12:00 自選開始" */
-function timeOnly(shift: Shift): string {
+export function timeOnly(shift: Shift): string {
   if (shift.kind === "flexible" && shift.endAt) return `${formatTime(shift.startAt)}～${formatTime(shift.endAt)} 自選開始`;
   if (shift.durationMaxHours) return `${formatTime(shift.startAt)} 起，${durationText(shift.durationHours, shift.durationMaxHours)}`;
   return `${formatTime(shift.startAt)}–${formatTime(new Date(Date.parse(shift.startAt) + shift.durationHours * 3600_000).toISOString())}`;
 }
-const isFlexible = (shift: Shift) => shift.kind === "flexible";
+export const isFlexible = (shift: Shift) => shift.kind === "flexible";
 
 // R23: 我的班表 and 任務清單 (R34; was 可登記班次) share this one list (kept while the page is open, see dataCache.ts)
-const SHIFTS_URL = "/api/shifts";
-type ShiftList = { items: Shift[] };
+export const SHIFTS_URL = "/api/shifts";
+export type ShiftList = { items: Shift[] };
 
 /**
  * R23: puts the shift returned after signing up / cancelling / changing the start time into the kept list. For a
@@ -114,7 +114,7 @@ export function withUpdatedShift(list: ShiftList, updated: Shift): ShiftList {
 /** R36 (D-077): 服務紀錄 changes only when an admin marks attendance; it is read again after 10 minutes (or on reload),
  * not each time the page comes back into view (it reads every shift the volunteer has served). */
 export const RECORDS_MAX_AGE_MS = 10 * 60_000;
-const hoursOf = (shift: Shift) => shift.durationMaxHours ? `${shift.durationHours}～${shift.durationMaxHours}` : String(shift.durationHours);
+export const hoursOf = (shift: Shift) => shift.durationMaxHours ? `${shift.durationHours}～${shift.durationMaxHours}` : String(shift.durationHours);
 
 /** view "mine" = shifts I am signed up for, by date; view "open" (任務清單) = every shift volunteers can see, in one of the three modes. */
 export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string; view: "mine" | "open" }) {

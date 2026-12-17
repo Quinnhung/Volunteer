@@ -118,3 +118,46 @@ export function PublicNews() {
     </section>
   );
 }
+
+/**
+ * R52 (D-094): the announcement at the top of the new volunteer screens. Only one is shown: the pinned one (there is
+ * at most one), otherwise the newest, as one line (a long title ends in "…") so it takes little room. Tapping the line
+ * opens it; only then 「更多公告（N）」 appears for the others, each again one line that opens when tapped.
+ */
+export function SimpleBoard({ refreshKey }: { refreshKey: number }) {
+  const board = useData<{ items: NewsItem[] }>("/api/announcements", 60_000);
+  const items = board.data?.items ?? [];
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [more, setMore] = useState(false);
+  const { reload } = board;
+  useEffect(() => { if (refreshKey > 0) void reload(); }, [refreshKey, reload]);
+  if (items.length === 0) return null;
+  const top = items.find(item => item.pinned) ?? items[0];
+  const rest = items.filter(item => item !== top);
+  const topOpen = openId === top.id || more;
+  const line = (item: NewsItem, main: boolean) => {
+    const open = main ? topOpen : openId === item.id;
+    return (
+      <div className={"simple-news" + (open ? " simple-news-open" : "")} key={item.id}>
+        <button className="simple-news-line" type="button" aria-expanded={open}
+          onClick={() => { if (main) { setMore(false); setOpenId(open ? null : item.id); } else setOpenId(open ? top.id : item.id); }}>
+          {main ? <span className="simple-news-tag">公告</span> : null}
+          <span className="simple-news-title">{item.title}</span>
+          <span className="simple-news-mark" aria-hidden="true">{open ? "▲" : "▼"}</span>
+        </button>
+        {open ? <div className="simple-news-body"><span className="simple-news-date">{shortDate(item.publishedAt)}</span><RichBody html={item.body} /></div> : null}
+      </div>
+    );
+  };
+  return (
+    <section className="simple-board" aria-label="公告">
+      {line(top, true)}
+      {topOpen && rest.length ? (
+        <>
+          <button className="simple-fold-button simple-board-more" type="button" aria-expanded={more} onClick={() => setMore(!more)}>更多公告（{rest.length}）{more ? "▲" : "▼"}</button>
+          {more ? rest.map(item => line(item, false)) : null}
+        </>
+      ) : null}
+    </section>
+  );
+}

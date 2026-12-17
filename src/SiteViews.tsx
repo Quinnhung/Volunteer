@@ -31,6 +31,7 @@ const FEATURE_ICONS = [
 
 /** The home page card. `login` is the login button (or a stand-in in the preview). */
 export function LandingCard({ settings, login, status, headingId = "landing-title" }: { settings: SiteSettings; login: ReactNode; status?: ReactNode; headingId?: string }) {
+  const features = [1, 2, 3].map(n => ({ n, title: settings["f" + n + "Title"], text: settings["f" + n + "Text"] })).filter(f => f.title || f.text);
   return (
     <main className="landing-card" aria-labelledby={headingId}>
       <div className="landing-brand">
@@ -43,14 +44,17 @@ export function LandingCard({ settings, login, status, headingId = "landing-titl
       {status}
       {login}
       {settings.firstUse ? <p className="landing-first pre-line">{settings.firstUse}</p> : null}
-      <ul className="landing-features">
-        {[1, 2, 3].map((n, index) => (
-          <li key={n}>
-            {FEATURE_ICONS[index]}
-            <span><strong>{settings["f" + n + "Title"]}</strong><small>{settings["f" + n + "Text"]}</small></span>
-          </li>
-        ))}
-      </ul>
+      {/* R52 (D-094): each title and text can be set to 不顯示; a feature with neither is left out */}
+      {features.length ? (
+        <ul className="landing-features">
+          {features.map(({ n, title, text }) => (
+            <li key={n}>
+              {FEATURE_ICONS[n - 1]}
+              <span>{title ? <strong>{title}</strong> : null}{text ? <small>{text}</small> : null}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
       <ContactLinks settings={settings} />
     </main>
   );

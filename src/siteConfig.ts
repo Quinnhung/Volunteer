@@ -60,12 +60,12 @@ export const BRAND_FIELDS: FieldDef[] = [
 export const HOME_FIELDS: FieldDef[] = [
   { key: "lead", label: "導語", def: "登記志工班次、查看公告與服務時數，也能上傳活動照片。", max: 120, kind: "multiline", blankable: true },
   { key: "firstUse", label: "「第一次使用」說明", def: "第一次使用？用 LINE 登入後填寫真實姓名送出申請，管理員核准後就能登記班次。", max: 120, kind: "multiline", blankable: true },
-  { key: "f1Title", label: "特色 1 標題", def: "登記班次", max: 10, kind: "line" },
-  { key: "f1Text", label: "特色 1 說明", def: "看可參加的活動，直接登記", max: 30, kind: "line" },
-  { key: "f2Title", label: "特色 2 標題", def: "服務紀錄", max: 10, kind: "line" },
-  { key: "f2Text", label: "特色 2 說明", def: "出席與服務時數一目了然", max: 30, kind: "line" },
-  { key: "f3Title", label: "特色 3 標題", def: "活動照片", max: 10, kind: "line" },
-  { key: "f3Text", label: "特色 3 說明", def: "用手機上傳原始照片、影片", max: 30, kind: "line" },
+  { key: "f1Title", label: "特色 1 標題", def: "登記班次", max: 10, kind: "line", blankable: true },
+  { key: "f1Text", label: "特色 1 說明", def: "看可參加的活動，直接登記", max: 30, kind: "line", blankable: true },
+  { key: "f2Title", label: "特色 2 標題", def: "服務紀錄", max: 10, kind: "line", blankable: true },
+  { key: "f2Text", label: "特色 2 說明", def: "出席與服務時數一目了然", max: 30, kind: "line", blankable: true },
+  { key: "f3Title", label: "特色 3 標題", def: "活動照片", max: 10, kind: "line", blankable: true },
+  { key: "f3Text", label: "特色 3 說明", def: "用手機上傳原始照片、影片", max: 30, kind: "line", blankable: true },
   { key: "footer", label: "頁尾文字", def: "V1 · 試營運", max: 40, kind: "line", blankable: true },
   { key: "phone", label: "聯絡電話", def: "", max: 20, kind: "phone", hint: "例如 02-2345-6789 轉 12" },
   { key: "lineId", label: "LINE 官方帳號", def: "", max: 100, kind: "lineId", hint: "@ 開頭的 ID，或 https://lin.ee/ 開頭的加好友網址" },
@@ -88,7 +88,7 @@ export type SiteSettings = Record<string, string> & { theme: ThemeId; memberGate
 export type MemberGate = "open" | "closed";
 /** R32: shown instead of the 「第一次使用」 text while the gate is closed (D-073). R45 (D-086): an invitation, not a
  * refusal; a login that was turned away gets NOT_MEMBER_TEXT in front of it. */
-export const GATE_CLOSED_TEXT = "目前採邀請制，新夥伴請向管理員索取專屬邀請連結。";
+export const GATE_CLOSED_TEXT = "網站僅限本廠志工使用。";
 export const NOT_MEMBER_TEXT = "此 LINE 帳號尚未加入本隊。";
 
 export function defaultSettings(): SiteSettings {
