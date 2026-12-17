@@ -924,3 +924,6 @@ textarea.input { min-height: 84px; resize: vertical; }
 .photo-viewer-note { margin: 0; text-align: center; }
 .watermark-form { display: grid; gap: 8px; max-width: 520px; }
 .watermark-form select { max-width: 100%; }
+/* R51: the LINE browser hint and long upload messages wrap inside the card */
+.line-browser-hint { margin: 0 0 10px; }
+.photo-upload-row .feedback { overflow-wrap: anywhere; word-break: break-word; max-width: 100%; }

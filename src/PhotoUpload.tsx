@@ -77,6 +77,19 @@ export function nextTask<T extends { key: string; name: string; state: string }>
 
 const withCode = (name: string, code: string) => { const dot = name.lastIndexOf("."); return dot < 0 ? name + "_" + code : name.slice(0, dot) + "_" + code + name.slice(dot); };
 
+/** R51 (D-093): LINE's own browser (its user agent has "Line/<version>"), where reading picked photos often fails */
+export function inLineApp(userAgent = typeof navigator === "undefined" ? "" : navigator.userAgent): boolean {
+  return /\bLine\/\d/i.test(userAgent);
+}
+/** this page with LINE's openExternalBrowser=1, which asks LINE to open it in the phone's browser */
+export function externalBrowserUrl(href = typeof location === "undefined" ? "/" : location.href): string {
+  try {
+    const url = new URL(href);
+    url.searchParams.set("openExternalBrowser", "1");
+    return url.toString();
+  } catch { return "/?openExternalBrowser=1"; }
+}
+
 export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string; isAdmin: boolean }) {
   const [photoDate, setPhotoDate] = useState(() => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei" }).format(new Date()));
   const [photoTasks, setTasksState] = useState<PhotoTask[]>([]);
@@ -174,6 +187,11 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
     } else files.push(...Array.from(event.dataTransfer.files));
     addFiles(files, folders ? ["資料夾不能直接拖進來：請打開資料夾，選取裡面的照片或影片再拖進來"] : []);
   }
+  /** R51: a request the browser could not send at all (TypeError, e.g. "Failed to fetch") is NETWORK_ERROR */
+  function uploadError(err: unknown, fallback = "NETWORK_ERROR"): string {
+    if (err instanceof TypeError) return "NETWORK_ERROR";
+    return err instanceof Error && err.message ? err.message : fallback;
+  }
   function patchPhoto(key: string, fields: Partial<PhotoTask>) {
     setPhotoTasks(old => old.map(task => task.key === key ? { ...task, ...fields } : task));
   }
@@ -218,7 +236,7 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
               await new Promise(resolve => setTimeout(resolve, [1000, 2000, 4000, 8000, 16000][retry]));
             } else throw new Error(data.error ?? "UPLOAD_FAILED");
           } catch (err) {
-            if (retry === 4) { patchPhoto(task.key, { state: "已暫停", sent, id, error: err instanceof Error ? err.message : "NETWORK_ERROR" }); return; }
+            if (retry === 4) { patchPhoto(task.key, { state: "已暫停", sent, id, error: uploadError(err) }); return; }
             await new Promise(resolve => setTimeout(resolve, [1000, 2000, 4000, 8000, 16000][retry]));
             const st = await status(id).catch(() => null);
             if (st?.status === "completed") { resumeStore.remove(task.key); patchPhoto(task.key, { state: "完成", sent: task.file.size, id }); return; }
@@ -229,7 +247,7 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
         patchPhoto(task.key, { sent, id, state: "上傳中" });
       }
       resumeStore.remove(task.key); patchPhoto(task.key, { state: "完成", sent: task.file.size, id });
-    } catch (err) { patchPhoto(task.key, { state: "失敗", error: err instanceof Error ? err.message : "UPLOAD_FAILED", id, sent }); }
+    } catch (err) { patchPhoto(task.key, { state: "失敗", error: uploadError(err, "UPLOAD_FAILED"), id, sent }); }
   }
   /** R29: makes the date folder before files of that date start, so parallel uploads do not each try to make it. */
   async function prepareFolder(date: string): Promise<string | null> {
@@ -387,6 +405,12 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
             <strong>{driveOff ? "雲端硬碟尚未連線，暫時不能上傳" : "把照片或影片拖到這裡"}</strong>
             {driveOff ? null : <span className="hint">可以一次拖多個檔案，放開就會開始上傳；也可以用下面的按鈕選檔案</span>}
           </div>
+        ) : null}
+        {inLineApp() ? (
+          <p className="feedback feedback-warn line-browser-hint">
+            在 LINE 裡開啟的頁面上傳照片常會失敗。建議點右上角選單，選「用預設瀏覽器開啟」，或用 Chrome、Safari 打開網站再上傳（第一次要再用 LINE 登入一次）。
+            {" "}<a href={externalBrowserUrl()}>用瀏覽器開啟</a>
+          </p>
         ) : null}
         <label className="field">選擇照片或影片（可一次選多個，選好就會自動上傳）<input className="input" type="file" multiple disabled={driveOff} accept="image/jpeg,image/png,image/heic,image/heif,video/mp4,video/quicktime,.jpg,.jpeg,.jfif,.png,.heic,.heif,.mp4,.mov" onChange={changePhotoFiles} /></label>
         {photoErrors.map((error, i) => <p className="feedback feedback-error" key={i}>{error}</p>)}

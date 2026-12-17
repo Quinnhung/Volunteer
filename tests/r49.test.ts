@@ -439,8 +439,9 @@ check("loadKvThumbs: only JPEG data: URLs kept; an error gives nothing", Object.
 check("blobToDataUrl: images only", await blobToDataUrl(new Blob(["<b>"], { type: "text/html" })) === null);
 const have = new Map<string, ThumbRecord>([["H1", { id: "H1", thumb: "data:x", large: "", at: 1 }], ["H2", { id: "H2", thumb: "", large: "data:y", at: 1 }]]);
 const listItems = ["H1", "H2", "H3", "H4", "H5"].map(id => ({ id, kind: id === "H5" ? "video" : "photo" })) as any[];
-check("missingThumbs: photos without a thumbnail here that were not asked for yet (videos have none on the server)",
-  JSON.stringify(missingThumbs(listItems, have, new Set(["H4"]))) === JSON.stringify(["H2", "H3"]));
+// R51 (D-093): videos too (Drive's cover), and a file with a larger picture here already has something to show
+check("missingThumbs: files (photos and videos) with no picture here that were not asked for yet",
+  JSON.stringify(missingThumbs(listItems, have, new Set(["H4"]))) === JSON.stringify(["H3", "H5"]));
 
 // ---------------------------------------------------------------- the page (source)
 const upload = read("src/PhotoUpload.tsx"), list = read("src/UploadList.tsx"), thumbsSrc = read("src/thumbs.ts");

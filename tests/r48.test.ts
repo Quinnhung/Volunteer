@@ -45,8 +45,9 @@ check("JPEG without EXIF: orientation 1", imageInfo(jpeg(800, 600, null))?.orien
 check("PNG: width and height", JSON.stringify(imageInfo(png(1920, 1080))) === JSON.stringify({ width: 1920, height: 1080, orientation: 1 }));
 check("not a picture, cut short, or a HEIC: null (decoding decides)", imageInfo(new Uint8Array([1, 2, 3, 4])) === null &&
   imageInfo(jpeg(4000, 3000, 6).slice(0, 30)) === null && imageInfo(new TextEncoder().encode("....ftypheic....")) === null);
-check("size guard: " + MAX_PIXELS / 1e6 + " megapixels (a 12 MP photo passes, a 200 MP one is skipped before decoding)",
-  4000 * 3000 <= MAX_PIXELS && 16320 * 12240 > MAX_PIXELS && read("src/thumbs.ts").includes("info.width * info.height > MAX_PIXELS"));
+// R51 (D-093): 250 MP when the browser shrinks while decoding, else the R48 50 MP (FULL_DECODE_MAX); see r51
+check("size guard: " + MAX_PIXELS / 1e6 + " megapixels when shrinking while decoding (a 200 MP photo passes, a 300 MP one is skipped before decoding)",
+  4000 * 3000 <= MAX_PIXELS && 16320 * 12240 <= MAX_PIXELS && 20000 * 15000 > MAX_PIXELS && read("src/thumbs.ts").includes("info.width * info.height > (shrink ? MAX_PIXELS : FULL_DECODE_MAX)"));
 check("sizes: long edge " + THUMB_EDGE + " and " + LARGE_EDGE + ", never enlarged",
   JSON.stringify(fitSize(4000, 3000, THUMB_EDGE)) === JSON.stringify({ width: 240, height: 180 }) && JSON.stringify(fitSize(3000, 4000, LARGE_EDGE)) === JSON.stringify({ width: 600, height: 800 }) &&
   JSON.stringify(fitSize(200, 100, LARGE_EDGE)) === JSON.stringify({ width: 200, height: 100 }));
