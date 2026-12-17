@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { errorText, getJson } from "./scheduleFormat";
-import { clockText, fillThumbs, forgetThumbs, loadKvThumbs, loadPreview, thumbsFor, type ThumbRecord } from "./thumbs";
+import { clockText, fillThumbs, forgetThumbs, loadDriveThumbs, loadKvThumbs, loadPreview, thumbsFor, type ThumbRecord } from "./thumbs";
 
 // R15 (2026-12-04): upload lists with search and filters. R29: grouped by activity date (count and size, the Drive
 // folder for admins), each group can be folded; a wrong upload can be deleted (own files within 24 hours, admins any
@@ -54,9 +54,9 @@ export function datesToOpen(days: DaySummary[], open: Set<string>, before: Map<s
   return next;
 }
 
-/** R49: IDs listed without a thumbnail here whose date's thumbnails have not been asked for yet */
+/** R49 / R51: IDs listed with no picture here (photos and videos) that were not asked for yet this time */
 export function missingThumbs(items: UploadItem[], have: Map<string, ThumbRecord>, asked: Set<string>): string[] {
-  return items.filter(item => item.kind !== "video" && !have.get(item.id)?.thumb && !asked.has(item.id)).map(item => item.id);
+  return items.filter(item => !(have.get(item.id)?.thumb || have.get(item.id)?.large) && !asked.has(item.id)).map(item => item.id);
 }
 const uploadedMs = (item: UploadItem) => Date.parse(item.uploadedAt ?? "") || Date.now();
 
@@ -181,7 +181,8 @@ export default function UploadList({ admin, refreshKey, onLoaded, csrfToken, onD
       return next;
     });
   }, []);
-  // R49: an open date with photos that have no thumbnail here: ask the server once for that date's thumbnails
+  // R49: an open date with files that have no picture here: ask KV once for that date's thumbnails;
+  // R51: what KV does not have is asked from Drive's own previews (photos and video covers), once
   useEffect(() => {
     if (admin || thumbsReadFor !== loadedIds + "#" + thumbVersion) return;
     for (const date of open) {
@@ -189,11 +190,14 @@ export default function UploadList({ admin, refreshKey, onLoaded, csrfToken, onD
       const missing = missingThumbs(items, thumbs, asked.current);
       if (!missing.length) continue;
       for (const id of missing) asked.current.add(id);
-      void loadKvThumbs(date).then(async found => {
+      void (async () => {
+        const found = await loadKvThumbs(date);
+        const rest = missing.filter(id => !found[id]);
+        if (rest.length) Object.assign(found, await loadDriveThumbs(date, rest));
         const records = items.filter(item => missing.includes(item.id) && found[item.id]).map(item => ({ id: item.id, thumb: found[item.id], large: "", at: uploadedMs(item) }));
         if (!records.length) return;
         addFetched(await fillThumbs(records).then(kept => kept.length ? kept : records));
-      });
+      })();
     }
   }, [admin, open, days, thumbs, thumbsReadFor, loadedIds, thumbVersion, addFetched]);
   const onPreview = useCallback((item: UploadItem, large: string) => {

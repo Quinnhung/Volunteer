@@ -55,6 +55,11 @@ export const PREVIEW_MAX_BYTES = 1_500_000;
 /** R49: per person and copy of the Worker (rateLimit.ts), against a page stuck in a loop */
 export const THUMB_LIMIT: Limit = { limit: 120, windowMs: 10 * 60_000 };
 export const PREVIEW_LIMIT: Limit = { limit: 120, windowMs: 10 * 60_000 };
+/** R51: Drive's small previews for files with no thumbnail anywhere — per request, size, bytes and per person */
+export const DRIVE_THUMB_BATCH = 16;
+export const DRIVE_THUMB_EDGE = 240;
+export const DRIVE_THUMB_MAX_BYTES = 200_000;
+export const DRIVE_THUMB_LIMIT: Limit = { limit: 60, windowMs: 10 * 60_000 };
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
@@ -593,13 +598,13 @@ export function recentDates(rows: Array<Record<string, unknown>>, nowMs: number,
 }
 /** R35 (R49: date given): my files of one date, newest first. Two equality filters need no composite index; if the
  * database still asks for one, the date alone is queried and the files filtered here. */
-async function myFilesOf(ctx: FirestoreContext, sub: string, date: string): Promise<Array<{ id: string; v: Record<string, unknown> }>> {
+async function myFilesOf(ctx: FirestoreContext, sub: string, date: string, select: string[] = LIST_FIELDS): Promise<Array<{ id: string; v: Record<string, unknown> }>> {
   let docs;
   try {
-    docs = await runQuery(ctx, "photoUploads", { filters: [{ field: "date", op: "EQUAL", value: date }, { field: "uploadedBy", op: "EQUAL", value: sub }], limit: DAY_SCAN, select: LIST_FIELDS });
+    docs = await runQuery(ctx, "photoUploads", { filters: [{ field: "date", op: "EQUAL", value: date }, { field: "uploadedBy", op: "EQUAL", value: sub }], limit: DAY_SCAN, select });
   } catch (error) {
     if (!(error instanceof FirestoreError) || error.grpcStatus !== "FAILED_PRECONDITION") throw error;
-    docs = await runQuery(ctx, "photoUploads", { filters: [{ field: "date", op: "EQUAL", value: date }], limit: DAY_SCAN, select: LIST_FIELDS });
+    docs = await runQuery(ctx, "photoUploads", { filters: [{ field: "date", op: "EQUAL", value: date }], limit: DAY_SCAN, select });
   }
   return docs.map((doc) => ({ id: doc.id, v: fromFields(doc.fields) as Record<string, unknown> })).filter(({ v }) => v.uploadedBy === sub);
 }
@@ -697,6 +702,75 @@ async function readThumbs(request: Request, env: Env): Promise<Response> {
   const stored = await kvGetJson<ThumbMap>(env, await thumbKey(a.userSub, date));
   return json({ date, thumbs: mergeThumbs(stored, {}) });
 }
+/** bytes to base64 (in pieces, so long pictures do not overflow the argument list) */
+export function toBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+const FOLDER_ID_SAFE = /^[A-Za-z0-9_-]{10,100}$/;
+/**
+ * R51 (D-093): GET /api/photos/mine/drive-thumbs?date=&ids= — small pictures (240 px) Drive made of my files of that
+ * date, for files with no thumbnail on this device or in KV (photos uploaded before R49 or from another browser,
+ * thumbnails the browser could not make, video covers). At most DRIVE_THUMB_BATCH IDs; only my uploads of the last
+ * 7 days. One Drive listing per date folder gives the preview links (only to *.googleusercontent.com is the token
+ * sent); files Drive has no picture for yet are left out. JPEG pictures are also merged into KV for the next device.
+ */
+async function driveThumbs(request: Request, env: Env, url: URL): Promise<Response> {
+  const a = await auth(request, env); if (isAuth(a)) return a;
+  const date = dayParam(request); if (!date) return json({ error: "INVALID_DATE" }, 400);
+  const ids = [...new Set((url.searchParams.get("ids") ?? "").split(",").filter(Boolean))];
+  if (ids.length === 0 || ids.length > DRIVE_THUMB_BATCH || !ids.every(id => UPLOAD_ID.test(id))) return json({ error: "THUMBS_INVALID" }, 400);
+  if (!take("drivethumbs:" + a.userSub, DRIVE_THUMB_LIMIT)) return json({ error: "TOO_MANY_REQUESTS" }, 429);
+  const nowMs = Date.now();
+  // the list fields plus where the file is in Drive (never sent to the page)
+  const mine = (await myFilesOf(a.ctx, a.userSub, date, [...LIST_FIELDS, "driveFileId", "folderId"]))
+    .filter(({ id, v }) => ids.includes(id) && withinMine(v.uploadedAt, nowMs) && typeof v.driveFileId === "string" && v.driveFileId !== "");
+  if (!mine.length) return json({ date, thumbs: {} });
+  const tok = await token(env, a.ctx); if (tok instanceof Response) return tok;
+  const headers = { Authorization: "Bearer " + tok };
+  // the preview links: one listing per date folder (usually one); a file without a recorded folder is asked by itself
+  const links = new Map<string, string>();
+  const folders = [...new Set(mine.map(({ v }) => typeof v.folderId === "string" ? v.folderId : "").filter(id => FOLDER_ID_SAFE.test(id)))].slice(0, 3);
+  for (const folder of folders) {
+    const q = encodeURIComponent("'" + folder + "' in parents and trashed = false");
+    const res = await fetch(DRIVE_FILES_URL + "?q=" + q + "&fields=files(id,thumbnailLink)&pageSize=1000", { headers });
+    if (!res.ok) continue;
+    const list = await res.json() as { files?: Array<{ id?: string; thumbnailLink?: string }> };
+    for (const f of list.files ?? []) if (f.id && f.thumbnailLink) links.set(f.id, f.thumbnailLink);
+  }
+  for (const { v } of mine) {
+    const fileId = String(v.driveFileId);
+    if (links.has(fileId) || (typeof v.folderId === "string" && folders.includes(v.folderId))) continue;
+    const res = await fetch(DRIVE_FILES_URL + "/" + encodeURIComponent(fileId) + "?fields=thumbnailLink,trashed", { headers });
+    if (!res.ok) continue;
+    const info = await res.json() as { thumbnailLink?: string; trashed?: boolean };
+    if (info.thumbnailLink && info.trashed !== true) links.set(fileId, info.thumbnailLink);
+  }
+  const thumbs: Record<string, string> = {};
+  await Promise.all(mine.map(async ({ id, v }) => {
+    const link = previewUrl(links.get(String(v.driveFileId)), DRIVE_THUMB_EDGE);
+    if (!link) return;
+    try {
+      const picture = await fetch(link, { headers, redirect: "follow" });
+      const type = (picture.headers.get("Content-Type") ?? "").split(";")[0].trim().toLowerCase();
+      if (!picture.ok || !/^image\/(jpeg|png|webp)$/.test(type) || Number(picture.headers.get("Content-Length") ?? "0") > DRIVE_THUMB_MAX_BYTES) return;
+      const bytes = new Uint8Array(await picture.arrayBuffer());
+      if (!bytes.length || bytes.length > DRIVE_THUMB_MAX_BYTES) return;
+      thumbs[id] = "data:" + type + ";base64," + toBase64(bytes);
+    } catch { /* left out: an icon this time */ }
+  }));
+  // kept for the next device too (JPEG only, the same checks as pictures sent by the browser)
+  const forKv = Object.fromEntries(Object.entries(thumbs).filter(([, picture]) => validThumb(picture)));
+  if (env.VFS_CACHE && Object.keys(forKv).length) {
+    try {
+      const key = await thumbKey(a.userSub, date);
+      await kvPutJson(env, key, mergeThumbs(await kvGetJson<ThumbMap>(env, key), forKv), THUMB_TTL_SECONDS);
+    } catch { /* not kept */ }
+  }
+  return json({ date, thumbs });
+}
+
 /** Drive's thumbnail link with the size set to `edge`; null when it is not a Google image host (the Drive token is only sent there). */
 export function previewUrl(link: unknown, edge = PREVIEW_EDGE): string | null {
   if (typeof link !== "string") return null;
@@ -804,6 +878,11 @@ export async function handlePhotoRequest(request: Request, env: Env, url: URL): 
     try { return await prepareFolder(request, env, url); } catch { return json({ error: "PHOTO_INTERNAL_ERROR" }, 500); }
   }
   // R49: thumbnails kept for my other devices, and Drive's preview of one file
+  // R51: Drive's small previews for files with no thumbnail anywhere
+  if (url.pathname === "/api/photos/mine/drive-thumbs") {
+    if (request.method !== "GET") return json({ error: "METHOD_NOT_ALLOWED" }, 405);
+    try { return await driveThumbs(request, env, url); } catch { return json({ error: "PHOTO_INTERNAL_ERROR" }, 500); }
+  }
   if (url.pathname === "/api/photos/mine/thumbs") {
     try {
       if (request.method === "GET") return await readThumbs(request, env);

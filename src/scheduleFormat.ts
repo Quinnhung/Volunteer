@@ -79,6 +79,10 @@ export function snapTime(time: string, step: 30 | 60): string {
   return `${pad(h)}:${pad(minutes)}`;
 }
 
+/** R51: an upload the browser could not send (network gone, or — often in LINE's browser — the file could not be read) */
+export const NETWORK_TEXT = "網路中斷或讀不到檔案。請按「繼續」；仍然失敗請重新選擇檔案，或改用 Chrome、Safari 等瀏覽器開啟網站。";
+/** R51: any other request that did not get through (the browser's own English words are not shown) */
+export const OFFLINE_TEXT = "網路連線中斷，請確認網路後再試一次。";
 export const ERROR_TEXT: Record<string, string> = {
   // R32: member gate and invitation links
   MEMBER_GATE_CLOSED: "目前採邀請制，新夥伴請向管理員索取專屬邀請連結",
@@ -204,7 +208,12 @@ export const ERROR_TEXT: Record<string, string> = {
   DRIVE_FOLDER_FAILED: "暫時無法建立資料夾，請稍後再試",
   UPLOAD_NOT_ACTIVE: "這次上傳已失效，請重新選擇檔案",
   PHOTO_INTERNAL_ERROR: "系統暫時無法處理，請稍後再試",
-  NETWORK_ERROR: "網路中斷，請按「繼續」",
+  // R51 (D-093): uploads that did not get through; and what browsers say for other requests that did not
+  NETWORK_ERROR: NETWORK_TEXT,
+  "Failed to fetch": OFFLINE_TEXT,
+  "Load failed": OFFLINE_TEXT,
+  "NetworkError when attempting to fetch resource.": OFFLINE_TEXT,
+  "Network request failed": OFFLINE_TEXT,
   LOGIN_REQUIRED: "登入已逾時，請重新整理頁面後再登入",
   CSRF_INVALID: "頁面已過期，請重新整理後再試",
   ORIGIN_MISMATCH: "頁面已過期，請重新整理後再試",

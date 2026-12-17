@@ -20,13 +20,22 @@
 // file without a thumbnail asks for that date's thumbnails once (fillThumbs keeps them here too). An enlarged picture
 // missing here is fetched once from Drive's own preview through the Worker (loadPreview, about 800 px) and kept as
 // `large`. Records made that way may have an empty `thumb` or `large` ("" = not available here).
+// R51 (2026-12-17, D-093): (1) photos are decoded already shrunk to LARGE_EDGE when the browser can (createImageBitmap
+// with resizeWidth; probed once), so phones with 50–200 megapixel cameras get thumbnails too without holding the
+// whole photo in memory (up to MAX_PIXELS; browsers that cannot shrink while decoding keep the old FULL_DECODE_MAX).
+// The uploaded file is still the untouched original. (2) A photo or video still without a thumbnail after KV gets one
+// from Drive's own small preview, a date at a time (loadDriveThumbs → /api/photos/mine/drive-thumbs); the Worker also
+// keeps those in KV for the next device.
 
 export const THUMB_EDGE = 240;
 export const LARGE_EDGE = 800;
 export const KEEP_DAYS = 7;
 export const KEEP_MS = KEEP_DAYS * 86400_000;
 export const MAX_KEPT = 300;
-export const MAX_PIXELS = 50_000_000;
+/** R51: largest photo (from its header) a thumbnail is made of when the browser shrinks while decoding */
+export const MAX_PIXELS = 250_000_000;
+/** the R48 limit, still used by browsers that can only decode the whole photo */
+export const FULL_DECODE_MAX = 50_000_000;
 /** pause after each photo so an older phone stays responsive (uploads run meanwhile) */
 export const PAUSE_MS = 120;
 
@@ -241,7 +250,9 @@ export function fitSize(width: number, height: number, edge: number): { width: n
  */
 export function needsTurn(info: ImageInfo, decoded: { width: number; height: number }): boolean {
   if (info.orientation <= 1 || info.width === info.height) return false;
-  const swapped = decoded.width === info.height && decoded.height === info.width;
+  // R51: compared by shape, as the decoded picture may already be shrunk
+  const shape = decoded.width / Math.max(decoded.height, 1);
+  const swapped = Math.abs(shape - info.height / info.width) < Math.abs(shape - info.width / info.height);
   if (info.orientation >= 5) return !swapped;
   // 2–4 keep the size: guessed from how the browser handles the others — modern browsers apply all of them
   return false;
@@ -252,19 +263,60 @@ export function needsTurn(info: ImageInfo, decoded: { width: number; height: num
 const isPhoto = (name: string) => /\.(jpe?g|jfif|png|heic|heif)$/i.test(name);
 const HEAD_BYTES = 262144;
 
+/**
+ * R51: whether this browser shrinks while decoding (createImageBitmap's resizeWidth); asked once with a 2×2 picture.
+ * Browsers that ignore the option would decode whole photos, so they keep FULL_DECODE_MAX.
+ */
+let resizeProbe: Promise<boolean> | null = null;
+export function canShrinkWhileDecoding(): Promise<boolean> {
+  if (!resizeProbe) {
+    resizeProbe = (async () => {
+      try {
+        if (typeof ImageData !== "function" || typeof createImageBitmap !== "function") return false;
+        const probe = await createImageBitmap(new ImageData(2, 2), { resizeWidth: 1, resizeHeight: 1 });
+        const ok = probe.width === 1 && probe.height === 1;
+        probe.close();
+        return ok;
+      } catch { return false; }
+    })();
+  }
+  return resizeProbe;
+}
+/** for the tests */
+export function setShrinkSupport(value: boolean | null): void { resizeProbe = value === null ? null : Promise.resolve(value); }
+
+/**
+ * R51: the width to ask the decoder for so the upright picture's long edge is LARGE_EDGE (never enlarged). Only the
+ * width is given, so the browser keeps the shape whichever way it applies the orientation (Chrome sizes the upright
+ * picture; drawing then fits it to LARGE_EDGE anyway).
+ */
+export function decodeWidth(info: ImageInfo, edge = LARGE_EDGE): number {
+  const sideways = info.orientation >= 5;
+  const w = sideways ? info.height : info.width, h = sideways ? info.width : info.height;
+  const long = Math.max(w, h, 1);
+  return Math.max(1, Math.round(w * Math.min(1, edge / long)));
+}
+
 /** Makes the thumbnail and the larger picture of one photo, or null (video, too large, cannot decode). */
 export async function makeThumbs(file: File, name = file.name): Promise<Thumbs | null> {
   if (!isPhoto(name) || typeof createImageBitmap !== "function" || typeof document === "undefined") return null;
   let info: ImageInfo | null = null;
   try { info = imageInfo(new Uint8Array(await file.slice(0, HEAD_BYTES).arrayBuffer())); } catch { info = null; }
-  if (info && info.width * info.height > MAX_PIXELS) return null;
+  // R51: shrink while decoding when the size is known and the browser can (much less memory for large photos)
+  const shrink = info !== null && await canShrinkWhileDecoding();
+  if (info && info.width * info.height > (shrink ? MAX_PIXELS : FULL_DECODE_MAX)) return null;
   // HEIC has no header we read: only browsers that decode it (Safari) get here with a size check skipped,
   // so a very large HEIC is still guarded by the decoded size below
   let bitmap: ImageBitmap | null = null;
   try {
-    try { bitmap = await createImageBitmap(file, { imageOrientation: "from-image" } as ImageBitmapOptions); }
-    catch { bitmap = await createImageBitmap(file); }
-    if (bitmap.width * bitmap.height > MAX_PIXELS) return null;
+    const options = { imageOrientation: "from-image", ...(shrink && info ? { resizeWidth: decodeWidth(info), resizeQuality: "high" } : {}) } as ImageBitmapOptions;
+    try { bitmap = await createImageBitmap(file, options); }
+    catch {
+      // without the options the whole photo is decoded: only when it is small enough
+      if (info && info.width * info.height > FULL_DECODE_MAX) return null;
+      bitmap = await createImageBitmap(file);
+    }
+    if (bitmap.width * bitmap.height > FULL_DECODE_MAX) return null;
     const turn = info ? needsTurn(info, bitmap) : false;
     const large = draw(bitmap, LARGE_EDGE, turn ? info!.orientation : 1, 0.82);
     bitmap.close(); bitmap = null;
@@ -452,4 +504,24 @@ export async function blobToDataUrl(blob: Blob): Promise<string | null> {
   let binary = "";
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return "data:" + type + ";base64," + btoa(binary);
+}
+
+/** R51: Drive's small previews asked for at most this many files per request (the Worker's outside-call limit) */
+export const DRIVE_THUMB_BATCH = 16;
+/**
+ * R51: small pictures of my files of one date from Drive's own previews (photos and video covers), for files that have
+ * none here or in KV. Asked DRIVE_THUMB_BATCH at a time; files Drive has no picture for yet are left out. Never throws.
+ */
+export async function loadDriveThumbs(date: string, ids: string[]): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (let i = 0; i < ids.length; i += DRIVE_THUMB_BATCH) {
+    const part = ids.slice(i, i + DRIVE_THUMB_BATCH);
+    try {
+      const res = await fetch("/api/photos/mine/drive-thumbs?date=" + encodeURIComponent(date) + "&ids=" + part.map(encodeURIComponent).join(","), { credentials: "same-origin" });
+      if (!res.ok) break;
+      const data = await res.json() as { thumbs?: Record<string, unknown> };
+      for (const [id, url] of Object.entries(data.thumbs ?? {})) if (part.includes(id) && typeof url === "string" && /^data:image\/(jpeg|png|webp);base64,/.test(url)) out[id] = url;
+    } catch { break; }
+  }
+  return out;
 }
