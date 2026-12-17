@@ -88,6 +88,7 @@
 - 跨裝置縮圖（R49，D-091）：`POST /api/photos/mine/thumbs`（CSRF＋同源，限可上傳的人）只收本人的 240 像素縮圖：日期格式、上傳紀錄編號 20 碼英數、`data:image/jpeg;base64,` 開頭且其後只有 base64 字元、每張最多 40,000 字元、每次最多 12 張、請求內容最多 256 KB；存在 KV 鍵 `thumbs:v1:{LINE sub 雜湊}:{日期}`（每人自己的鍵，別人讀不到），7 天到期、每人每天最多 200 張。`GET /api/photos/mine/thumbs?date=` 只讀自己的鍵。每人每 10 分鐘最多 120 次寫入（Worker 記憶體計數）。
 - 雲端硬碟預覽（R49）：`GET /api/photos/files/{id}/preview` 限本人 7 天內的上傳（管理員不限；別人的對志工回 404）；Worker 讀 `thumbnailLink`，只在網址為 `https://*.googleusercontent.com` 時才帶超級管理員的 Drive 權杖抓取（其他網址不抓，回 202），尺寸固定 `=s800`、最多 1.5 MB、只接受 JPEG／PNG／WebP，回應為圖片本身（`private, no-store`、`nosniff`），不含雲端硬碟網址或權杖；每人每 10 分鐘最多 120 次。
 - Drive 檔名與檔案說明只寫姓名、識別碼與原始檔名，不寫 LINE sub。
+- 照片加浮水印（R50，D-092）：裁切與加日期由超級管理員帳號的 Apps Script 網頁應用程式做（執行身分為擁有者、存取權「所有人」，所以**密鑰是唯一的保護**）。Worker 以 `GAS_WATERMARK_URL`（必須是 `https://script.google.com/macros/s/…/exec`）與 `GAS_WATERMARK_WEBHOOK_TOKEN`（Secret）呼叫：只用 POST、密鑰放在 JSON 內容（不放網址）、等待最多 110 秒；網頁只呼叫 `/api/admin/watermark/*`（所有管理員；POST 要 CSRF＋同源；每人每 10 分鐘 60 次），看不到網址與密鑰。指定資料夾只接受 Apps Script 剛列出的資料夾 ID（暫存在 KV `watermark:folders:v1` 10 分鐘）；Apps Script 也只處理「照片」資料夾底下兩層內的資料夾。Apps Script 端：密鑰設在指令碼屬性（repo 的 `gas/Config.gs` 不含 ID 與密鑰），沒設定時拒絕所有網頁呼叫，以固定時間比對；不接受 GET 與網址參數；錯誤不回傳程式細節；回應不是 JSON 時 Worker 統一回 `WATERMARK_BAD_RESPONSE`，不轉傳內容。
 - 試算表寫入使用 USER_ENTERED，以 `=`、`+`、`-`、`@` 開頭的文字前面加單引號，避免被當成公式。試算表在超級管理員的雲端硬碟，其他人需手動共用。
 
 ## 8. Audit Log
@@ -107,7 +108,7 @@
 | 外部服務 | drive_connect、sheets_sync（匯出資料報表）、duty_record_export（匯出志工執勤紀錄表，R47） |
 | 系統紀錄與備份 | system_log_sync、backup_manual（自動備份不寫 auditLogs，結果記在 system/backupStatus） |
 | LINE 機器人 | line_group_bind（操作人為在群組傳指令的超級管理員）、line_group_unbind |
-| 照片與影片 | photo_delete（記錄檔名與活動日期，因為上傳紀錄已刪除） |
+| 照片與影片 | photo_delete（記錄檔名與活動日期，因為上傳紀錄已刪除）、photo_watermark（照片加浮水印，R50：資料夾與加水印、移除、失敗的張數；沒有變動時不寫） |
 | 網站設定 | site_settings_update、privacy_notice_update |
 | 新成員門禁與邀請連結 | invite_create、invite_revoke、invite_use（操作人為加入的人；對象記角色與備註）、member_gate_close、member_gate_open |
 | 補登服務紀錄 | backfill_open、backfill_close（只限超級管理員）、service_import（每次送出記一筆，對象記新增幾人次與時數） |
@@ -189,7 +190,7 @@
 
 只列名稱，實際值由 Cloudflare 設定，清單與類型見 [操作手冊](OPERATIONS.md)：
 
-`LINE_LOGIN_CHANNEL_ID`、`LINE_LOGIN_CHANNEL_SECRET`、`LINE_LOGIN_CALLBACK_URL`、`LINE_OAUTH_STATE_SECRET`、`SESSION_HASH_SECRET`、`GCP_SERVICE_ACCOUNT_JSON`、`GOOGLE_OAUTH_CLIENT_ID`、`GOOGLE_OAUTH_CLIENT_SECRET`、`GOOGLE_OAUTH_CALLBACK_URL`、`DRIVE_TOKEN_ENCRYPTION_KEY`、`DRIVE_OWNER_EMAIL`、`LINE_MESSAGING_CHANNEL_SECRET`、`LINE_MESSAGING_ACCESS_TOKEN`
+`LINE_LOGIN_CHANNEL_ID`、`LINE_LOGIN_CHANNEL_SECRET`、`LINE_LOGIN_CALLBACK_URL`、`LINE_OAUTH_STATE_SECRET`、`SESSION_HASH_SECRET`、`GCP_SERVICE_ACCOUNT_JSON`、`GOOGLE_OAUTH_CLIENT_ID`、`GOOGLE_OAUTH_CLIENT_SECRET`、`GOOGLE_OAUTH_CALLBACK_URL`、`DRIVE_TOKEN_ENCRYPTION_KEY`、`DRIVE_OWNER_EMAIL`、`LINE_MESSAGING_CHANNEL_SECRET`、`LINE_MESSAGING_ACCESS_TOKEN`、`GAS_WATERMARK_URL`、`GAS_WATERMARK_WEBHOOK_TOKEN`（R50）
 
 R33 起程式不再讀 `DEV_ENDPOINTS_ENABLED`、`DEV_API_TOKEN`，Cloudflare 上的這兩個變數可以刪除。更換金鑰的步驟與影響見操作手冊第 19 節。
 
