@@ -45,8 +45,8 @@ const STEP_BYTES = 1_500_000;
 /** R37: a backup has at most 30 parts (the step that saves the file reads them all: outside-call budget) */
 export const MAX_PIECES = 30;
 export const PIECE_TTL_SECONDS = 2 * 3600;
-/** R37: cron "*\/2 19 * * 6" — the run at 19:58 UTC is the last chance to finish this week's backup.
- * R55 (D-096): a second cron "*\/2 19 * * 0" (Monday 03:00～03:58 Taiwan time) tries again when Sunday's backup did not
+/** R37: cron "*\/2 19 * * SAT" — the run at 19:58 UTC is the last chance to finish this week's backup.
+ * R55 (D-096): a second cron "*\/2 19 * * SUN" (Monday 03:00～03:58 Taiwan time) tries again when Sunday's backup did not
  * succeed (for example Workers KV had used up its daily writes); when Sunday's succeeded, each Monday run only reads
  * the job and stops. */
 export const RETRY_WEEKDAY = 1;

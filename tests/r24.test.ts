@@ -372,12 +372,16 @@ mf = backupsOf("manual");
 check("manual backups: only the newest 4 kept, older deleted", mf.length === KEEP_FILES && KEEP_FILES === 4 && JSON.parse(String(statusDoc().manualFiles)).length === 4, mf.length);
 
 // ================================================================ automatic backup (scheduled, R37: in steps)
-// R55 (D-096): plus Monday's second try ("*/2 19 * * 0")
-check("[R37] wrangler.jsonc: a run every 2 minutes, Saturday 19:00～19:58 UTC = Sunday 03:00～03:58 Taiwan", /"crons":\s*\["\*\/2 19 \* \* 6", "\*\/2 19 \* \* 0"\]/.test(readFileSync(join(root, "wrangler.jsonc"), "utf8")));
+// R55 (D-096): plus Monday's second try. R56 (D-097): weekday names — Cloudflare counts 1 = Sunday … 7 = Saturday, so
+// "6" ran on Friday 19:00 UTC (Saturday 03:00 Taiwan) and "0" was refused at deploy time.
+const crons = (readFileSync(join(root, "wrangler.jsonc"), "utf8").match(/"crons":\s*\[([^\]]*)\]/)?.[1] ?? "").match(/"[^"]+"/g)?.map(c => c.slice(1, -1)) ?? [];
+check("[R37] wrangler.jsonc: every 2 minutes, Saturday 19:00～19:58 UTC = Sunday 03:00～03:58 Taiwan, and Sunday UTC = Monday Taiwan (R55)", JSON.stringify(crons) === JSON.stringify(["*/2 19 * * SAT", "*/2 19 * * SUN"]), crons);
+// R56: Cloudflare's weekday field accepts 1-7 or SUN-SAT only; a number here is easy to get wrong
+check("[R56] the weekday is written as a name, never a number (Cloudflare: 1 = Sunday)", crons.every(c => /^[^ ]+ [^ ]+ [^ ]+ [^ ]+ (MON|TUE|WED|THU|FRI|SAT|SUN|\*)$/.test(c)), crons);
 const waits: Promise<unknown>[] = [];
 sub = 0;
 const firstRun = Date.UTC(2026, 11, 26, 19, 0);
-await (worker as any).scheduled({ cron: "*/2 19 * * 6", scheduledTime: firstRun }, env, { waitUntil: (p: Promise<unknown>) => waits.push(p) });
+await (worker as any).scheduled({ cron: "*/2 19 * * SAT", scheduledTime: firstRun }, env, { waitUntil: (p: Promise<unknown>) => waits.push(p) });
 await Promise.all(waits);
 check("[R37] the scheduled handler runs one step (this week's job started, nothing saved yet)", backupsOf("auto").length === 0 && sub <= 8 &&
   JSON.parse(fromFields(store.get("batchJobs/backupAuto")?.fields).state as string).key === "2026-12-27", sub);
