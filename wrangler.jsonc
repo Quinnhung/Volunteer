@@ -22,7 +22,9 @@
   // R37: one small step every 2 minutes from Saturday 19:00 to 19:58 UTC (Sunday 03:00～03:58 Taiwan time), so no run
   // goes past the free plan's limits; the run after the last part saves the file (worker/backup.ts).
   "triggers": {
-    "crons": ["*/2 19 * * 6", "*/2 19 * * 0"]
+    // R56 (D-097): weekday names, because Cloudflare counts 1 = Sunday … 7 = Saturday ("6" was Friday, "0" is refused).
+    // SAT 19:00 UTC = Sunday 03:00 Taiwan (weekly backup); SUN 19:00 UTC = Monday 03:00 Taiwan (second try).
+    "crons": ["*/2 19 * * SAT", "*/2 19 * * SUN"]
   },
   // R21: Workers Logs for the pilot. Cloudflare's invocation logs are off because they record full
   // URLs (LINE sub values in admin paths, one-time login codes in callback query strings); the

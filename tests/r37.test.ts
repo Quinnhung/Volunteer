@@ -361,7 +361,7 @@ const readRuns = runs.filter(r => r.stage === "read").length;
 check("[auto] one part per run, the run after the last part saves the file, all before 03:58", runs[runs.length - 1].stage === "saved" && readRuns === autoJob().pieces.length &&
   runs.length === readRuns + 1 && runs.length <= 30 && statusDoc2().autoOk === true, runs.map(r => r.stage));
 check("[auto] the file of that Sunday is named with its start time", [...files.values()].some(f => f.appProperties?.vfsBackup === "auto" && f.name === "備份-自動-2026-10-04-0300.json"));
-// R55 (D-096): Monday's runs (cron "*/2 19 * * 0") only read the job when Sunday's backup succeeded
+// R55 (D-096): Monday's runs (cron "*/2 19 * * SUN") only read the job when Sunday's backup succeeded
 const monday = (y: number, m: number, d: number, minute: number) => new Date(Date.UTC(y, m, d, 19, minute)); // Sunday UTC = Monday 03:00 Taiwan
 const autoFiles = () => [...files.values()].filter(f => f.appProperties?.vfsBackup === "auto" && !f.trashed).length;
 const beforeMonday = autoFiles();
