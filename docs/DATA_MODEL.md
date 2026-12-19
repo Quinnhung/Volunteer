@@ -189,6 +189,8 @@ super_admin 只能在 Firebase 主控台建立或調整。admin 由 super_admin 
 | attendanceBy / attendanceAt | string / timestamp | 標記出席的管理員與時間 |
 | presentYear | string / null | R43：出席時記下班次開始時間的台灣年度（例如 "2026"），志工名冊只查今年的出席（D-084）。不是出席就是 null；R43 之前的出席由志工名冊補上（班次已不存在的補空字串，不會被計入）；班次改到別的年度時一起改 |
 | presentKind | string / null | R43：出席時記下任務類型（fixed／flexible／training／event），志工名冊依此分開統計（D-082、D-084）；任務類型建立後不能改 |
+| changeNote | string | R57：管理員在志工登記後改了這個班次的日期／時間或地點："time"、"place" 或 "time,place"（D-098）。志工在網站或 LINE 看過一次就移除；沒有欄位＝沒有要提醒的 |
+| changedAt / changeSeenAt | timestamp | R57：最後一次標記的時間／志工看過的時間 |
 | updatedAt | timestamp | 更新時間 |
 
 出席只能在班次開始後標記；登記被取消或改為候補時，attendance、serviceHours、attendanceBy、attendanceAt、presentYear、presentKind 一起清為 null。presentYear 只是查詢用的索引：志工名冊仍會確認「正式登記且出席」才計入。

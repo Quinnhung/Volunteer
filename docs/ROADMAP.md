@@ -82,6 +82,8 @@
 | 8m | R55（＝PR #55）依任務下拉、時間「下午 14:00」與用詞統一（網站＋LINE）、網站已更新提示、自動備份星期一重試、營運文件（D-096） | Claude／小G | 進行中 |
 | 8m-1 | R55 實測（TEST_RECORD 第 37 節）；GitHub 分支保護、Cloudflare 非正式分支建置、健康檢查 GAS（OPERATIONS 第 34 節）；更新志工與管理員圖卡 | 專案擁有者／Claude | 未開始 |
 | 8n | R56 排程星期改寫英文縮寫（R55 部署時排程更新失敗；自動備份回到台灣時間星期日）（D-097） | Claude／小G | 進行中 |
+| 8o | R57（＝PR #57）班次改日期／時間或地點：管理員先確認並提醒、志工網站與 LINE 看到一次「本班次…已更新」；健康檢查 GAS 放 `gas/`（D-098） | Claude／小G | 進行中 |
+| 8o-1 | R57 實測（TEST_RECORD 第 39 節）；設定健康檢查 GAS（`gas/README.md`） | 專案擁有者 | 未開始 |
 | 8m-2 | 手機錯誤自動回報（/api/client-log，不含個資、限次數） | Claude／小G | 未開始 |
 | 8j | R50 照片加浮水印：資料報表「照片加浮水印」（處理一個資料夾、巡檢新照片，所有管理員）呼叫 Apps Script；Apps Script 修正版放 repo 的 `gas/`；照片放大畫面長檔名修正；R49-1 文件；刪除根目錄誤傳的 1151215room.html（D-092） | Claude／小G | 完成（PR #51） |
 | 8j-1 | R50 設定與實測：換新密鑰、更新 Apps Script 並重新部署、Cloudflare 兩個變數（OPERATIONS 第 32 節）；TEST_RECORD 第 33 節 | 專案擁有者 | 未開始 |
