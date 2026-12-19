@@ -9,7 +9,7 @@ import { tabName } from "./siteState";
 // in three parts (group, one-to-one, admins in one-to-one).
 
 // R38 (D-079): the rich menu should send the default names — the bot always understands them, even after 網站設定 renames a tab
-const defaultMenuWords = [defaultTabName("mine"), defaultTabName("open"), "我的時數", "最新公告", defaultTabName("photos"), "功能選單"].join("、");
+const defaultMenuWords = [defaultTabName("mine"), defaultTabName("open"), "服務紀錄", "最新公告", defaultTabName("photos"), "功能選單"].join("、");
 
 type Status = {
   configured: boolean;
@@ -87,7 +87,7 @@ export default function LineBotPanel({ csrfToken }: { csrfToken: string }) {
         <h4>群組指令</h4>
         <p className="hint">只在已綁定的群組、由管理員輸入才回覆。「週」「周」都可以；舊的指令（例如 /今日班表、/有名額班次）也照樣可用。</p>
         <dl className="facts line-commands">
-          <dt>/今日任務、/明日任務</dt><dd>當天的任務、地點與值勤人員</dd>
+          <dt>/今日任務、/明日任務</dt><dd>當天的任務、地點與執勤人員</dd>
           <dt>/本週任務</dt><dd>今天到本週日（已過去的日子不列）</dd>
           <dt>/下週任務</dt><dd>下週一到週日</dd>
           <dt>/未來5天任務</dt><dd>從今天起 5 天；天數可改 1～12，例如 /未來3天</dd>
@@ -99,7 +99,7 @@ export default function LineBotPanel({ csrfToken }: { csrfToken: string }) {
         <dl className="facts line-commands">
           <dt>{tabName("mine")}</dt><dd>接下來登記和候補的班次、可取消期限</dd>
           <dt>{tabName("open")}</dt><dd>未來 14 天還能登記或候補的班次</dd>
-          <dt>我的時數</dt><dd>今年的出席次數與時數</dd>
+          <dt>服務紀錄（舊名稱「我的時數」也可以）</dt><dd>今年的出席次數與時數</dd>
           <dt>最新公告</dt><dd>置頂與最新的公告</dd>
           <dt>{tabName("photos")}</dt><dd>檔名識別碼與上傳頁面</dd>
           <dt>功能選單</dt><dd>上面這些功能的說明</dd>
@@ -108,7 +108,7 @@ export default function LineBotPanel({ csrfToken }: { csrfToken: string }) {
         <h4>管理員一對一專屬</h4>
         <p className="hint">只在私訊回覆、群組裡不回，避免名單與個資出現在群組。</p>
         <dl className="facts line-commands">
-          <dt>/待辦</dt><dd>待審核申請、待確認出勤、有候補的班次</dd>
+          <dt>/待辦</dt><dd>待審核申請、待確認出席、有候補的班次</dd>
           <dt>/查志工 姓名或編號</dt><dd>某位志工接下來的班次與今年的時數</dd>
           <dt>群組指令</dt><dd>也可以在私訊輸入，先看看卡片的樣子</dd>
         </dl>

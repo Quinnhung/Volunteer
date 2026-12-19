@@ -5,7 +5,7 @@ import { tabName } from "./siteState";
 import ServiceHistory, { KindTag, type PendingYear } from "./ServiceHistory";
 import { emptyTotals, type KindTotals, type TaskKind } from "./taskKinds";
 import BigNotice, { type Notice } from "./BigNotice";
-import { clockText, dayText, nearDay } from "./simpleUi";
+import { clockRange, clockText, dayText, nearDay, whenText } from "./timeText";
 
 export type ServiceRecord = {
   shiftId: string; taskTitle: string; startAt: string; durationHours: number; durationMaxHours: number | null;
@@ -82,6 +82,18 @@ export function hasGap(item: GapFields): boolean {
 export function inGapList(item: GapFields): boolean {
   return hasGap(item) || (item.status !== "cancelled" && item.signupState === "not_yet" && item.myStatus === null && item.remaining !== 0);
 }
+/** R55 (D-096): the tasks in 選任務 — those with a shift a volunteer can see (not cancelled), in order of their first shift */
+export function tasksOf(items: Shift[]): Array<{ taskId: string; title: string; count: number }> {
+  const out: Array<{ taskId: string; title: string; count: number; first: number }> = [];
+  for (const item of items) {
+    if (item.status === "cancelled") continue;
+    const at = Date.parse(item.startAt);
+    const found = out.find(o => o.taskId === item.taskId);
+    if (found) { found.count += 1; found.first = Math.min(found.first, at); }
+    else out.push({ taskId: item.taskId, title: item.taskTitle, count: 1, first: at });
+  }
+  return out.sort((a, b) => a.first - b.first || a.title.localeCompare(b.title, "zh-Hant")).map(({ taskId, title, count }) => ({ taskId, title, count }));
+}
 /** R34: still needs people and starts within URGENT_DAYS */
 export function isUrgent(item: GapFields, nowMs: number): boolean {
   return item.remaining !== null && item.remaining > 0 && Date.parse(item.startAt) - nowMs <= URGENT_DAYS * DAY_MS;
@@ -132,26 +144,21 @@ const QUERY_MODES: OpenMode[] = ["date", "task"];
 /** R53: words for asking for leave once the volunteer can no longer cancel */
 export const LEAVE_TEXT = "不可取消，如需請假，請聯繫廠內人員";
 /** R53: 「12/27（日）上午 9:00後，不可自行取消」 next to 「✓ 你已登記」 */
-export const cancelUntilText = (deadline: string) => `${dayText(deadline)}${clockText(deadline)}後，不可自行取消`;
+export const cancelUntilText = (deadline: string) => `${whenText(deadline)}後，不可自行取消`;
 
-/** "上午 9:00–12:00", "上午 9:00–下午 1:00"; flexible slot: "上午 8:30～12:00 之間自選開始" */
+/** R55 (D-096): "上午 9:00–12:00", "上午 10:00–13:00", "下午 14:00 開始，約 1～3 小時"; flexible slot: "上午 8:30–12:00"
+ * (the card adds 之間自選開始). The part-of-day word is written once, at the start (src/timeText.ts). */
 export function timeRange(shift: Pick<Shift, "startAt" | "endAt" | "durationHours" | "durationMaxHours" | "kind">): string {
-  const start = clockText(shift.startAt);
   const endIso = shift.kind === "flexible" && shift.endAt ? shift.endAt : new Date(Date.parse(shift.startAt) + shift.durationHours * 3600_000).toISOString();
-  let end = clockText(endIso);
-  if (end.slice(0, 2) === start.slice(0, 2)) end = end.slice(3);
-  if (shift.kind === "flexible" && shift.endAt) return `${start}～${end}`;
-  if (shift.durationMaxHours) return `${start} 開始，約 ${shift.durationHours}～${shift.durationMaxHours} 小時`;
-  return `${start}–${end}`;
+  if (shift.durationMaxHours && !(shift.kind === "flexible" && shift.endAt)) return `${clockText(shift.startAt)} 開始，約 ${shift.durationHours}～${shift.durationMaxHours} 小時`;
+  return clockRange(shift.startAt, endIso);
 }
-/** "12/20（六）9:00" for the large messages */
-function shortWhen(iso: string): string {
-  return dayText(iso) + clockText(iso);
-}
-/** 「今年：值勤 12 次 36 小時・增能課程 2 次 4 小時・活動 3 次」 (kinds with nothing are left out) */
+/** "12/20（日）上午 9:00" for the large messages */
+const shortWhen = whenText;
+/** 「今年：執勤 12 次 36 小時・增能課程 2 次 4 小時・活動 3 次」 (kinds with nothing are left out) */
 export function yearLine(t: KindTotals): string {
   const parts: string[] = [];
-  if (t.dutyCount) parts.push(`值勤 ${t.dutyCount} 次 ${t.dutyHours} 小時`);
+  if (t.dutyCount) parts.push(`執勤 ${t.dutyCount} 次 ${t.dutyHours} 小時`);
   if (t.trainingCount) parts.push(`增能課程 ${t.trainingCount} 次 ${t.trainingHours} 小時`);
   if (t.eventCount) parts.push(`活動 ${t.eventCount} 次`);
   return parts.length ? "今年：" + parts.join("・") : "今年還沒有服務紀錄";
@@ -184,6 +191,9 @@ export default function VolunteerShifts({ csrfToken, view, onGoOpen }: { csrfTok
   const [draftTo, setDraftTo] = useState("");
   const [queryOpen, setQueryOpen] = useState(false);
   const [draftMode, setDraftMode] = useState<OpenMode>("date");
+  // R55 (D-096): 依任務 asks for one task (or 全部任務) instead of dates; one condition at a time
+  const [taskId, setTaskId] = useState("");
+  const [draftTask, setDraftTask] = useState("");
   const [jump, setJump] = useState(0);
   const listTop = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -298,7 +308,7 @@ export default function VolunteerShifts({ csrfToken, view, onGoOpen }: { csrfTok
     if (item.taskDescription) lines.push(item.taskDescription);
     if (item.note) lines.push(item.note);
     if (isFlexible(item)) {
-      lines.push(`在時段內自選開始時間，值勤 ${hoursOf(item)} 小時。`);
+      lines.push(`在時段內自選開始時間，執勤 ${hoursOf(item)} 小時。`);
       if (item.taskCapacity != null) lines.push(`這個任務合計 ${item.taskCapacity} 人次，還有 ${item.taskRemaining ?? 0} 人次。`);
     }
     if (item.capacity !== null) lines.push(`名額 ${item.capacity} 位，已登記 ${Math.min(item.registeredCount, item.capacity)} 位。`);
@@ -394,6 +404,8 @@ export default function VolunteerShifts({ csrfToken, view, onGoOpen }: { csrfTok
   const dateOf = (item: Shift) => taipeiParts(item.startAt).date;
   const inRange = (item: Shift) => (!dateFrom || dateOf(item) >= dateFrom) && (!dateTo || dateOf(item) <= dateTo);
   const filtering = !!dateFrom || !!dateTo;
+  const inTask = (item: Shift) => !taskId || item.taskId === taskId;
+  const taskOptions = tasksOf(items);
   const dialog = notice ? <BigNotice notice={notice} onClose={closeNotice} /> : null;
 
   function chooseMode(value: OpenMode) {
@@ -401,20 +413,25 @@ export default function VolunteerShifts({ csrfToken, view, onGoOpen }: { csrfTok
     try { localStorage.setItem(MODE_KEY, value); } catch { /* not remembered */ }
   }
   function toggleQuery(open: boolean) {
-    if (open) { setDraftFrom(dateFrom); setDraftTo(dateTo); setDraftMode(QUERY_MODES.includes(mode) ? mode : "date"); }
+    if (open) { setDraftFrom(dateFrom); setDraftTo(dateTo); setDraftTask(taskId); setDraftMode(QUERY_MODES.includes(mode) ? mode : "date"); }
     setQueryOpen(open);
   }
-  /** 「查詢」: the dates (and 依日期／依任務) apply now, the box closes and the page goes to the first shift found */
+  /** 「查詢」: the dates (依日期) or the task (依任務) apply now — only one of them, the other is cleared — the box closes
+   * and the page goes to the first shift found */
   function runQuery() {
-    let from = draftFrom, to = draftTo;
-    if (from && to && to < from) [from, to] = [to, from];
-    setDateFrom(from); setDateTo(to);
+    if (view === "open" && draftMode === "task") {
+      setDateFrom(""); setDateTo(""); setTaskId(draftTask);
+    } else {
+      let from = draftFrom, to = draftTo;
+      if (from && to && to < from) [from, to] = [to, from];
+      setDateFrom(from); setDateTo(to); setTaskId("");
+    }
     if (view === "open") chooseMode(draftMode);
     setQueryOpen(false);
     setJump(n => n + 1);
   }
   function clearDates() {
-    setDateFrom(""); setDateTo(""); setDraftFrom(""); setDraftTo("");
+    setDateFrom(""); setDateTo(""); setDraftFrom(""); setDraftTo(""); setTaskId(""); setDraftTask("");
   }
   const md = (date: string) => date.slice(5).replace(/^0/, "").replace("-0", "/").replace("-", "/");
   const rangeText = `${dateFrom ? md(dateFrom) : "今天"}～${dateTo ? md(dateTo) : "之後"}`;
@@ -427,10 +444,19 @@ export default function VolunteerShifts({ csrfToken, view, onGoOpen }: { csrfTok
           ))}
         </div>
       ) : null}
-      <div className="simple-dates">
-        <label className="simple-select">從哪天<input className="input" type="date" value={draftFrom} onChange={event => setDraftFrom(event.target.value)} /></label>
-        <label className="simple-select">到哪天<input className="input" type="date" min={draftFrom || undefined} value={draftTo} onChange={event => setDraftTo(event.target.value)} /></label>
-      </div>
+      {withModes && draftMode === "task" ? (
+        <label className="simple-select">選任務
+          <select className="input" value={draftTask} onChange={event => setDraftTask(event.target.value)}>
+            <option value="">全部任務</option>
+            {taskOptions.map(option => <option key={option.taskId} value={option.taskId}>{option.title}（{option.count} 個）</option>)}
+          </select>
+        </label>
+      ) : (
+        <div className="simple-dates">
+          <label className="simple-select">從哪天<input className="input" type="date" value={draftFrom} onChange={event => setDraftFrom(event.target.value)} /></label>
+          <label className="simple-select">到哪天<input className="input" type="date" min={draftFrom || undefined} value={draftTo} onChange={event => setDraftTo(event.target.value)} /></label>
+        </div>
+      )}
       <button className="btn btn-primary btn-block" type="button" onClick={runQuery}>查詢</button>
     </Fold>
   );
@@ -480,9 +506,13 @@ export default function VolunteerShifts({ csrfToken, view, onGoOpen }: { csrfTok
     );
   }
 
-  const visible = items.filter(item => item.status !== "cancelled" || item.myStatus !== null).filter(inRange).sort(byStart);
+  const visible = items.filter(item => item.status !== "cancelled" || item.myStatus !== null).filter(inRange).filter(inTask).sort(byStart);
   const gaps = items.filter(inGapList).filter(inRange).sort(byStart);
   const shownCount = mode === "gaps" ? gaps.length : visible.length;
+  const taskTitle = taskOptions.find(option => option.taskId === taskId)?.title ?? visible[0]?.taskTitle ?? "";
+  const nowShowing = mode === "task"
+    ? (taskId ? `目前看：${taskTitle}（${shownCount} 個）` : "目前看：依任務（全部任務）")
+    : `目前看：${MODE_LABEL[mode]}${filtering ? `・${rangeText}（${shownCount} 個）` : ""}`;
   let body: ReactNode;
   if (mode === "gaps") {
     body = gaps.length > 0 ? gaps.map(item => card(item)) : (
@@ -491,8 +521,8 @@ export default function VolunteerShifts({ csrfToken, view, onGoOpen }: { csrfTok
         {!filtering ? <button className="btn btn-outline" type="button" onClick={() => chooseMode("date")}>看全部班次（可加入候補）</button> : null}
       </div>
     );
-  } else if (mode === "date") {
-    body = visible.length > 0 ? visible.map(item => card(item)) : <p className="simple-hint">{filtering ? "這段日期沒有班次" : "目前沒有開放的班次"}</p>;
+  } else if (mode === "date" || taskId) {
+    body = visible.length > 0 ? visible.map(item => card(item)) : <p className="simple-hint">{taskId ? "這個任務目前沒有班次" : filtering ? "這段日期沒有班次" : "目前沒有開放的班次"}</p>;
   } else {
     const groups: Array<{ taskId: string; title: string; shifts: Shift[] }> = [];
     for (const item of visible) {
@@ -511,7 +541,7 @@ export default function VolunteerShifts({ csrfToken, view, onGoOpen }: { csrfTok
     <div className="stack simple" ref={listTop}>
       {mode !== "gaps" || filtering ? (
         <p className="simple-mode">
-          <span>目前看：{MODE_LABEL[mode]}{filtering ? `・${rangeText}（${shownCount} 個）` : ""}</span>
+          <span>{nowShowing}</span>
           <button className="btn btn-outline" type="button" onClick={() => { clearDates(); chooseMode("gaps"); }}>回到有名額</button>
         </p>
       ) : null}

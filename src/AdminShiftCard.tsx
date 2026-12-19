@@ -231,7 +231,7 @@ export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterC
         <span className="chips">
           {tags}
           {(shift.overCount ?? 0) > 0 ? <StatusChip tone="red">超 {shift.overCount}</StatusChip> : null}
-          {(shift.pendingAttendance ?? 0) > 0 ? <StatusChip tone="amber">待確認出勤 {shift.pendingAttendance} 人</StatusChip> : null}
+          {(shift.pendingAttendance ?? 0) > 0 ? <StatusChip tone="amber">待確認出席 {shift.pendingAttendance} 人</StatusChip> : null}
           {shift.status === "open" ? <StatusChip tone="green">開放登記</StatusChip> : shift.status === "closed" ? <StatusChip tone="gray">停止登記</StatusChip> : <StatusChip tone="red">已取消</StatusChip>}
         </span>
       </div>
@@ -249,7 +249,7 @@ export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterC
       </dl>
       <div className="actions">
         <button className="btn" type="button" disabled={busy} onClick={() => void toggleRoster()}>
-          {rosterOpen ? "收起名單" : started ? `名單與出勤（${shift.registeredCount + shift.waitlistCount}）` : `名單與代排（${shift.registeredCount + shift.waitlistCount}）`}
+          {rosterOpen ? "收起名單" : started ? `名單與出席（${shift.registeredCount + shift.waitlistCount}）` : `名單與代排（${shift.registeredCount + shift.waitlistCount}）`}
         </button>
         {rosterOnly ? null : (
           <>
@@ -284,7 +284,7 @@ export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterC
       {rosterOpen ? (
         <div className="roster">
           <div className="toolbar">
-            <h4>{started ? `登記名單與出勤（出席 ${presentCount}，未確認 ${unconfirmed}）` : "登記名單"}</h4>
+            <h4>{started ? `登記名單與出席（出席 ${presentCount}，未確認 ${unconfirmed}）` : "登記名單"}</h4>
             {started && unconfirmed > 0 ? <button className="btn btn-small" type="button" disabled={busy} onClick={markAllPresent}>未確認者全部標出席</button> : null}
           </div>
           {started ? <p className="hint">{isEvent ? "活動要點名：出席只記次數，不記時數。"

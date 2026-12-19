@@ -310,7 +310,7 @@ check("one marked: the shift's number goes down in 待處理, 今天 and the tas
   next.items[0].pendingAttendance === 4 && next.attention.pendingPeople === 4 && next.attention.pendingShifts === 2 && next.items[1].pendingAttendance === 4, next);
 check("…the kept copy itself is not changed (a new object)", JSON.stringify(data) === frozen && next !== data);
 next = withPendingChange(data, { taskId: "T", shiftId: "s2", before: 2, after: 0 });
-check("the last one on a shift: it leaves 待確認出勤 (the page shows 已完成), 1 shift less", next && next.attention.pending.length === 1 && next.attention.pending[0].id === "s1" &&
+check("the last one on a shift: it leaves 待確認出席 (the page shows 已完成), 1 shift less", next && next.attention.pending.length === 1 && next.attention.pending[0].id === "s1" &&
   next.attention.pendingShifts === 1 && next.attention.pendingPeople === 3 && next.items[0].pendingAttendance === 3 && next.items[0].shiftPreview.items[1].pendingAttendance === 0, next?.attention);
 next = withPendingChange(data, { taskId: "T", shiftId: "s1", before: 99, after: 1 });
 check("the list's own number is the starting point when it shows the shift (not the roster's)", next && next.items[0].pendingAttendance === 3 && next.attention.pendingPeople === 3, next?.items[0]);

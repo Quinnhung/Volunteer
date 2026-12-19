@@ -222,19 +222,20 @@ check("'/new/' and '/new/index.html' too; '/newsletter' not", ui.takeNewPath({ p
   ui.takeNewPath({ pathname: "/new/index.html", search: "", hash: "" }) && !ui.takeNewPath({ pathname: "/newsletter", search: "", hash: "" }));
 check("font: 標準 by default, 大 remembered, 標準 removes the key", ui.readFont() === "normal" && (ui.saveFont("large"), ui.readFont() === "large") && (ui.saveFont("normal"), !mem.has("vfs-font")));
 const at = (s: string) => new Date(s).toISOString();
-check("dates and times in Taiwan time: 12/20（日）, 上午 9:00, 中午 12:30, 下午 2:00, 晚上 7:05", ui.dayText(at("2026-12-20T01:00:00Z")) === "12/20（日）" &&
+// R55 (D-096): 24-hour clock with the part-of-day word
+check("dates and times in Taiwan time: 12/20（日）, 上午 9:00, 中午 12:30, 下午 14:00, 晚上 19:05, 上午 0:00", ui.dayText(at("2026-12-20T01:00:00Z")) === "12/20（日）" &&
   ui.clockText(at("2026-12-20T01:00:00Z")) === "上午 9:00" && ui.clockText(at("2026-12-20T04:30:00Z")) === "中午 12:30" &&
-  ui.clockText(at("2026-12-20T06:00:00Z")) === "下午 2:00" && ui.clockText(at("2026-12-20T11:05:00Z")) === "晚上 7:05" && ui.clockText(at("2026-12-19T16:00:00Z")) === "上午 12:00");
+  ui.clockText(at("2026-12-20T06:00:00Z")) === "下午 14:00" && ui.clockText(at("2026-12-20T11:05:00Z")) === "晚上 19:05" && ui.clockText(at("2026-12-19T16:00:00Z")) === "上午 0:00");
 const now = Date.parse("2026-12-17T15:30:00Z"); // 12/17 23:30 in Taiwan
 check("今天／明天／後天 by Taiwan date", ui.nearDay(at("2026-12-17T15:50:00Z"), now) === "今天" && ui.nearDay(at("2026-12-17T16:10:00Z"), now) === "明天" &&
   ui.nearDay(at("2026-12-19T01:00:00Z"), now) === "後天" && ui.nearDay(at("2026-12-20T01:00:00Z"), now) === "");
 const { timeRange, yearLine } = await import("../src/VolunteerShifts");
-check("time on the card: 下午 2:00–4:00, 上午 9:00–中午 12:00, about-hours and flexible", timeRange({ startAt: at("2026-12-20T06:00:00Z"), endAt: null, durationHours: 2, durationMaxHours: null, kind: "fixed" }) === "下午 2:00–4:00" &&
-  timeRange({ startAt: at("2026-12-20T01:00:00Z"), endAt: null, durationHours: 3, durationMaxHours: null }) === "上午 9:00–中午 12:00" &&
+check("time on the card (R55): 下午 14:00–16:00, 上午 9:00–12:00, about-hours and flexible", timeRange({ startAt: at("2026-12-20T06:00:00Z"), endAt: null, durationHours: 2, durationMaxHours: null, kind: "fixed" }) === "下午 14:00–16:00" &&
+  timeRange({ startAt: at("2026-12-20T01:00:00Z"), endAt: null, durationHours: 3, durationMaxHours: null }) === "上午 9:00–12:00" &&
   timeRange({ startAt: at("2026-12-20T01:00:00Z"), endAt: null, durationHours: 1, durationMaxHours: 3 }) === "上午 9:00 開始，約 1～3 小時" &&
-  timeRange({ startAt: at("2026-12-20T00:30:00Z"), endAt: at("2026-12-20T04:00:00Z"), durationHours: 1, durationMaxHours: null, kind: "flexible" }) === "上午 8:30～中午 12:00");
-check("服務紀錄 one line, empty kinds left out", yearLine({ dutyCount: 12, dutyHours: 36, trainingCount: 2, trainingHours: 4, eventCount: 3 }) === "今年：值勤 12 次 36 小時・增能課程 2 次 4 小時・活動 3 次" &&
-  yearLine({ dutyCount: 1, dutyHours: 2, trainingCount: 0, trainingHours: 0, eventCount: 0 }) === "今年：值勤 1 次 2 小時" && yearLine({ dutyCount: 0, dutyHours: 0, trainingCount: 0, trainingHours: 0, eventCount: 0 }) === "今年還沒有服務紀錄");
+  timeRange({ startAt: at("2026-12-20T00:30:00Z"), endAt: at("2026-12-20T04:00:00Z"), durationHours: 1, durationMaxHours: null, kind: "flexible" }) === "上午 8:30–12:00");
+check("服務紀錄 one line, empty kinds left out", yearLine({ dutyCount: 12, dutyHours: 36, trainingCount: 2, trainingHours: 4, eventCount: 3 }) === "今年：執勤 12 次 36 小時・增能課程 2 次 4 小時・活動 3 次" &&
+  yearLine({ dutyCount: 1, dutyHours: 2, trainingCount: 0, trainingHours: 0, eventCount: 0 }) === "今年：執勤 1 次 2 小時" && yearLine({ dutyCount: 0, dutyHours: 0, trainingCount: 0, trainingHours: 0, eventCount: 0 }) === "今年還沒有服務紀錄");
 const simple = read("src/VolunteerShifts.tsx");
 check("登記 and 加入候補 happen at once; only cancelling asks first", (simple.match(/window\.confirm/g) ?? []).length === 1 && simple.includes('if (action === "cancel" && !window.confirm('));
 check("large message after 登記／候補／取消／改時間 and when it did not work", simple.includes("`✓ 登記成功：${what}`") && simple.includes("note: leaveNote(after?.cancelDeadline ?? shift.cancelDeadline)") &&
@@ -252,7 +253,7 @@ const photo = read("src/PhotoUpload.tsx");
 const simplePhoto = photo.slice(photo.indexOf('    <div className="stack simple">')); // R53: the only layout
 check("照片: big date, 選照片上傳, banner, one-line LINE hint, 說明 fold; no code/filename/drag/Drive/cache texts",
   simplePhoto.includes(">選照片上傳</button>") && simplePhoto.includes("上傳中，請不要關閉這個頁面（還有 {remaining} 個）") && simplePhoto.includes("在 LINE 裡上傳常會失敗") &&
-  simplePhoto.includes("目前無法上傳，請聯絡管理員") && simplePhoto.includes('<summary className="simple-fold-button">說明</summary>') && simplePhoto.includes("30 MB") &&
+  simplePhoto.includes("目前無法上傳，請聯繫廠內人員") /* R55 */ && simplePhoto.includes('<summary className="simple-fold-button">說明</summary>') && simplePhoto.includes("30 MB") &&
   !simplePhoto.includes("識別碼") && !simplePhoto.includes("拖曳") && !simplePhoto.includes("雲端硬碟") && !simplePhoto.includes("暫存") && !simplePhoto.includes("PARALLEL"));
 check("admins keep 全部上傳紀錄 on the new screens", simplePhoto.includes("{isAdmin ? adminPart : null}"));
 check("App (R53: the only layout): old /new links, fixed 3 buttons only for volunteers, admin tabs unchanged, 字體 toggle, no 回到舊版畫面",

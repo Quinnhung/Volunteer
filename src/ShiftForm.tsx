@@ -146,7 +146,7 @@ export default function ShiftForm(props: {
       </div>
 
       {flexible ? (
-        <p className="hint">志工在這個時段內自選開始時間，值勤 {flexible.minHours === flexible.maxHours ? flexible.minHours : `${flexible.minHours}～${flexible.maxHours}`} 小時（在任務設定）。</p>
+        <p className="hint">志工在這個時段內自選開始時間，執勤 {flexible.minHours === flexible.maxHours ? flexible.minHours : `${flexible.minHours}～${flexible.maxHours}`} 小時（在任務設定）。</p>
       ) : <DurationFields hours={d.hours} range={d.range} maxHours={d.maxHours} onChange={set} />}
       {slotProblem ? <p className="feedback feedback-error">{slotProblem}</p> : null}
 

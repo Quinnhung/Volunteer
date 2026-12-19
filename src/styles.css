@@ -1069,3 +1069,10 @@ details.simple-fold[open] > summary::after { content: " ▲"; }
 .simple-card-drop { border: 2px dashed var(--brand); background: var(--brand-soft); }
 .simple-others .segmented { width: 100%; }
 .simple-others .segmented button { flex: 1 1 0; }
+
+/* R55 (D-096): 網站已更新 */
+.update-bar { padding: 0; background: #1f5c3a; }
+.update-bar button {
+  width: 100%; min-height: 52px; border: 0; background: none; color: #fff; font: inherit; font-size: 17px; font-weight: 800; cursor: pointer;
+  text-decoration: underline; text-underline-offset: 4px;
+}

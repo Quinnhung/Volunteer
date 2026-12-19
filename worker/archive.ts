@@ -72,11 +72,11 @@ const PHASE_LABEL: Record<Phase, string> = {
   blocked: "需要先處理的事項", history: "寫入志工的歷年服務紀錄", delete: "刪除線上資料", finish: "完成",
 };
 
-/** R41 (D-082): present = every attendance; hours = service hours (值勤); trainingHours = 增能課程; events = 活動 attended */
+/** R41 (D-082): present = every attendance; hours = service hours (執勤); trainingHours = 增能課程; events = 活動 attended */
 type Counts = { tasks: number; shifts: number; registrations: number; present: number; hours: number; trainingHours: number; events: number; people: number; photos: number; photoDays: number; auditLogs: number };
 type ShiftInfo = [taskId: string, startAt: string, endAt: string, status: string, location: string, hours: number, capacity: number | "", registered: number];
 type TaskInfo = { title: string; location: string; status: string; kind: string };
-/** count / hours: 值勤; R41: courses and events apart (an item's type comes from its task) */
+/** count / hours: 執勤; R41: courses and events apart (an item's type comes from its task) */
 type Person = { name: string; count: number; hours: number; trainingCount?: number; trainingHours?: number; eventCount?: number; items: Array<[date: string, task: string, hours: number]> };
 type Cursor = { value: string; id: string; text?: boolean } | null;
 export type ArchiveState = {
@@ -275,7 +275,7 @@ async function regStep(ctx: FirestoreContext, state: ArchiveState, out: string[]
   for (const row of rows) {
     const shift = state.shifts[row.shiftId];
     const person = state.people[row.sub] ?? { name: names.get(row.sub) || row.savedName || "（未知）", count: 0, hours: 0, items: [] };
-    // R41 (D-082): by the task's type — 值勤 hours, 增能課程 training hours, 活動 times (no hours)
+    // R41 (D-082): by the task's type — 執勤 hours, 增能課程 training hours, 活動 times (no hours)
     const kind = kindOfTask(state, shift[0]);
     const hours = kind === "event" ? 0 : row.hours;
     if (kind === "event") {
@@ -417,10 +417,10 @@ const ARCHIVE_TABS = [
   { title: "志工時數", sheetId: 205, frozen: true },
   { title: "照片日期", sheetId: 206, frozen: true },
 ];
-const TASK_HEADER: Cell[] = ["任務", "任務類型", "地點", "第一天", "最後一天", "班次數", "出席人數", "出席人次", "時數（值勤＝服務時數、增能課程＝訓練時數）"];
+const TASK_HEADER: Cell[] = ["任務", "任務類型", "地點", "第一天", "最後一天", "班次數", "出席人數", "出席人次", "時數（執勤＝服務時數、增能課程＝訓練時數）"];
 const SHIFT_HEADER: Cell[] = ["日期", "開始時間", "結束時間", "任務", "地點", "時間長度（小時）", "名額", "已登記", "班次狀態"];
 const RECORD_HEADER: Cell[] = ["日期", "任務", "任務類型", "志工姓名", "時數"];
-const PEOPLE_HEADER: Cell[] = ["志工姓名", "值勤出席次數", "服務時數", "增能課程次數", "訓練時數", "活動次數"];
+const PEOPLE_HEADER: Cell[] = ["志工姓名", "執勤出席次數", "服務時數", "增能課程次數", "訓練時數", "活動次數"];
 const PHOTO_HEADER: Cell[] = ["活動日期", "檔案數", "雲端資料夾"];
 
 /** R41: kind is the task's type label (固定班次／彈性時段／增能課程／活動); an event's hours are 0 */
@@ -466,7 +466,7 @@ async function sheetStep(env: Env, ctx: FirestoreContext, state: ArchiveState): 
       { title: "說明", rows: [
         [state.year + " 年度服務紀錄（年度封存）"],
         ["產生時間（台灣時間）", taipei(new Date().toISOString()).dateTime],
-        ["任務", state.counts.tasks], ["班次", state.counts.shifts], ["出席人次（全部類型）", state.counts.present], ["服務時數（值勤）", state.counts.hours],
+        ["任務", state.counts.tasks], ["班次", state.counts.shifts], ["出席人次（全部類型）", state.counts.present], ["服務時數（執勤）", state.counts.hours],
         ["訓練時數（增能課程）", state.counts.trainingHours], ["活動出席人次", state.counts.events],
         ["志工人數", state.counts.people], ["照片與影片", state.counts.photos], ["操作紀錄", state.counts.auditLogs],
         [""],

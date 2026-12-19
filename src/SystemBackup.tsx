@@ -113,7 +113,7 @@ export default function SystemBackup({ csrfToken, onChanged, inFold = false }: {
       {spaceWarn(status?.driveSpace) ? <p className="feedback feedback-warn" role="status">{DRIVE_FULL_HINT}</p> : null}
 
       <h3 className="section-title">資料庫備份（JSON，還原用）</h3>
-      <p className="hint">每週日凌晨 3～4 點（台灣時間）自動分批備份一次；也可以隨時手動備份。每次都另存一個帶日期的新檔，自動和手動各保留最近 {status?.keep ?? 4} 份，更舊的會自動刪除。</p>
+      <p className="hint">每週日凌晨 3～4 點（台灣時間）自動分批備份一次，沒有成功時星期一同一時間再試一次；也可以隨時手動備份。每次都另存一個帶日期的新檔，自動和手動各保留最近 {status?.keep ?? 4} 份，更舊的會自動刪除。</p>
       <dl className="facts">
         <dt>上次自動備份</dt>
         <dd>{auto?.at ? formatDateTime(auto.at) : "—"} {auto ? <ResultChip kind={auto} /> : null}{auto?.ok === false && auto.errorText ? <span className="hint">　{auto.errorText}</span> : null}

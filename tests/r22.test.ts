@@ -270,8 +270,8 @@ applySite(defaultSettings());
 // ================================================================ LINE promotion header
 const shiftAt = (iso: string) => ({ startAt: iso, durationHours: 2, durationMaxHours: null, capacity: 3, registeredCount: 0, status: "open", location: "", note: "", signupClosesAt: null });
 const T = { title: "淨灘", description: "", location: "" };
-check("promotion header: one month, no 新增", buildPromo([{ task: T, shifts: [shiftAt("2026-12-20T01:00:00Z")] }], "https://x.test/#open", Date.parse("2026-12-05T00:00:00Z")).startsWith("📢【12月份值勤任務】\n"));
-check("promotion header: across the new year", buildPromo([{ task: T, shifts: [shiftAt("2026-12-28T01:00:00Z"), shiftAt("2027-01-04T01:00:00Z")] }], "https://x.test/#open", Date.parse("2026-12-05T00:00:00Z")).startsWith("📢【12～1月份值勤任務】\n"));
+check("promotion header: one month, no 新增", buildPromo([{ task: T, shifts: [shiftAt("2026-12-20T01:00:00Z")] }], "https://x.test/#open", Date.parse("2026-12-05T00:00:00Z")).startsWith("📢【12月份執勤任務】\n"));
+check("promotion header: across the new year", buildPromo([{ task: T, shifts: [shiftAt("2026-12-28T01:00:00Z"), shiftAt("2027-01-04T01:00:00Z")] }], "https://x.test/#open", Date.parse("2026-12-05T00:00:00Z")).startsWith("📢【12～1月份執勤任務】\n"));
 
 // ================================================================ page wiring (source checks)
 const read = (p: string) => readFileSync(join(root, p), "utf8");

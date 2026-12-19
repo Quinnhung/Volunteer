@@ -10,7 +10,7 @@ import { runSteps } from "./steps";
 // steps (steps.ts) and can be continued later (e.g. the next day when the daily quota ran out). Every admin can read
 // the summary of an archived year (one document per year).
 
-// R41 (D-082): present = every attendance; hours = service hours (值勤); trainingHours = 增能課程; events = 活動 attended
+// R41 (D-082): present = every attendance; hours = service hours (執勤); trainingHours = 增能課程; events = 活動 attended
 type Counts = { tasks: number; shifts: number; registrations: number; present: number; hours: number; trainingHours?: number; events?: number; people: number; photos: number; photoDays: number; auditLogs: number };
 type Job = {
   id: string; year: string; phase: string; label: string; expired: boolean; second: boolean; counts: Counts;

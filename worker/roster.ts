@@ -24,7 +24,7 @@ export function taipeiYearRange(nowMs = Date.now()): { year: string; from: Date;
   return { year: String(y), from: new Date(Date.UTC(y, 0, 1) - TAIPEI_MS), to: new Date(Date.UTC(y + 1, 0, 1) - TAIPEI_MS) };
 }
 /** R40 (D-081): 出席／時數 of this year only (shifts starting this year, Taiwan time); earlier years are in 歷年服務紀錄.
- * R41 (D-082): added up by the task's type — 值勤 (count, service hours), 增能課程 (count, training hours), 活動 (count).
+ * R41 (D-082): added up by the task's type — 執勤 (count, service hours), 增能課程 (count, training hours), 活動 (count).
  * R43 (D-084): a present sign-up carries its shift's year (presentYear, Taiwan time) and the task's type (presentKind),
  * written when attendance is marked (scheduling.ts) or recorded by 補登 (backfill.ts), so only this year's present
  * sign-ups are read. Before R43 every present sign-up of all years, the year's shifts and their tasks were read, and
@@ -140,7 +140,7 @@ async function legacyServiceTotals(ctx: FirestoreContext, year: string): Promise
 // for 10 minutes (keyed by a hash of the LINE ID, never the ID itself) and cleared when an admin marks attendance or
 // cancels a sign-up (scheduling.ts). KV may take up to a minute to show the clearing in other Cloudflare locations;
 // without KV (or when its daily write limit is reached) the totals are read every time, as before.
-// R41: "v2" holds [值勤次數, 值勤時數, 課程次數, 訓練時數, 活動次數] (v1 had [次數, 時數] and is no longer read).
+// R41: "v2" holds [執勤次數, 執勤時數, 課程次數, 訓練時數, 活動次數] (v1 had [次數, 時數] and is no longer read).
 const TOTALS_KEY = "roster-totals:v2";
 const TOTALS_TTL_SECONDS = 600;
 type CachedTotals = Record<string, [number, number, number, number, number]>;
@@ -196,7 +196,7 @@ async function listRoster(env: Env, ctx: FirestoreContext, selfSub: string): Pro
       lastLoginAt: user.lastLoginAt ?? null,
       volunteerCode: str(v.volunteerCode),
       autoCode: doc.id.slice(-4).toUpperCase(),
-      // R41 (D-082): this year's 值勤 times and hours, 增能課程 hours, 活動 times
+      // R41 (D-082): this year's 執勤 times and hours, 增能課程 hours, 活動 times
       presentCount: total.dutyCount,
       serviceHours: total.dutyHours,
       trainingHours: total.trainingHours,

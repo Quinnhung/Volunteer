@@ -2,8 +2,8 @@
 // Before R43 each 出席／缺席 click (and 未確認者全部標出席) reloaded /api/admin/tasks — every open task with all its shifts
 // and sign-ups — and the task's shift list. Attendance only changes how many people on that one shift are still
 // unconfirmed, so the page now changes the kept copies in place (dataCache.ts): the shift's number, the task's number,
-// 待處理's 待確認出勤 (and the number on the menu, which reads the same copy). The list is read again from the server
-// only when the change cannot be made here: a shift that should newly appear in 待確認出勤 (its row is built by the
+// 待處理's 待確認出席 (and the number on the menu, which reads the same copy). The list is read again from the server
+// only when the change cannot be made here: a shift that should newly appear in 待確認出席 (its row is built by the
 // server), or one leaving a list that is cut at its limit (the next one moves up). The kept copy keeps its age, so the
 // usual reloads (coming back to the page, the age limits) still bring the server's own numbers.
 

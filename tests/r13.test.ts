@@ -333,8 +333,8 @@ check("sync -> 200, spreadsheet created in the 報表 folder", r.status === 200 
   driveFiles.get(first)?.mimeType === "application/vnd.google-apps.spreadsheet" && driveFiles.get(first)?.name === "Volunteer Flow Sync 資料", { r, googleLog });
 check("six tabs, default sheet removed, headers frozen", book().map(s => s.title).join() === "說明,志工名冊,登記紀錄,服務時數,任務班次,照片上傳" &&
   tab("志工名冊").frozen === 1 && tab("說明").frozen === 0, book().map(s => s.title));
-// R41 (D-082): 值勤 totals in the same columns, 增能課程 and 活動 added at the end
-check("志工名冊 rows: header + 3, totals", tab("志工名冊").values.length === 4 && tab("志工名冊").values[0][0] === "姓名" && tab("志工名冊").values[0][6] === "值勤出席次數" &&
+// R41 (D-082): 執勤 totals in the same columns, 增能課程 and 活動 added at the end
+check("志工名冊 rows: header + 3, totals", tab("志工名冊").values.length === 4 && tab("志工名冊").values[0][0] === "姓名" && tab("志工名冊").values[0][6] === "執勤出席次數" &&
   tab("志工名冊").values[0][10] === "活動次數" &&
   JSON.stringify(tab("志工名冊").values.find(v => v[0] === "王曉華")) === JSON.stringify(["王曉華", "V002", "小華", "啟用中", "2026-12-03", tab("志工名冊").values.find(v => v[0] === "王曉華")![5], 1, 2.5, 0, 0, 0]) &&
   tab("志工名冊").values.find(v => v[0] === "'=SUM(1,2)")![1] === "1111", tab("志工名冊").values);

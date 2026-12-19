@@ -101,14 +101,14 @@ const REPORT_TABS = [
   { title: "任務班次", sheetId: 105, frozen: true },
   { title: "照片上傳", sheetId: 106, frozen: true },
 ];
-// R41 (D-082): the two totals are 值勤 (duty) only, as before courses and events existed; the new totals are added at the
+// R41 (D-082): the two totals are 執勤 (duty) only, as before courses and events existed; the new totals are added at the
 // end so existing formulas keep working
-const VOLUNTEER_HEADER: Cell[] = ["姓名", "識別碼", "LINE 名稱", "狀態", "核准日期", "最近登入", "值勤出席次數", "值勤服務時數", "增能課程次數", "訓練時數", "活動次數"];
+const VOLUNTEER_HEADER: Cell[] = ["姓名", "識別碼", "LINE 名稱", "狀態", "核准日期", "最近登入", "執勤出席次數", "執勤服務時數", "增能課程次數", "訓練時數", "活動次數"];
 const REG_HEADER: Cell[] = [
   "班次日期", "開始時間", "月份", "任務", "任務狀態", "時間長度（小時）", "時間長度上限（小時）", "地點",
-  "志工姓名", "LINE 名稱", "登記狀態", "來源", "登記時間", "出勤", "服務時數", "任務類型", "志工選的開始時間",
+  "志工姓名", "LINE 名稱", "登記狀態", "來源", "登記時間", "出席", "服務時數", "任務類型", "志工選的開始時間",
 ];
-const HOURS_HEADER: Cell[] = ["月份", "志工姓名", "LINE 名稱", "值勤出席次數", "服務時數", "增能課程次數", "訓練時數", "活動次數"];
+const HOURS_HEADER: Cell[] = ["月份", "志工姓名", "LINE 名稱", "執勤出席次數", "服務時數", "增能課程次數", "訓練時數", "活動次數"];
 const SHIFT_HEADER: Cell[] = [
   "班次日期", "開始時間", "任務", "任務狀態", "時間長度（小時）", "時間長度上限（小時）", "地點", "名額", "已登記", "候補", "班次狀態",
   "任務類型", "結束時間", "任務合計名額", "超額人數",
@@ -125,7 +125,7 @@ type ReportState = {
   volunteers: Record<string, Values>;
   /** LINE ID -> LINE name and last login (users), for volunteers and anyone met in the sign-ups */
   users: Record<string, [string, string]>;
-  /** R41: [值勤次數, 服務時數, 課程次數, 訓練時數, 活動次數] */
+  /** R41: [執勤次數, 服務時數, 課程次數, 訓練時數, 活動次數] */
   totals: Record<string, [number, number, number, number, number]>;
   monthly: Record<string, { month: string; sub: string; name: string; count: number; hours: number; trainingCount?: number; trainingHours?: number; eventCount?: number }>;
   counts: { volunteers: number; registrations: number; shifts: number; photos: number };
@@ -317,7 +317,7 @@ async function reportSummary(env: Env, ctx: FirestoreContext, state: ReportState
       ["「志工名冊」「登記紀錄」「服務時數」「任務班次」「照片上傳」和本分頁，每次同步都會整個覆寫，請不要在這些分頁手動修改。"],
       ["要做報表，請另外新增分頁，用公式或樞紐分析表引用上面的分頁；你自己新增的分頁不會被覆寫。"],
       ["服務時數只計算管理員標記「出席」的登記；日期與時間都是台灣時間。"],
-      ["任務類型是「增能課程」的出席記為訓練時數，「活動」只記次數，都不算進服務時數；「值勤出席次數」「值勤服務時數」只算固定班次與彈性時段。"],
+      ["任務類型是「增能課程」的出席記為訓練時數，「活動」只記次數，都不算進服務時數；「執勤出席次數」「執勤服務時數」只算固定班次與彈性時段。"],
     ] },
     { title: "志工名冊", rows: [VOLUNTEER_HEADER] },
     { title: "服務時數", rows: [HOURS_HEADER] },

@@ -1,6 +1,6 @@
 // R40 (2026-12-10, D-081): the rows of 歷年服務紀錄 (ServiceHistory.tsx), kept apart from the component so the tests can
 // use them. Dates of archived years come as "YYYY-MM-DD" and are shown as "YYYY/MM/DD".
-// R41 (D-082): every year is added up by task type (值勤, 增能課程, 活動) and every item carries its type.
+// R41 (D-082): every year is added up by task type (執勤, 增能課程, 活動) and every item carries its type.
 
 import { emptyTotals, sumTotals, type KindTotals, type TaskKind } from "./taskKinds";
 
@@ -11,7 +11,7 @@ export type PendingYear = {
   year: string; presentCount: number; totalHours: number; totals?: KindTotals;
   items: Array<{ shiftId: string; taskTitle: string; startAt: string | null; serviceHours: number | null; kind?: TaskKind }>;
 };
-/** An archived year (serviceHistory): count / hours are 值勤; an item's fourth value is "training" or "event". */
+/** An archived year (serviceHistory): count / hours are 執勤; an item's fourth value is "training" or "event". */
 export type ArchivedYear = {
   year: string; count: number; hours: number; trainingCount?: number; trainingHours?: number; eventCount?: number;
   items: Array<[string, string, number] | [string, string, number, string]>;

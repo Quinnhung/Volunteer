@@ -44,7 +44,7 @@ check("typing dates changes nothing until 查詢", shifts.includes("onChange={ev
 check("查詢: dates (swapped if reversed) and the view apply, the box closes, the page goes to the top of the list",
   shifts.includes("if (from && to && to < from) [from, to] = [to, from];") && shifts.includes("if (view === \"open\") chooseMode(draftMode);") &&
   shifts.includes("setQueryOpen(false);") && shifts.includes("setJump(n => n + 1);") && shifts.includes('listTop.current?.scrollIntoView({ behavior: "smooth", block: "start" });'));
-check("the top line says what is shown and goes back", shifts.includes("目前看：{MODE_LABEL[mode]}{filtering ? `・${rangeText}（${shownCount} 個）` : \"\"}") &&
+check("the top line says what is shown and goes back (R55: also the task)", shifts.includes(": `目前看：${MODE_LABEL[mode]}${filtering ? `・${rangeText}（${shownCount} 個）` : \"\"}`;") &&
   shifts.includes("onClick={() => { clearDates(); chooseMode(\"gaps\"); }}>回到有名額</button>") && shifts.includes("的班次（{shown.length} 個）"));
 check("the list top is not hidden under the 3 buttons", read("src/styles.css").includes(".simple { scroll-margin-top: 84px; }"));
 

@@ -19,9 +19,9 @@ const ERROR_TEXT: Record<string, string> = {
   CANNOT_CHANGE_SUPER_ADMIN: "超級管理員只能在 Firebase 主控台變更",
   ALREADY_ADMIN: "對方已經是管理員",
   NOT_ADMIN: "對方目前不是管理員",
-  ADMIN_CHANGED: "資料已被其他人變更，請重新整理",
+  ADMIN_CHANGED: "資料已被其他人變更，請重新整理頁面",
   INVALID_ADMIN_TITLE: "職稱最多 20 字，不能包含換行",
-  INVALID_JSON: "資料格式錯誤，請重新整理後再試",
+  INVALID_JSON: "資料格式錯誤，請重新整理頁面後再試一次",
 };
 
 const MAX_TITLE = 20;

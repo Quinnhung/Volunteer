@@ -370,7 +370,7 @@ const manyReq = dutySheetRequests(many, 1, "x").requests;
 check("sheet: " + VERTICAL_NAMES_FROM + " or more volunteers: names top to bottom, narrower columns; an empty period says so",
   manyReq.some(r => r.repeatCell?.cell.userEnteredFormat.textRotation?.vertical === true) &&
   manyReq.filter(r => r.updateDimensionProperties?.properties.pixelSize === 40).length === VERTICAL_NAMES_FROM &&
-  JSON.stringify(dutySheetRequests(empty, 1, "x").requests).includes("這段期間沒有值勤出席紀錄") &&
+  JSON.stringify(dutySheetRequests(empty, 1, "x").requests).includes("這段期間沒有執勤出席紀錄") &&
   !JSON.stringify(dutySheetRequests(t1, 1, "x").requests).includes("textRotation"));
 
 // ---------- the API ----------
@@ -463,9 +463,9 @@ const reports = rd("src/Reports.tsx"), duty = rd("src/DutyExport.tsx");
 check("page: the fold is 「匯出到雲端硬碟」 with 「匯出資料報表」 (was 立即同步) and the 志工執勤紀錄表 card",
   reports.includes('<Fold title="匯出到雲端硬碟">') && reports.includes("匯出資料報表") && !reports.includes("立即同步") && !reports.includes("同步到 Google 試算表") &&
   reports.includes("<DutyExport csrfToken={csrfToken} />"));
-check("page: year and month from the server, 任務名稱 and 只列出有值勤的志工 options, two buttons, steps, the link",
+check("page: year and month from the server, 任務名稱 and 只列出有執勤的志工 options, two buttons, steps, the link",
   duty.includes('getJson<DutyStatus>("/api/admin/reports/duty")') && duty.includes('runSteps("/api/admin/reports/duty/step"') &&
-  duty.includes("加入「任務名稱」欄") && duty.includes("只列出這段期間有值勤的志工") && duty.includes("匯出月執勤紀錄表") && duty.includes("匯出年執勤紀錄表") &&
+  duty.includes("加入「任務名稱」欄") && duty.includes("只列出這段期間有執勤的志工") && duty.includes("匯出月執勤紀錄表") && duty.includes("匯出年執勤紀錄表") &&
   duty.includes("開啟「{done.title}」") && duty.includes("符合寬度"));
 const docs = ["docs/DECISIONS.md", "docs/PRD.md", "docs/OPERATIONS.md", "docs/SECURITY.md", "docs/DATA_MODEL.md", "docs/TEST_RECORD.md", "docs/ROADMAP.md"].map(rd);
 check("docs: D-089, the PRD, OPERATIONS, SECURITY (audit), DATA_MODEL (files doc), TEST_RECORD and ROADMAP",

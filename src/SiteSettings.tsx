@@ -232,7 +232,7 @@ export default function SiteSettingsPage({ csrfToken, onSaved }: { csrfToken: st
           <p className="site-preview-label">首頁預覽（尚未儲存；登入按鈕不能按）</p>
           <div className="landing landing-preview">
             <LandingCard settings={draftSettings} headingId="preview-title"
-              login={<span className="line-button line-button-disabled" aria-hidden="true"><span className="line-icon">LINE</span><span>使用 LINE 登入</span></span>} />
+              login={<span className="line-button line-button-disabled" aria-hidden="true"><span className="line-icon">LINE</span><span>用 LINE 登入</span></span>} />
             <SiteFooter settings={draftSettings} className="landing-footer" onIssue={() => undefined} />
           </div>
         </section>

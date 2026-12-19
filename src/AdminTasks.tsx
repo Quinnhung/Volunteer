@@ -65,7 +65,7 @@ function taskFormProblem(form: TaskForm): string {
   if (form.kind !== "flexible") return "";
   const total = Number(form.totalCapacity);
   if (!Number.isInteger(total) || total < 1 || total > 5000) return "合計名額請填 1～5000 的整數";
-  if (form.maxHours < form.minHours) return "值勤時數的上限不能小於下限";
+  if (form.maxHours < form.minHours) return "執勤時數的上限不能小於下限";
   return "";
 }
 export type StatusFilter = "open" | "running" | "ended" | "closed" | "all";
@@ -96,13 +96,13 @@ function FlexibleFields({ form, onChange }: { form: TaskForm; onChange: (patch: 
       <label className="field">合計名額（整段期間的總人次；同一人來兩天算 2 人次）
         <input className="input" type="number" min={1} max={5000} inputMode="numeric" value={form.totalCapacity} onChange={event => onChange({ totalCapacity: event.target.value })} />
       </label>
-      <div className="field">值勤時數（志工每次值勤幾小時）
+      <div className="field">執勤時數（志工每次執勤幾小時）
         <span className="inline-fields">
-          <select className="input input-short" aria-label="值勤時數下限" value={form.minHours} onChange={event => { const min = Number(event.target.value); onChange({ minHours: min, maxHours: Math.max(min, form.maxHours) }); }}>
+          <select className="input input-short" aria-label="執勤時數下限" value={form.minHours} onChange={event => { const min = Number(event.target.value); onChange({ minHours: min, maxHours: Math.max(min, form.maxHours) }); }}>
             {HOUR_LIST.map(h => <option key={h} value={h}>{h}</option>)}
           </select>
           <span>～</span>
-          <select className="input input-short" aria-label="值勤時數上限" value={form.maxHours} onChange={event => onChange({ maxHours: Number(event.target.value) })}>
+          <select className="input input-short" aria-label="執勤時數上限" value={form.maxHours} onChange={event => onChange({ maxHours: Number(event.target.value) })}>
             {HOUR_LIST.filter(h => h >= form.minHours).map(h => <option key={h} value={h}>{h}</option>)}
           </select>
           <span>小時</span>
@@ -253,7 +253,7 @@ export default function AdminTasks({ csrfToken, superAdmin = false }: { csrfToke
       // R19: "關閉封存", with a reminder when people are still signed up or attendance is unconfirmed
       const notes: string[] = [];
       if (task.registeredTotal > 0) notes.push(`之後的班次還有 ${task.registeredTotal} 人登記，封存不會取消他們的登記，請另外通知。`);
-      if ((task.pendingAttendance ?? 0) > 0) notes.push(`還有 ${task.pendingAttendance} 人的出勤沒有確認。`);
+      if ((task.pendingAttendance ?? 0) > 0) notes.push(`還有 ${task.pendingAttendance} 人的出席沒有確認。`);
       const text = `關閉封存「${task.title}」後，志工就看不到這個任務，也不能再登記；任務會移到「已關閉封存」，之後可以「重新發布」。` +
         (notes.length ? "\n\n注意：" + notes.join("") : "") + "\n\n確定？";
       if (!window.confirm(text)) return;
@@ -380,7 +380,7 @@ export default function AdminTasks({ csrfToken, superAdmin = false }: { csrfToke
   /** R19: archive every task that has ended and whose attendance is all confirmed */
   function archiveFinished(list: Task[]) {
     const names = list.slice(0, 10).map(task => "・" + task.title).join("\n") + (list.length > 10 ? `\n…等 ${list.length} 個` : "");
-    if (!window.confirm(`要把這 ${list.length} 個已結束、出勤都已確認的任務關閉封存嗎？\n\n${names}`)) return;
+    if (!window.confirm(`要把這 ${list.length} 個已結束、出席都已確認的任務關閉封存嗎？\n\n${names}`)) return;
     void run("archive-all", async () => {
       const result = await postJson("/api/admin/tasks/archive", csrfToken, { taskIds: list.slice(0, 50).map(task => task.id) });
       await loadTasks();
@@ -403,7 +403,7 @@ export default function AdminTasks({ csrfToken, superAdmin = false }: { csrfToke
     const unit = isFlexible(task) ? "時段" : "班次";
     if (task.nextShiftAt) parts.push(`最近${unit} ${formatDate(task.nextShiftAt)} ${formatTime(task.nextShiftAt)}`);
     parts.push(task.upcomingShifts ? `之後共 ${task.upcomingShifts} 個${unit}` : `沒有即將到來的${unit}`);
-    if (isFlexible(task)) parts.push(`合計名額 已登記 ${task.activeTotal ?? 0}／${task.totalCapacity ?? 0} 人次・值勤 ${task.minHours === task.maxHours ? task.minHours : `${task.minHours}～${task.maxHours}`} 小時`);
+    if (isFlexible(task)) parts.push(`合計名額 已登記 ${task.activeTotal ?? 0}／${task.totalCapacity ?? 0} 人次・執勤 ${task.minHours === task.maxHours ? task.minHours : `${task.minHours}～${task.maxHours}`} 小時`);
     else if (task.upcomingShifts) parts.push(`已登記 ${task.registeredTotal}／${task.capacityTotal}`);
     if (task.waitlistTotal) parts.push(`候補 ${task.waitlistTotal}`);
     return parts.join("・");
@@ -513,11 +513,11 @@ export default function AdminTasks({ csrfToken, superAdmin = false }: { csrfToke
       {stale.length > 0 ? (
         <p className="hint archive-reminder" role="status">
           有 {stale.length} 個任務已結束超過 {STALE_DAYS} 天，還沒關閉封存。關閉封存後，打開任務管理與 LINE /待辦 讀取的資料會比較少；之後仍可在「已關閉封存」查看或重新發布。
-          {staleWaiting > 0 ? `其中 ${staleWaiting} 個還有出勤待確認，請先在上方「待處理」確認出勤。` : "可以按下方的「一鍵封存已完成的任務」。"}
+          {staleWaiting > 0 ? `其中 ${staleWaiting} 個還有出席待確認，請先在上方「待處理」確認出席。` : "可以按下方的「一鍵封存已完成的任務」。"}
         </p>
       ) : null}
       <div className="toolbar">
-        <p className="section-intro">先建立任務（固定班次、彈性時段、增能課程或活動），再新增班次或時段（可一次建立多個日期）；按「發布」後志工才看得到。按「展開」可看名單、標出勤、代排、編輯與複製。</p>
+        <p className="section-intro">先建立任務（固定班次、彈性時段、增能課程或活動），再新增班次或時段（可一次建立多個日期）；按「發布」後志工才看得到。按「展開」可看名單、標出席、代排、編輯與複製。</p>
         <div className="actions">
           <button className="btn" type="button" disabled={busy} onClick={openMultiPromo}>{multiPromo ? "收起 LINE 宣傳" : "LINE 宣傳（多個任務）"}</button>
           {finished.length > 0 ? <button className="btn" type="button" disabled={busy} onClick={() => archiveFinished(finished)}>一鍵封存已完成的任務（{finished.length}）</button> : null}
@@ -533,12 +533,12 @@ export default function AdminTasks({ csrfToken, superAdmin = false }: { csrfToke
             <label className="check"><input type="radio" name="new-task-kind" checked={newTask.kind === "fixed"} onChange={() => setNewTask({ ...newTask, kind: "fixed" })} />
               <span><strong>固定班次</strong>：每個班次有固定的開始時間與名額，例如 14:00～17:00 4 位。</span></label>
             <label className="check"><input type="radio" name="new-task-kind" checked={newTask.kind === "flexible"} onChange={() => setNewTask({ ...newTask, kind: "flexible" })} />
-              <span><strong>彈性時段</strong>：整個任務設合計名額，志工在時段內（例如 08:30～12:00）自選開始時間，值勤時數為一個區間。</span></label>
+              <span><strong>彈性時段</strong>：整個任務設合計名額，志工在時段內（例如 08:30～12:00）自選開始時間，執勤時數為一個區間。</span></label>
             {/* R41 (D-082): courses and events, set like 固定班次 (several sessions are several shifts) */}
             <label className="check"><input type="radio" name="new-task-kind" checked={newTask.kind === "training"} onChange={() => setNewTask({ ...newTask, kind: "training" })} />
               <span><strong>增能課程</strong>：固定的開始與結束時間（分梯次就建多個班次），出席記為<strong>訓練時數</strong>，不算服務時數。</span></label>
             <label className="check"><input type="radio" name="new-task-kind" checked={newTask.kind === "event"} onChange={() => setNewTask({ ...newTask, kind: "event" })} />
-              <span><strong>活動</strong>：非值勤的活動（例如聚會、說明會），固定的開始與結束時間；要點名，出席只記次數，<strong>不記時數</strong>。</span></label>
+              <span><strong>活動</strong>：非執勤的活動（例如聚會、說明會），固定的開始與結束時間；要點名，出席只記次數，<strong>不記時數</strong>。</span></label>
           </fieldset>
           <label className="field">任務名稱
             <input className="input" maxLength={60} value={newTask.title} onChange={event => setNewTask({ ...newTask, title: event.target.value })} />
@@ -613,7 +613,7 @@ export default function AdminTasks({ csrfToken, superAdmin = false }: { csrfToke
               <strong className="card-title-lg">{task.title}</strong>
               <span className="chips">
                 {task.ended && task.status !== "closed" ? <StatusChip tone="gray">已結束</StatusChip> : null}
-                {(task.pendingAttendance ?? 0) > 0 ? <StatusChip tone="amber">待確認出勤 {task.pendingAttendance} 人</StatusChip> : null}
+                {(task.pendingAttendance ?? 0) > 0 ? <StatusChip tone="amber">待確認出席 {task.pendingAttendance} 人</StatusChip> : null}
                 {(task.totalOver ?? 0) > 0 ? <StatusChip tone="red">合計超 {task.totalOver}</StatusChip> : null}
                 {!isFlexible(task) && (task.overShifts ?? 0) > 0 ? <StatusChip tone="red">{task.overShifts} 班超額</StatusChip> : null}
                 {kindOf(task.kind) !== "fixed" ? <StatusChip tone="blue">{KIND_LABEL[kindOf(task.kind)]}</StatusChip> : null}
@@ -638,7 +638,7 @@ export default function AdminTasks({ csrfToken, superAdmin = false }: { csrfToke
             {isOpen ? (
               <div className="task-shifts">
                 <Refreshing on={!!all && !!shiftsRefreshing[task.id]} />
-                {!all ? <p className="hint">載入班次中…</p> : upcoming.length === 0 ? <p className="hint">沒有即將到來或待確認出勤的班次</p> : upcoming.map(shift => (
+                {!all ? <p className="hint">載入班次中…</p> : upcoming.length === 0 ? <p className="hint">沒有即將到來或待確認出席的班次</p> : upcoming.map(shift => (
                   <AdminShiftCard key={shift.id} taskId={task.id} shift={shift} ctl={ctl} defaultDate={lastShiftDate(task.id)} afterChange={afterShiftChange(task.id)} afterAttendance={(shiftId, before, after) => afterAttendance(task.id, shiftId, before, after)} flexible={flexibleOf(task)} />
                 ))}
                 {past.length > 0 ? (

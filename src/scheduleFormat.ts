@@ -4,9 +4,11 @@ import { withTabNames } from "./siteState";
 const TZ = "Asia/Taipei";
 const OFFSET_MS = 8 * 3600_000;
 
+/** "12/20（日）" — R55 (D-096): the weekday in one character everywhere (the browser wrote 「週日」) */
 export function formatDate(iso: string | null): string {
   if (!iso) return "—";
-  return new Date(iso).toLocaleDateString("zh-TW", { timeZone: TZ, month: "numeric", day: "numeric", weekday: "short" });
+  const d = new Date(Date.parse(iso) + OFFSET_MS);
+  return `${d.getUTCMonth() + 1}/${d.getUTCDate()}（${"日一二三四五六"[d.getUTCDay()]}）`;
 }
 
 export function formatTime(iso: string | null): string {
@@ -36,11 +38,11 @@ export function durationText(hours: number, maxHours: number | null): string {
 
 /**
  * "12/20（六）09:00–12:00（3 小時）" or "12/20（六）09:00 開始，約 2～3 小時";
- * R20 flexible slot: "12/20（六）08:30～12:00，自選開始時間，值勤 1～3 小時"
+ * R20 flexible slot: "12/20（六）08:30–12:00，自選開始時間，執勤 1～3 小時" (R55: a time range always uses –)
  */
 export function shiftTimeText(shift: { startAt: string; durationHours: number; durationMaxHours: number | null; kind?: string; endAt?: string | null }): string {
   if (shift.kind === "flexible" && shift.endAt) {
-    return `${formatDate(shift.startAt)} ${formatTime(shift.startAt)}～${formatTime(shift.endAt)}，自選開始時間，值勤 ${hoursText(shift.durationHours, shift.durationMaxHours)}`;
+    return `${formatDate(shift.startAt)} ${formatTime(shift.startAt)}–${formatTime(shift.endAt)}，自選開始時間，執勤 ${hoursText(shift.durationHours, shift.durationMaxHours)}`;
   }
   const start = formatDate(shift.startAt) + " " + formatTime(shift.startAt);
   if (shift.durationMaxHours) return `${start} 開始，${durationText(shift.durationHours, shift.durationMaxHours)}`;
@@ -89,7 +91,7 @@ export const ERROR_TEXT: Record<string, string> = {
   INVITE_ADMIN_SUPER_ONLY: "只有超級管理員可以邀請或撤銷管理員",
   INVALID_INVITE: "邀請內容不正確：有效時間只能選 24、48 或 72 小時，對象最多 30 字、職稱最多 20 字",
   INVITE_NOT_ACTIVE: "這個邀請連結已經使用、過期或撤銷",
-  INVITE_CHANGED: "邀請連結剛被變更，請重新整理後再試",
+  INVITE_CHANGED: "邀請連結剛被變更，請重新整理頁面後再試一次",
   SHIFT_FULL: "名額已滿",
   // R31
   ASSIGN_FULL: "名額已滿。額滿時請讓志工候補；需要超額時請超級管理員代排",
@@ -127,27 +129,27 @@ export const ERROR_TEXT: Record<string, string> = {
   NOTHING_TO_UPDATE: "沒有需要儲存的變更",
   ALREADY_PENDING: "申請已送出，正在等待審核",
   ALREADY_VOLUNTEER: "您已經是志工",
-  APPLICATION_CHANGED: "資料已被其他管理員處理，請重新整理",
+  APPLICATION_CHANGED: "資料已被其他管理員處理，請重新整理頁面",
   CONSENT_REQUIRED: "請先勾選同意個人資料蒐集說明",
   INVALID_REAL_NAME: "請填寫真實姓名（30 字以內）",
   NOT_PENDING: "這筆申請已經處理過了",
-  ATTENDANCE_TOO_EARLY: "班次開始後才能標記出勤",
-  INVALID_ATTENDANCE: "出勤狀態不正確，請重新整理",
+  ATTENDANCE_TOO_EARLY: "班次開始後才能標記出席",
+  INVALID_ATTENDANCE: "出席狀態不正確，請重新整理頁面",
   INVALID_HOURS: "時數須為 1～8 小時的整數",
   // R20: flexible-time tasks
   TASK_FULL: "任務的合計名額已滿",
   INVALID_START_TIME: "請選擇開始時間（整點或半點）",
-  START_OUTSIDE_SLOT: "開始時間要在這個時段內，且要留足最少值勤時數",
+  START_OUTSIDE_SLOT: "開始時間要在這個時段內，且要留足最少執勤時數",
   CHANGE_DEADLINE_PASSED: "已過可自行修改的時間，如需調整，請聯繫廠內人員", // R53 (D-095)
   NOT_FLEXIBLE: "這個班次不是彈性時段",
   INVALID_KIND: "請選擇任務類型",
   KIND_LOCKED: "任務類型建立後不能變更",
   INVALID_TOTAL_CAPACITY: "合計名額必須是 1～5000 的整數",
   TOTAL_BELOW_REGISTERED: "合計名額不能少於目前已登記的人次",
-  SLOT_TOO_SHORT: "有時段比最少值勤時數還短，請先調整時段",
+  SLOT_TOO_SHORT: "有時段比最少執勤時數還短，請先調整時段",
   REGISTRATIONS_OUT_OF_RANGE: "有志工選的開始時間會落在時段外，請先調整他們的開始時間",
   INVALID_ENDAT: "結束時間只能是整點或半點",
-  INVALID_SLOT: "時段長度要至少等於最少值勤時數，最多 12 小時",
+  INVALID_SLOT: "時段長度要至少等於最少執勤時數，最多 12 小時",
   INVALID_SLOTS: "請設定至少一個時段",
   HAS_REGISTRATIONS: "還有人登記或候補，不能刪除；請先取消他們的登記",
   UNPUBLISH_BEFORE_DELETE: "已發布的任務不能刪除，請先改回草稿或關閉",
@@ -155,7 +157,7 @@ export const ERROR_TEXT: Record<string, string> = {
   NOT_ACTIVE: "這位志工目前不是啟用狀態",
   NOT_SUSPENDED: "這位志工目前沒有被停權",
   CANNOT_CHANGE_SELF: "不能停權自己",
-  VOLUNTEER_CHANGED: "資料已被其他管理員變更，請重新整理",
+  VOLUNTEER_CHANGED: "資料已被其他管理員變更，請重新整理頁面",
   INVALID_ANNOUNCEMENT_TITLE: "請填寫公告標題（60 字以內，不能換行）",
   INVALID_ANNOUNCEMENT_BODY: "請填寫公告內容（5000 字以內）",
   INVALID_AUDIENCE: "請選擇公告對象",
@@ -166,20 +168,20 @@ export const ERROR_TEXT: Record<string, string> = {
   // R36
   TOO_MANY_REQUESTS: "操作次數太多，請過幾分鐘再試",
   DB_QUOTA_EXCEEDED: "今天的資料庫使用量已達免費方案上限，暫時無法讀取資料，約台灣時間下午 3～4 點後恢復。",
-  ISSUE_REPORT_CHANGED: "這筆回報剛被更新，請重新整理",
-  ISSUE_INTERNAL_ERROR: "系統暫時無法處理，請稍後再試",
-  ANNOUNCEMENT_CHANGED: "公告已被其他管理員變更，請重新整理",
+  ISSUE_REPORT_CHANGED: "這筆回報剛被更新，請重新整理頁面",
+  ISSUE_INTERNAL_ERROR: "系統暫時無法處理，請稍後再試一次",
+  ANNOUNCEMENT_CHANGED: "公告已被其他管理員變更，請重新整理頁面",
   DRIVE_NOT_CONNECTED: "雲端硬碟尚未連線，請超級管理員到「{tab:system}」分頁連線",
   DRIVE_REAUTH_REQUIRED: "雲端硬碟授權已失效，請超級管理員到「{tab:system}」分頁重新連線",
-  DRIVE_TOKEN_REFRESH_FAILED: "暫時無法連到 Google，請稍後再試",
+  DRIVE_TOKEN_REFRESH_FAILED: "暫時無法連到 Google，請稍後再試一次",
   DRIVE_FOLDER_MISSING: "雲端硬碟的資料夾不見了，請超級管理員到「{tab:system}」分頁重新連線",
-  DRIVE_REQUEST_FAILED: "暫時無法連到 Google 雲端硬碟，請稍後再試",
+  DRIVE_REQUEST_FAILED: "暫時無法連到 Google 雲端硬碟，請稍後再試一次",
   SHEETS_API_DISABLED: "Google 試算表 API 尚未啟用，請超級管理員到 Google Cloud 主控台啟用「Google Sheets API」",
-  SHEETS_REQUEST_FAILED: "寫入 Google 試算表失敗，請稍後再試",
-  INVALID_JSON: "資料格式錯誤，請重新整理後再試",
-  ROSTER_INTERNAL_ERROR: "系統暫時無法處理，請稍後再試",
-  ANNOUNCEMENT_INTERNAL_ERROR: "系統暫時無法處理，請稍後再試",
-  SHEETS_INTERNAL_ERROR: "系統暫時無法處理，請稍後再試",
+  SHEETS_REQUEST_FAILED: "寫入 Google 試算表失敗，請稍後再試一次",
+  INVALID_JSON: "資料格式錯誤，請重新整理頁面後再試一次",
+  ROSTER_INTERNAL_ERROR: "系統暫時無法處理，請稍後再試一次",
+  ANNOUNCEMENT_INTERNAL_ERROR: "系統暫時無法處理，請稍後再試一次",
+  SHEETS_INTERNAL_ERROR: "系統暫時無法處理，請稍後再試一次",
   INVALID_VOLUNTEER_CODE: "志工編號只能用英文、數字、減號，最多 12 字",
   VOLUNTEER_CODE_TAKEN: "這個志工編號已經有人使用",
   UNSUPPORTED_TYPE: "只能上傳 JPG、PNG、HEIC 照片或 MP4、MOV 影片",
@@ -189,25 +191,25 @@ export const ERROR_TEXT: Record<string, string> = {
   INVALID_DATE: "活動日期不正確（不能晚於明天）",
   FILE_SIGNATURE_MISMATCH: "檔案內容和副檔名不符",
   DRIVE_STORAGE_FULL: "雲端硬碟空間已滿，請聯絡超級管理員",
-  DELETE_WINDOW_PASSED: "上傳超過 7 天，不能自己刪除了，請聯絡管理員",
+  DELETE_WINDOW_PASSED: "上傳超過 7 天，不能自己刪除了，請聯繫廠內人員",
   THUMBS_INVALID: "縮圖格式不正確",
   PREVIEW_FAILED: "預覽暫時載入不了",
   PREVIEW_NOT_READY: "雲端硬碟還在產生預覽，稍後再試",
   WATERMARK_NOT_CONFIGURED: "照片加浮水印還沒設定（超級管理員設定 GAS_WATERMARK_URL 與 GAS_WATERMARK_WEBHOOK_TOKEN，見操作手冊第 32 節）",
   WATERMARK_BUSY: "另一個加水印的工作正在進行（可能是半夜的自動處理），請過幾分鐘再試",
   WATERMARK_TIMEOUT: "加水印服務太久沒有回應，請再按一次（已完成的不會重做）",
-  WATERMARK_UNREACHABLE: "連不到加水印服務，請稍後再試",
+  WATERMARK_UNREACHABLE: "連不到加水印服務，請稍後再試一次",
   WATERMARK_BAD_RESPONSE: "加水印服務沒有回應正確的結果，請超級管理員確認 Apps Script 的部署",
   WATERMARK_TOKEN_INVALID: "加水印服務的密鑰不符，請超級管理員確認 Cloudflare 與 Apps Script 的密鑰相同",
   WATERMARK_FOLDER_NOT_FOUND: "找不到這個資料夾，請按「重新整理清單」",
-  WATERMARK_FAILED: "加水印失敗，請稍後再試",
+  WATERMARK_FAILED: "加水印失敗，請稍後再試一次",
   FOLDER_INVALID: "資料夾不正確，請重新選擇",
-  DRIVE_DELETE_FAILED: "雲端硬碟暫時無法刪除這個檔案，請稍後再試",
-  DRIVE_SESSION_FAILED: "暫時無法開始上傳，請稍後再試",
+  DRIVE_DELETE_FAILED: "雲端硬碟暫時無法刪除這個檔案，請稍後再試一次",
+  DRIVE_SESSION_FAILED: "暫時無法開始上傳，請稍後再試一次",
   DRIVE_UPLOAD_FAILED: "上傳中斷，請按「繼續」",
-  DRIVE_FOLDER_FAILED: "暫時無法建立資料夾，請稍後再試",
+  DRIVE_FOLDER_FAILED: "暫時無法建立資料夾，請稍後再試一次",
   UPLOAD_NOT_ACTIVE: "這次上傳已失效，請重新選擇檔案",
-  PHOTO_INTERNAL_ERROR: "系統暫時無法處理，請稍後再試",
+  PHOTO_INTERNAL_ERROR: "系統暫時無法處理，請稍後再試一次",
   // R51 (D-093): uploads that did not get through; and what browsers say for other requests that did not
   NETWORK_ERROR: NETWORK_TEXT,
   "Failed to fetch": OFFLINE_TEXT,
@@ -215,36 +217,37 @@ export const ERROR_TEXT: Record<string, string> = {
   "NetworkError when attempting to fetch resource.": OFFLINE_TEXT,
   "Network request failed": OFFLINE_TEXT,
   LOGIN_REQUIRED: "登入已逾時，請重新整理頁面後再登入",
-  CSRF_INVALID: "頁面已過期，請重新整理後再試",
-  ORIGIN_MISMATCH: "頁面已過期，請重新整理後再試",
+  CSRF_INVALID: "頁面已過期，請重新整理頁面後再試一次",
+  ORIGIN_MISMATCH: "頁面已過期，請重新整理頁面後再試一次",
   FORBIDDEN: "您沒有這個操作的權限",
-  NOT_FOUND: "找不到資料，可能已被變更，請重新整理",
-  REQUEST_FAILED: "系統暫時無法處理，請稍後再試",
-  SCHEDULING_INTERNAL_ERROR: "系統暫時無法處理，請稍後再試",
-  APPLICATION_INTERNAL_ERROR: "系統暫時無法處理，請稍後再試",
+  NOT_FOUND: "找不到資料，可能已被變更，請重新整理頁面",
+  REQUEST_FAILED: "系統暫時無法處理，請稍後再試一次",
+  SCHEDULING_INTERNAL_ERROR: "系統暫時無法處理，請稍後再試一次",
+  APPLICATION_INTERNAL_ERROR: "系統暫時無法處理，請稍後再試一次",
   // R22: site settings
   CONSENT_VERSION_CHANGED: "個資告知剛更新，請重新閱讀後再勾選同意",
-  INVALID_SITE_SETTINGS: "資料格式錯誤，請重新整理後再試",
+  INVALID_SITE_SETTINGS: "資料格式錯誤，請重新整理頁面後再試一次",
   INVALID_SITE_FIELD: "有欄位格式不正確或超過字數，請檢查標紅色的欄位",
   INVALID_THEME: "請選擇配色",
   INVALID_PRIVACY_NOTICE: "請填寫個資告知（3000 字以內）",
-  SITE_SETTINGS_CHANGED: "設定剛被修改過，請重新整理後再試",
-  SITE_INTERNAL_ERROR: "系統暫時無法處理，請稍後再試",
+  SITE_SETTINGS_CHANGED: "設定剛被修改過，請重新整理頁面後再試一次",
+  SITE_INTERNAL_ERROR: "系統暫時無法處理，請稍後再試一次",
   // R26
-  LINE_BOT_INTERNAL_ERROR: "系統暫時無法處理，請稍後再試",
+  LINE_BOT_INTERNAL_ERROR: "系統暫時無法處理，請稍後再試一次",
   // R25
   TASK_TOTAL_EXCEEDED: "這個時段裡還有人登記，重新開放後任務合計人次會超過上限。請先取消這個時段的部分登記，或提高任務的合計名額。",
-  SHIFT_CHANGED: "班次剛被修改，請重新整理後再試一次",
+  SHIFT_CHANGED: "班次剛被修改，請重新整理頁面後再試一次",
   // R42 (D-083): another change to the same task or slot at the same moment
-  TASK_CHANGED: "這個任務的班次剛被其他人修改，請重新整理後再試一次",
+  TASK_CHANGED: "這個任務的班次剛被其他人修改，請重新整理頁面後再試一次",
   PAYLOAD_TOO_LARGE: "送出的資料太大，請減少內容後再試",
   // R24: system log and backups
   BACKUP_JOB_INVALID: "備份工作已逾時或失效，請重新按「立即備份」",
-  BACKUP_READ_FAILED: "暫時無法讀取資料庫，請稍後再試",
-  BACKUP_UPLOAD_FAILED: "備份檔上傳到雲端硬碟失敗，請稍後再試",
-  BACKUP_INTERNAL_ERROR: "系統暫時無法處理，請稍後再試",
+  BACKUP_READ_FAILED: "暫時無法讀取資料庫，請稍後再試一次",
+  BACKUP_UPLOAD_FAILED: "備份檔上傳到雲端硬碟失敗，請稍後再試一次",
+  BACKUP_INTERNAL_ERROR: "系統暫時無法處理，請稍後再試一次",
   // R37
-  BACKUP_STORAGE_UNAVAILABLE: "暫存空間（Workers KV）暫時無法使用，請稍後再試",
+  // R55 (D-096): usually the day's Workers KV writes are used up; they come back at 08:00 Taiwan time
+  BACKUP_STORAGE_UNAVAILABLE: "今天的暫存空間（Workers KV）額度可能已用完，這次沒有備份。請明天早上 8 點後再按一次備份",
   BACKUP_TEMP_MISSING: "暫存的備份資料不完整，請重新按「立即備份」",
   BACKUP_NOT_READY: "備份還沒讀完，請重新按「立即備份」",
   // R44: 從備份補回
@@ -262,26 +265,26 @@ export const ERROR_TEXT: Record<string, string> = {
   // R47 (D-089): 志工執勤紀錄表
   DUTY_PERIOD_INVALID: "只能匯出今年已經到的月份，或還沒年度封存的去年",
   DUTY_TOO_LARGE: "這段期間的紀錄太多，請改匯出月執勤紀錄表",
-  DUTY_EXPORT_FAILED: "匯出時發生錯誤，請稍後再試",
+  DUTY_EXPORT_FAILED: "匯出時發生錯誤，請稍後再試一次",
   // R39
   TASK_YEAR_MIXED: "同一個任務的班次要在同一個年度（依開始時間，1 月 1 日到 12 月 31 日）。跨年的活動請分成兩個任務。",
   BACKFILL_DISABLED: "補登服務紀錄目前關閉，請超級管理員到「{tab:system}」開啟",
   BACKFILL_INVALID: "補登資料的格式不正確，請重新檢查後再匯入",
   BACKFILL_NOT_STARTED: "有還沒開始的班次，不能補登",
   BACKFILL_DUPLICATE: "同一個班次有重複的志工，請重新檢查後再匯入",
-  INVALID_SWITCH: "設定不正確，請重新整理後再試",
+  INVALID_SWITCH: "設定不正確，請重新整理頁面後再試一次",
   // R40
   ARCHIVE_YEAR_INVALID: "只能封存今年以前的年度",
   ARCHIVE_ALREADY_DONE: "這一年已經封存過了",
   ARCHIVE_IN_PROGRESS: "還有一個年度封存沒有完成，請先按「繼續封存」把它做完",
-  ARCHIVE_JOB_INVALID: "封存工作已失效（可能在別的分頁重新開始了），請重新整理",
+  ARCHIVE_JOB_INVALID: "封存工作已失效（可能在別的分頁重新開始了），請重新整理頁面",
   ARCHIVE_EXPIRED: "封存檔產生太久了（或中途停太久），請重新按「產生封存檔」",
   ARCHIVE_NOT_READY: "封存檔還沒產生完成",
-  ARCHIVE_STORAGE_UNAVAILABLE: "暫存空間（Workers KV）暫時無法使用，請稍後再試",
+  ARCHIVE_STORAGE_UNAVAILABLE: "暫存空間（Workers KV）暫時無法使用，請稍後再試一次",
   ARCHIVE_TEMP_MISSING: "暫存資料還沒準備好，請稍後再按一次",
   ARCHIVE_TOO_LARGE: "這一年的資料量超過年度封存的上限，請聯絡開發者",
-  ARCHIVE_UPLOAD_FAILED: "封存檔上傳到雲端硬碟失敗，請稍後再試",
-  ARCHIVE_INTERNAL_ERROR: "系統暫時無法處理，請稍後再試；年度封存可以從停下的地方繼續",
+  ARCHIVE_UPLOAD_FAILED: "封存檔上傳到雲端硬碟失敗，請稍後再試一次",
+  ARCHIVE_INTERNAL_ERROR: "系統暫時無法處理，請稍後再試一次；年度封存可以從停下的地方繼續",
   ARCHIVE_STATE_MISSING: "這一年的封存在刪除途中中斷，而且進度紀錄不見了。請不要重新產生（歷年服務紀錄會不完整），請聯絡開發者",
 };
 

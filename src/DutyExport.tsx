@@ -80,7 +80,7 @@ export default function DutyExport({ csrfToken }: { csrfToken: string }) {
   return (
     <article className="card">
       <div className="card-head"><strong>志工執勤紀錄表</strong></div>
-      <p className="hint">把值勤（固定班次、彈性時段）的出席整理成執勤紀錄表，一份一個 Google 試算表，放在報表資料夾。同一個月份（或年度）再匯出，會更新同一個檔案。</p>
+      <p className="hint">把執勤（固定班次、彈性時段）的出席整理成執勤紀錄表，一份一個 Google 試算表，放在報表資料夾。同一個月份（或年度）再匯出，會更新同一個檔案。</p>
       <div className="duty-form">
         <label className="field">年度
           <select className="input" value={year} disabled={busy || !status} onChange={event => pickYear(Number(event.target.value))}>
@@ -94,7 +94,7 @@ export default function DutyExport({ csrfToken }: { csrfToken: string }) {
         </label>
       </div>
       <label className="check"><input type="checkbox" checked={withTask} disabled={busy} onChange={event => setWithTask(event.target.checked)} />加入「任務名稱」欄（第一欄）</label>
-      <label className="check"><input type="checkbox" checked={onlyServed} disabled={busy} onChange={event => setOnlyServed(event.target.checked)} />只列出這段期間有值勤的志工（不勾：列出全部啟用中的志工）</label>
+      <label className="check"><input type="checkbox" checked={onlyServed} disabled={busy} onChange={event => setOnlyServed(event.target.checked)} />只列出這段期間有執勤的志工（不勾：列出全部啟用中的志工）</label>
       <div className="actions">
         <button className="btn btn-primary" type="button" disabled={off || !month} onClick={() => void run("month")}>匯出月執勤紀錄表</button>
         <button className="btn" type="button" disabled={off} onClick={() => void run("year")}>匯出年執勤紀錄表</button>

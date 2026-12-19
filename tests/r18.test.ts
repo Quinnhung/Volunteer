@@ -207,7 +207,7 @@ check("status change still works on the old path", (set("issueReports/" + "S".re
 // ================================================================ R18: LINE promotion text (pure functions)
 const NOW = Date.parse("2026-12-01T00:00:00Z");
 const sh = (start: string, extra: Partial<Record<string, unknown>> = {}) => ({ startAt: start, durationHours: 1, durationMaxHours: 3, capacity: 1, registeredCount: 0,
-  status: "open", location: "", note: "可自行安排到廠時間，值勤至少1小時", signupClosesAt: null, ...extra }) as any;
+  status: "open", location: "", note: "可自行安排到廠時間，執勤至少1小時", signupClosesAt: null, ...extra }) as any;
 const workdays = ["2026-12-02", "2026-12-03", "2026-12-04", "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11"];
 check("date ranges: working days across weekends -> one range + 上班日開放", dateRangesText(workdays) === "12/02～12/11，上班日開放", dateRangesText(workdays));
 check("date ranges: gap on a working day splits (11月 example)", dateRangesText(["2026-11-19", "2026-11-20", "2026-11-23", "2026-11-25", "2026-11-26", "2026-11-27", "2026-11-30"]) === "11/19～11/23，11/25～11/30，上班日開放");
@@ -218,14 +218,14 @@ const compost = { task: { title: "堆肥及咖啡渣作業", description: "協�
     sh("2026-11-30T08:30:00+08:00"), sh("2026-12-05T08:30:00+08:00", { status: "cancelled" }), sh("2026-12-08T08:30:00+08:00", { signupClosesAt: "2026-11-30T12:00:00Z" })] };
 check("promotable: only open, future, sign-up not closed", promotable(compost.shifts, NOW).length === 6);
 const one = taskLines(compost, null, NOW);
-check("task lines (12月 example style)", one[0] === "📌 堆肥及咖啡渣作業" && one[1] === "📅 12/02～12/04，上班日開放" && one[2] === "🕣 值勤時段：上午8:30起 或 下午15:00起" &&
-  one[3] === "👥 合計6個名額。" && one[4] === "⏰ 可自行安排到廠時間，值勤至少1小時，每次值勤約1～3小時。" && one[5] === "📍 地點：新店廠" && one[6] === "服務內容：協助堆肥翻堆與咖啡渣收集", one);
+check("task lines (12月 example style)", one[0] === "📌 堆肥及咖啡渣作業" && one[1] === "📅 12/02～12/04，上班日開放" && one[2] === "🕣 執勤時段：上午8:30起 或 下午15:00起" &&
+  one[3] === "👥 合計6個名額。" && one[4] === "⏰ 可自行安排到廠時間，執勤至少1小時，每次執勤約1～3小時。" && one[5] === "📍 地點：新店廠" && one[6] === "服務內容：協助堆肥翻堆與咖啡渣收集", one);
 const bag = { task: { title: "堆肥成品裝袋", description: "", location: "" }, shifts: [sh("2026-11-24T14:00:00+08:00", { durationHours: 3, durationMaxHours: null, capacity: 4, note: "" })] };
 const two = taskLines(bag, 1, Date.parse("2026-11-20T00:00:00Z"));
 check("single shift: date + time range on one line (11月 example style)", two.join("|") === "📌 1. 堆肥成品裝袋|📅 11/24（二） 14:00～17:00|👥 名額：4位", two);
 check("remaining places shown when some are taken", taskLines({ task: bag.task, shifts: [sh("2026-11-24T14:00:00+08:00", { durationHours: 3, durationMaxHours: null, capacity: 4, registeredCount: 3, note: "" })] }, null, Date.parse("2026-11-20T00:00:00Z"))[2] === "👥 名額：4位（尚餘1位）");
 const msg = buildPromo([compost, bag], "https://example.test/#open", Date.parse("2026-11-20T00:00:00Z"));
-check("full message: header months in order, numbered tasks, link at the end", msg.startsWith("📢【11～12月份值勤任務】\n\n📌 1. 堆肥及咖啡渣作業") && msg.includes("\n\n📌 2. 堆肥成品裝袋") &&
+check("full message: header months in order, numbered tasks, link at the end", msg.startsWith("📢【11～12月份執勤任務】\n\n📌 1. 堆肥及咖啡渣作業") && msg.includes("\n\n📌 2. 堆肥成品裝袋") &&
   msg.includes("👉 登記班次（請用 LINE 登入）：\nhttps://example.test/#open") && msg.endsWith("🌱 歡迎大家踴躍參與，謝謝！"), msg);
 check("task without open shifts says so", taskLines({ task: bag.task, shifts: [] }, null, NOW)[1] === "📅 目前沒有開放登記的班次");
 check("no HTML/escaping issues: text is plain", !/[<>]/.test(msg));

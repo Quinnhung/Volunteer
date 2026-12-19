@@ -202,7 +202,7 @@ export default function BatchShiftForm(props: {
           ))}
           {d.times.length < MAX_TIMES ? <button className="btn btn-small" type="button" onClick={addTime}>＋ 再加一個時段</button> : null}
         </div>
-        {flexible ? <p className="hint">志工在時段內自選開始時間，值勤 {flexible.minHours === flexible.maxHours ? flexible.minHours : `${flexible.minHours}～${flexible.maxHours}`} 小時（在任務設定）。</p> : null}
+        {flexible ? <p className="hint">志工在時段內自選開始時間，執勤 {flexible.minHours === flexible.maxHours ? flexible.minHours : `${flexible.minHours}～${flexible.maxHours}`} 小時（在任務設定）。</p> : null}
       </fieldset>
 
       {flexible ? null : <DurationFields hours={d.hours} range={d.range} maxHours={d.maxHours} onChange={set} />}

@@ -537,7 +537,7 @@ export async function myShiftsForLine(ctx: FirestoreContext, sub: string): Promi
 }
 
 /** R28 (LINE /待辦): the same counts the 任務管理 page shows — active sign-ups without attendance on started shifts of
- * tasks that are not archived (待確認出勤), and shifts that have not ended with people waiting (候補), how many of those
+ * tasks that are not archived (待確認出席), and shifts that have not ended with people waiting (候補), how many of those
  * have a free place to promote someone into. */
 export async function adminTodoForLine(ctx: FirestoreContext): Promise<{ pendingAttendance: number; waitlistShifts: number; waitlistWithRoom: number }> {
   const tasks = await runQuery(ctx, "tasks", openTasksQuery(["status", "kind", "totalCapacity"]));
@@ -893,7 +893,7 @@ async function listTasks(ctx: FirestoreContext, archived = false): Promise<Respo
 //   short    published, sign-up open now, starting within the next 7 days and not full (flexible slots: the smaller of
 //            the slot's and the task total's places left); shifts whose sign-up has closed, is stopped or has not opened
 //            yet are left out, because volunteers cannot sign up for them now
-// Archived tasks (關閉封存) are left out, as in 待確認出勤 on the task cards.
+// Archived tasks (關閉封存) are left out, as in 待確認出席 on the task cards.
 export const ATTENTION_PENDING_MAX = 50;
 export const ATTENTION_LIST_MAX = 30;
 export const SHORT_DAYS = 7;
@@ -1633,7 +1633,7 @@ async function copyTask(ctx: FirestoreContext, who: Who, taskId: string, body: R
 
 async function listTaskShifts(ctx: FirestoreContext, taskId: string): Promise<Response> {
   // R23: the task and its shifts are read at the same time
-  // R30: and the registrations, for 待確認出勤 per shift
+  // R30: and the registrations, for 待確認出席 per shift
   const [task, shifts, regs] = await Promise.all([
     getDocument(ctx, "tasks/" + taskId),
     runQuery(ctx, "shifts", { filters: [{ field: "taskId", op: "EQUAL", value: taskId }], limit: 500 }),
@@ -1932,8 +1932,8 @@ export async function serviceRecords(ctx: FirestoreContext, sub: string) {
   const tasks = missing.length ? new Map([...regTasks, ...await batchGet(ctx, missing.map((id) => "tasks/" + id))]) : regTasks;
   // R40 (D-081): 「YYYY年服務紀錄」 counts this year (Taiwan time, by the shift's start) only; earlier years that are still
   // online (not yet archived, e.g. in January) are returned as `pending` (shown as 「YYYY年（整理中）」).
-  // R41 (D-082): every item carries its task's type; `totals` adds them up by type (值勤 hours, 增能課程 hours, 活動
-  // times); presentCount / totalHours stay the duty (值勤) figures they always were
+  // R41 (D-082): every item carries its task's type; `totals` adds them up by type (執勤 hours, 增能課程 hours, 活動
+  // times); presentCount / totalHours stay the duty (執勤) figures they always were
   const year = taipeiYear(nowMs);
   const all = rows.map(({ reg, shift }) => {
     const task = fromFields(tasks.get("tasks/" + str(shift.taskId))?.fields);
@@ -1963,7 +1963,7 @@ export async function serviceHistoryOf(ctx: FirestoreContext, sub: string): Prom
   const doc = await getDocument(ctx, "serviceHistory/" + sub);
   return parseHistory(fromFields(doc.fields).years);
 }
-/** R40: one archived year. R41: count / hours are duty (值勤); courses and events are added up apart, and an item's
+/** R40: one archived year. R41: count / hours are duty (執勤); courses and events are added up apart, and an item's
  * fourth value is its type when it is not duty ("training" or "event"; an event's hours are 0). */
 export type ServiceYear = {
   year: string; count: number; hours: number; trainingCount?: number; trainingHours?: number; eventCount?: number;

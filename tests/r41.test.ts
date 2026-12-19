@@ -315,30 +315,30 @@ const T1 = { dutyCount: 1, dutyHours: 3, trainingCount: 1, trainingHours: 3, eve
 const T2 = { dutyCount: 0, dutyHours: 0, trainingCount: 1, trainingHours: 2, eventCount: 1 };
 r = await J(get(V1, "/api/shifts/records"));
 const rec1 = r.body;
-check("我的班表 服務紀錄: this year's totals by type; 出席次數／時數 stay 值勤 only", r.status === 200 && rec1.year === String(CUR) && flat(rec1.totals) === flat(T1) &&
+check("我的班表 服務紀錄: this year's totals by type; 出席次數／時數 stay 執勤 only", r.status === 200 && rec1.year === String(CUR) && flat(rec1.totals) === flat(T1) &&
   rec1.presentCount === 1 && rec1.totalHours === 3, rec1);
 const itemOf = (x: any, title: string) => x.items.find((i: any) => i.taskTitle.startsWith(title));
 check("…every record carries its task's type; an event has no hours", itemOf(rec1, "急救訓練")?.kind === "training" && itemOf(rec1, "急救訓練").serviceHours === 3 &&
   itemOf(rec1, "年終聚會")?.kind === "event" && itemOf(rec1, "年終聚會").serviceHours === null && itemOf(rec1, "淨灘")?.kind === "fixed", rec1.items);
 const rec2 = (await J(get(V2, "/api/shifts/records"))).body;
-check("…someone with only a course and an event: 值勤 0, the rest by type (an absence counts nowhere)", flat(rec2.totals) === flat(T2) && rec2.presentCount === 0 && rec2.totalHours === 0, rec2);
+check("…someone with only a course and an event: 執勤 0, the rest by type (an absence counts nowhere)", flat(rec2.totals) === flat(T2) && rec2.presentCount === 0 && rec2.totalHours === 0, rec2);
 const settings = defaultSettings();
 const h1 = hoursMessage(rec1, "王小明", settings, ORIGIN, []);
 const h1s = flat(h1);
-check("LINE 我的時數: three lines (值勤 times and service hours, 增能課程 times and hours, 活動 times)", h1s.includes("值勤 1 次・服務時數 3 小時") &&
+check("LINE 我的時數: three lines (執勤 times and service hours, 增能課程 times and hours, 活動 times)", h1s.includes("執勤 1 次・服務時數 3 小時") &&
   h1s.includes("增能課程 1 次・3 小時") && h1s.includes("活動 1 次") && h1s.includes(CUR + "年"), h1s.slice(0, 900));
 check("…recent records: 「出席活動」 for an event, the type after the task's name", h1s.includes("出席活動") && h1s.includes("年終聚會（活動）") && h1s.includes("急救訓練（初階）（增能課程）") &&
   h1s.includes("出席 3 小時"), h1s.slice(0, 1500));
-check("…the notification text: 值勤 first, the others only when there are some", (h1 as any).altText === "我的時數：" + CUR + "年值勤 1 次，3 小時；增能課程 1 次，3 小時；活動 1 次" &&
-  (hoursMessage(rec2, "王小華", settings, ORIGIN, []) as any).altText === "我的時數：" + CUR + "年值勤 0 次，0 小時；增能課程 1 次，2 小時；活動 1 次" &&
-  (hoursMessage({ ...rec1, totals: { ...emptyTotals(), dutyCount: 2, dutyHours: 5 } }, "x", settings, ORIGIN, []) as any).altText === "我的時數：" + CUR + "年值勤 2 次，5 小時",
+check("…the notification text: 執勤 first, the others only when there are some", (h1 as any).altText === "服務紀錄：" + CUR + "年執勤 1 次，3 小時；增能課程 1 次，3 小時；活動 1 次" &&
+  (hoursMessage(rec2, "王小華", settings, ORIGIN, []) as any).altText === "服務紀錄：" + CUR + "年執勤 0 次，0 小時；增能課程 1 次，2 小時；活動 1 次" &&
+  (hoursMessage({ ...rec1, totals: { ...emptyTotals(), dutyCount: 2, dutyHours: 5 } }, "x", settings, ORIGIN, []) as any).altText === "服務紀錄：" + CUR + "年執勤 2 次，5 小時",
   [(h1 as any).altText]);
 
 // ---------------------------------------------------------------- 4. 志工名冊
 roster = await J(get(ADM, "/api/admin/volunteer-roster"));
 const rowOf = (x: any, who: string) => x.body.items.find((i: any) => i.id === who);
 const v1 = rowOf(roster, V1), v2 = rowOf(roster, V2), v3 = rowOf(roster, V3);
-check("志工名冊: this year's 值勤時數, 訓練時數 and 活動次數 (出席次數／時數 stay 值勤)", roster.body.year === String(CUR) &&
+check("志工名冊: this year's 執勤時數, 訓練時數 and 活動次數 (出席次數／時數 stay 執勤)", roster.body.year === String(CUR) &&
   v1.presentCount === 1 && v1.serviceHours === 3 && v1.trainingCount === 1 && v1.trainingHours === 3 && v1.eventCount === 1 &&
   v2.presentCount === 0 && v2.serviceHours === 0 && v2.trainingCount === 1 && v2.trainingHours === 2 && v2.eventCount === 1, { v1, v2 });
 check("…the date for the status: approval for 啟用, suspension for 停權", typeof v1.approvedAt === "string" && v1.suspendedAt === null &&
@@ -352,7 +352,7 @@ check("…read again from the cache: the same", flat(rowOf(roster, V1)) === flat
 // ---------------------------------------------------------------- 5. 志工名冊 → 排班 and LINE /查志工
 r = await J(get(ADM, "/api/admin/volunteers/" + V1 + "/shifts"));
 const detail1 = r.body;
-check("排班 of a volunteer: this year by type; 出席次數／時數 stay 值勤", r.status === 200 && flat(detail1.yearTotals) === flat(T1) && detail1.yearPresentCount === 1 &&
+check("排班 of a volunteer: this year by type; 出席次數／時數 stay 執勤", r.status === 200 && flat(detail1.yearTotals) === flat(T1) && detail1.yearPresentCount === 1 &&
   detail1.yearServiceHours === 3 && flat(detail1.totals) === flat(T1) && detail1.presentCount === 1 && detail1.totalHours === 3, detail1);
 check("…every past shift carries its type", detail1.history.some((x: any) => x.taskKind === "event" && x.serviceHours === null) &&
   detail1.history.some((x: any) => x.taskKind === "training" && x.serviceHours === 3), detail1.history);
@@ -360,8 +360,8 @@ const people = [{ sub: V1, realName: "王小明", code: "V001", status: "active"
 const lk1 = flat(lookupMessage("王小明", findPeople(people, "王小明"), detail1, settings, ORIGIN, []));
 const detail2 = (await J(get(ADM, "/api/admin/volunteers/" + V2 + "/shifts"))).body;
 const lk2 = flat(lookupMessage("V002", findPeople(people, "V002"), detail2, settings, ORIGIN, []));
-check("LINE /查志工: this year in one line by type (types with nothing left out)", lk1.includes(CUR + "年 值勤 1 次・3 小時｜增能課程 1 次・3 小時｜活動 1 次") &&
-  lk2.includes(CUR + "年 增能課程 1 次・2 小時｜活動 1 次") && lk1.includes("查志工：王小明，" + CUR + "年值勤 1 次，"), [lk1.slice(0, 600), lk2.slice(0, 600)]);
+check("LINE /查志工: this year in one line by type (types with nothing left out)", lk1.includes(CUR + "年 執勤 1 次・3 小時｜增能課程 1 次・3 小時｜活動 1 次") &&
+  lk2.includes(CUR + "年 增能課程 1 次・2 小時｜活動 1 次") && lk1.includes("查志工：王小明，" + CUR + "年執勤 1 次，"), [lk1.slice(0, 600), lk2.slice(0, 600)]);
 const empty = { ...detail1, yearTotals: emptyTotals(), yearPresentCount: 0 };
 check("…nothing yet: 「還沒有出席紀錄」", flat(lookupMessage("王小明", findPeople(people, "王小明"), empty, settings, ORIGIN, [])).includes(CUR + "年 還沒有出席紀錄"));
 
@@ -399,11 +399,11 @@ const head = (text: string) => text.split("\n")[0];
 const pCourse = buildPromo([course, course2], "https://x.test/#open", NOW), pParty = buildPromo([party], "https://x.test/#open", NOW), pMixed = buildPromo([duty, course, party], "https://x.test/#open", NOW);
 check("宣傳文: only courses → 【N月份增能課程】; only events → 【N月份活動】 (no 【】 before each name)", /^📢【\d+(～\d+)?月份增能課程】$/.test(head(pCourse)) && /^📢【\d+(～\d+)?月份活動】$/.test(head(pParty)) &&
   pCourse.includes("📌 1. 急救訓練") && pCourse.includes("📌 2. 環境講座") && !pCourse.includes("【增能課程】"), [head(pCourse), head(pParty)]);
-check("…types mixed → 【N月份值勤任務】 with the course and event labelled", /^📢【\d+(～\d+)?月份值勤任務】$/.test(head(pMixed)) && pMixed.includes("📌 1. 淨灘") &&
+check("…types mixed → 【N月份執勤任務】 with the course and event labelled", /^📢【\d+(～\d+)?月份執勤任務】$/.test(head(pMixed)) && pMixed.includes("📌 1. 淨灘") &&
   pMixed.includes("📌 2. 【增能課程】急救訓練") && pMixed.includes("📌 3. 【活動】年終聚會"), pMixed);
-check("…a course's wording leaves out 值勤 (時段, 內容); duty keeps 值勤時段 and 服務內容", pCourse.includes("🕣 時段：") && pCourse.includes("內容：CPR 與 AED") && !pCourse.includes("值勤") &&
+check("…a course's wording leaves out 執勤 (時段, 內容); duty keeps 執勤時段 and 服務內容", pCourse.includes("🕣 時段：") && pCourse.includes("內容：CPR 與 AED") && !pCourse.includes("執勤") &&
   pMixed.includes("服務內容：撿垃圾"), pCourse);
-check("…duty only: unchanged (值勤任務)", /^📢【\d+(～\d+)?月份值勤任務】$/.test(head(buildPromo([duty], "https://x.test/#open", NOW))));
+check("…duty only: unchanged (執勤任務)", /^📢【\d+(～\d+)?月份執勤任務】$/.test(head(buildPromo([duty], "https://x.test/#open", NOW))));
 
 // ---------------------------------------------------------------- 8. the report spreadsheet
 let syncMaxSub = 0;
@@ -423,11 +423,11 @@ const reportBook = [...files.entries()].find(([, f]) => f.mimeType === "applicat
 const rtab = (t: string) => (reportBook ? books.get(reportBook[0])! : []).find((s) => s.title === t)?.values ?? [];
 check("資料報表: the sync finishes", r.status === 200 && r.body.done === true && !!reportBook && syncMaxSub <= 25, r);
 const roll = rtab("志工名冊");
-check("志工名冊 tab: 值勤出席次數, 值勤服務時數, then 增能課程次數, 訓練時數, 活動次數 at the end", flat(roll[0]) === flat(["姓名", "識別碼", "LINE 名稱", "狀態", "核准日期", "最近登入", "值勤出席次數", "值勤服務時數", "增能課程次數", "訓練時數", "活動次數"]) &&
+check("志工名冊 tab: 執勤出席次數, 執勤服務時數, then 增能課程次數, 訓練時數, 活動次數 at the end", flat(roll[0]) === flat(["姓名", "識別碼", "LINE 名稱", "狀態", "核准日期", "最近登入", "執勤出席次數", "執勤服務時數", "增能課程次數", "訓練時數", "活動次數"]) &&
   flat(roll.find((x) => x[0] === "王小明")?.slice(6)) === flat([1, 3, 1, 3, 1]) && flat(roll.find((x) => x[0] === "王小華")?.slice(6)) === flat([0, 0, 1, 2, 1]), roll);
 const hours = rtab("服務時數");
 const sumCol = (name: string, col: number) => hours.slice(1).filter((x) => x[1] === name).reduce((a, x) => a + Number(x[col] || 0), 0);
-check("服務時數 tab: by month, 值勤出席次數 and 服務時數 first, then the course and event columns", flat(hours[0]) === flat(["月份", "志工姓名", "LINE 名稱", "值勤出席次數", "服務時數", "增能課程次數", "訓練時數", "活動次數"]) &&
+check("服務時數 tab: by month, 執勤出席次數 and 服務時數 first, then the course and event columns", flat(hours[0]) === flat(["月份", "志工姓名", "LINE 名稱", "執勤出席次數", "服務時數", "增能課程次數", "訓練時數", "活動次數"]) &&
   [3, 4, 5, 6, 7].map((c) => sumCol("王小明", c)).join() === "1,3,1,3,1" && [3, 4, 5, 6, 7].map((c) => sumCol("王小華", c)).join() === "0,0,1,2,1", hours);
 const regsTab = rtab("登記紀錄");
 const regRow = (title: string, name: string) => regsTab.find((x) => x[3] === title && x[8] === name);
@@ -476,7 +476,7 @@ async function build(year: number, who = SUPER) {
 }
 const b = await build(LAST);
 const ready = b.last.body;
-check("年度封存 ready: times present (all types), service hours (值勤), training hours and event attendances apart", b.last.status === 200 && ready.phase === "ready" &&
+check("年度封存 ready: times present (all types), service hours (執勤), training hours and event attendances apart", b.last.status === 200 && ready.phase === "ready" &&
   ready.counts.present === 4 && ready.counts.hours === 2 && ready.counts.trainingHours === 3 && ready.counts.events === 2 && ready.counts.people === 2, ready);
 r = await J(get(SUPER, "/api/admin/backup/status"));
 check("backup status: the archive files are ready (資料報表 says 「" + LAST + " 年封存檔待確認」)", flat(r.body.archive) === flat({ year: String(LAST), state: "ready" }), r.body.archive);
@@ -490,7 +490,7 @@ const recTab = atab("服務紀錄");
 check("annual spreadsheet 服務紀錄: 日期、任務、任務類型、志工姓名、時數 (an event's hours empty)", flat(recTab[0]) === flat(["日期", "任務", "任務類型", "志工姓名", "時數"]) &&
   recTab.some((x) => x[1] === "感恩餐會" && x[2] === "活動" && x[3] === "王小明" && x[4] === "") && recTab.some((x) => x[1] === "環境講座" && x[2] === "增能課程" && x[4] === 3), recTab);
 const pplTab = atab("志工時數");
-check("annual spreadsheet 志工時數: 值勤出席次數、服務時數、增能課程次數、訓練時數、活動次數", flat(pplTab[0]) === flat(["志工姓名", "值勤出席次數", "服務時數", "增能課程次數", "訓練時數", "活動次數"]) &&
+check("annual spreadsheet 志工時數: 執勤出席次數、服務時數、增能課程次數、訓練時數、活動次數", flat(pplTab[0]) === flat(["志工姓名", "執勤出席次數", "服務時數", "增能課程次數", "訓練時數", "活動次數"]) &&
   flat(pplTab.find((x) => x[0] === "王小明")) === flat(["王小明", 1, 2, 1, 3, 1]) && flat(pplTab.find((x) => x[0] === "王小華")) === flat(["王小華", 0, 0, 0, 0, 1]), pplTab);
 r = await J(post(SUPER, "/api/admin/archive/confirm", { job: b.start.body.job }));
 check("confirmed", r.status === 200, r);
@@ -502,7 +502,7 @@ for (let i = 0; i < 60 && !(fin.status !== 200 || fin.body.finished); i++) fin =
 check("the archive finishes", fin.status === 200 && fin.body.finished === true && !store.has("shifts/" + LS1), fin);
 const hist = (who: string) => JSON.parse(doc("serviceHistory/" + who).years as string);
 const y1 = hist(V1)[0], y2 = hist(V2)[0];
-check("歷年服務紀錄 (serviceHistory): 值勤 count and hours as before, plus the course and event totals; items carry their type",
+check("歷年服務紀錄 (serviceHistory): 執勤 count and hours as before, plus the course and event totals; items carry their type",
   y1.year === String(LAST) && y1.count === 1 && y1.hours === 2 && y1.trainingCount === 1 && y1.trainingHours === 3 && y1.eventCount === 1 &&
   flat(y1.items) === flat([[day(LAST, 12, 20), "感恩餐會", 0, "event"], [day(LAST, 5, 1), "環境講座", 3, "training"], [day(LAST, 3, 1), "巡守", 2]]) &&
   y2.count === 0 && y2.eventCount === 1 && !y2.trainingCount && flat(y2.items) === flat([[day(LAST, 12, 20), "感恩餐會", 0, "event"]]), [y1, y2]);
@@ -521,7 +521,7 @@ check("歷年服務紀錄 (page): the archived year by type, items with their ty
   rows[0].items.find((x) => x.title === "感恩餐會")?.kind === "event" && rows[0].items.find((x) => x.title === "環境講座")?.kind === "training" &&
   rows[0].items.find((x) => x.title === "巡守")?.kind === "fixed" && flat(grandTotal(rows, { year: String(CUR), totals: rec1.totals })) === flat(sumTotals(T1, L1)), rows);
 const before = yearRows([], [{ year: "2020", count: 2, hours: 5, items: [["2020-03-01", "淨灘", 2], ["2020-04-01", "淨灘", 3]] }]);
-check("…a year archived before R41 (no course or event fields): all 值勤", flat(before[0].totals) === flat({ ...emptyTotals(), dutyCount: 2, dutyHours: 5 }) && before[0].items.every((x) => x.kind === "fixed"), before);
+check("…a year archived before R41 (no course or event fields): all 執勤", flat(before[0].totals) === flat({ ...emptyTotals(), dutyCount: 2, dutyHours: 5 }) && before[0].items.every((x) => x.kind === "fixed"), before);
 r = await J(get(SUPER, "/api/admin/backup/status"));
 check("backup status: nothing waiting after the archive", r.body.archive === null, r.body.archive);
 
@@ -537,8 +537,8 @@ check("…never connected: not_connected", r.body.driveStatus === "not_connected
 check("kindOf: the four types; anything else is 固定班次", kindOf("training") === "training" && kindOf("event") === "event" && kindOf("flexible") === "flexible" &&
   kindOf(undefined) === "fixed" && kindOf("other") === "fixed" && KIND_LABEL.training === "增能課程" && KIND_LABEL.event === "活動");
 const added = addPresent(addPresent(addPresent(addPresent(emptyTotals(), "flexible", 1.5), "fixed", 2), "training", 3), "event", 4);
-check("addPresent: 彈性時段 counts as 值勤; an event's hours are ignored", flat(added) === flat({ dutyCount: 2, dutyHours: 3.5, trainingCount: 1, trainingHours: 3, eventCount: 1 }), added);
-check("totalsLine: kinds with nothing are left out", totalsLine(added) === "值勤 2 次・3.5 小時｜增能課程 1 次・3 小時｜活動 1 次" && totalsLine({ ...emptyTotals(), eventCount: 2 }) === "活動 2 次" &&
+check("addPresent: 彈性時段 counts as 執勤; an event's hours are ignored", flat(added) === flat({ dutyCount: 2, dutyHours: 3.5, trainingCount: 1, trainingHours: 3, eventCount: 1 }), added);
+check("totalsLine: kinds with nothing are left out", totalsLine(added) === "執勤 2 次・3.5 小時｜增能課程 1 次・3 小時｜活動 1 次" && totalsLine({ ...emptyTotals(), eventCount: 2 }) === "活動 2 次" &&
   totalsLine(emptyTotals()) === "沒有出席紀錄" && totalsLine(emptyTotals(), "—") === "—");
 
 // ---------------------------------------------------------------- 12. the page
@@ -546,8 +546,8 @@ const src = (f: string) => readFileSync(join(root, "src", f), "utf8");
 const tasksPage = src("AdminTasks.tsx"), rosterPage = src("VolunteerRoster.tsx"), app = src("App.tsx"), reports = src("Reports.tsx"), fold = src("Fold.tsx");
 check("new task: four types to choose from, said to be fixed once made", (tasksPage.match(/name="new-task-kind"/g) ?? []).length === 4 && tasksPage.includes("任務類型（建立後不能變更）") &&
   tasksPage.includes("訓練時數") && tasksPage.includes("不記時數"));
-check("志工名冊: columns 姓名、志工編號、LINE 名稱、狀態、最近登入、值勤時數、訓練時數、活動次數、操作; the status and its date on one line (待審／啟用／停權／退回; R45: was 退件)",
-  ["姓名", "志工編號", "LINE 名稱", "狀態", "最近登入", "值勤時數", "訓練時數", "活動次數", "操作"].every((h) => rosterPage.includes("<th>" + h + "</th>") || rosterPage.includes(">" + h + "<")) &&
+check("志工名冊: columns 姓名、志工編號、LINE 名稱、狀態、最近登入、執勤時數、訓練時數、活動次數、操作; the status and its date on one line (待審／啟用／停權／退回; R45: was 退件)",
+  ["姓名", "志工編號", "LINE 名稱", "狀態", "最近登入", "執勤時數", "訓練時數", "活動次數", "操作"].every((h) => rosterPage.includes("<th>" + h + "</th>") || rosterPage.includes(">" + h + "<")) &&
   ["待審", "啟用", "停權", "退回"].every((w) => rosterPage.includes('tone="' + (w === "待審" ? "amber" : w === "啟用" ? "green" : w === "停權" ? "red" : "gray") + '">' + w + "<")) && rosterPage.includes("status-date") && !rosterPage.includes("<th>出席次數</th>") && rosterPage.includes("roster-year"));
 check("系統設定: every part is a fold (ids kept for links)", (app.match(/<Fold /g) ?? []).length >= 6 && app.includes('<Fold id="member-access"') && app.includes('<Fold id="backfill"') &&
   app.includes('<Fold id="issue-reports"') && app.includes("筆未處理") && app.includes("需要重新連線") && app.includes('openWhen={driveNote !== ""}'));
@@ -556,6 +556,6 @@ check("資料報表: four folds (R50); backup and the annual archive open by the
   reports.includes("openWhen={backupAlert}") && reports.includes('openWhen={archive?.state === "unfinished"}') && reports.includes("年封存未完成") && reports.includes("年封存檔待確認"));
 check("a fold draws its part only when open (nothing read before), and remembers nothing", fold.includes('{open ? <div className="fold-body">{children}</div> : null}') &&
   !/localStorage|sessionStorage/.test(fold) && fold.includes("aria-expanded"));
-check("補登服務紀錄 stays 值勤 (固定班次)", readFileSync(join(root, "worker", "backfill.ts"), "utf8").includes('kind: "fixed"'));
+check("補登服務紀錄 stays 執勤 (固定班次)", readFileSync(join(root, "worker", "backfill.ts"), "utf8").includes('kind: "fixed"'));
 
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nALL CHECKS PASSED");
