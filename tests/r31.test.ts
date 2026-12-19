@@ -299,6 +299,7 @@ const card = readFileSync(join(root, "src", "AdminShiftCard.tsx"), "utf8");
 check("page: only the super admin is asked 「已額滿，仍要超額代排？」 and sends allowOverCapacity", card.includes("if (!ctl.superAdmin) throw new Error") &&
   card.includes("仍要超額代排") && card.includes("allowOverCapacity: true") && card.includes("超 {shift.overCount}"));
 const vol = readFileSync(join(root, "src", "VolunteerShifts.tsx"), "utf8");
-check("volunteer page: over shows as 已額滿, never 3／2", vol.includes("item.registeredCount > item.capacity ? `本時段已額滿") && vol.includes("return `已額滿（名額 ${item.capacity} 位）`"));
+// R53 (D-095): the R52 card: remaining 0 -> 已額滿, the numbers never show more registered than places
+check("volunteer page: over shows as 已額滿, never 3／2", vol.includes(">已額滿，可加入候補</p>") && vol.includes("已登記 ${Math.min(item.registeredCount, item.capacity)} 位"));
 
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nALL CHECKS PASSED");

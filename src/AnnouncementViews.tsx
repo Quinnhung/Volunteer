@@ -3,24 +3,16 @@ import { getJson } from "./scheduleFormat";
 import { useData } from "./dataCache";
 
 // R17 (2026-12-04): how announcements are shown.
-// - AnnouncementBoard: top of every tab after login. Pinned announcements show title + content and can be folded
-//   to one line (remembered on this device until the announcement is edited again); other announcements show as a
-//   short title list (newest 3, "全部公告" for the rest), click a title to read it. Items from the last 7 days get NEW.
+// - AnnouncementBoard: top of every tab after login: one announcement as one line, tap to read (R52; R53, D-095: the
+//   only board, the older one with the pinned text always open was removed).
 // - PublicNews: "最新消息" on the home page, only announcements marked 對外公開 (no login needed).
 // Bodies are HTML already cleaned by the server (worker/html.ts).
 export type NewsItem = { id: string; title: string; body: string; audience: "public" | "volunteers"; pinned: boolean; publishedAt: string | null; updatedAt: string | null };
 
-const FOLD_KEY = "vfs_board_folded";
 const WEEK = 7 * 86400000;
 const shortDate = (iso: string | null) => iso ? new Date(iso).toLocaleDateString("zh-TW", { timeZone: "Asia/Taipei", month: "numeric", day: "numeric" }) : "";
 const isNew = (iso: string | null) => Boolean(iso) && Date.now() - Date.parse(iso!) < WEEK;
 
-function readFolded(): Record<string, string> {
-  try { return JSON.parse(localStorage.getItem(FOLD_KEY) ?? "{}") as Record<string, string>; } catch { return {}; }
-}
-function writeFolded(value: Record<string, string>) {
-  try { localStorage.setItem(FOLD_KEY, JSON.stringify(value)); } catch { /* private mode: folding just isn't remembered */ }
-}
 
 export function RichBody({ html }: { html: string }) {
   return <div className="rich" dangerouslySetInnerHTML={{ __html: html }} />;
@@ -52,56 +44,6 @@ function TitleList({ items, limit }: { items: NewsItem[]; limit: number }) {
   );
 }
 
-/** Top of every tab after login (approved volunteers and admins). */
-export function AnnouncementBoard({ refreshKey }: { refreshKey: number }) {
-  // R23: kept while the page is open, so switching tabs does not load it again (refreshed after a minute, when the
-  // page comes back from the background, or right after an admin changes an announcement)
-  const board = useData<{ items: NewsItem[] }>("/api/announcements", 60_000);
-  const items = board.data?.items ?? [];
-  const [folded, setFolded] = useState<Record<string, string>>(() => readFolded());
-  const { reload } = board;
-  useEffect(() => { if (refreshKey > 0) void reload(); }, [refreshKey, reload]);
-
-  if (items.length === 0) return null;
-  const pinned = items.filter(item => item.pinned);
-  const others = items.filter(item => !item.pinned);
-  const version = (item: NewsItem) => item.updatedAt ?? item.publishedAt ?? "";
-  function fold(item: NewsItem, value: boolean) {
-    const next = { ...folded };
-    if (value) next[item.id] = version(item); else delete next[item.id];
-    // forget announcements that no longer exist
-    for (const id of Object.keys(next)) if (!items.some(i => i.id === id)) delete next[id];
-    setFolded(next);
-    writeFolded(next);
-  }
-
-  return (
-    <section className="board" aria-label="公告">
-      {pinned.map(item => folded[item.id] === version(item) ? (
-        <button key={item.id} className="board-pin-line" type="button" onClick={() => fold(item, false)} aria-expanded="false">
-          <span className="board-tag">置頂</span><span className="news-text">{item.title}</span><span className="board-toggle">展開</span>
-        </button>
-      ) : (
-        <article key={item.id} className="board-pin">
-          <div className="board-pin-head">
-            <span className="board-tag">置頂</span>
-            <strong>{item.title}</strong>
-            <span className="news-date">{shortDate(item.publishedAt)}</span>
-            <button className="board-toggle" type="button" onClick={() => fold(item, true)} aria-expanded="true">收合</button>
-          </div>
-          <RichBody html={item.body} />
-        </article>
-      ))}
-      {others.length ? (
-        <div className="board-others">
-          <span className="board-label">公告</span>
-          <div className="board-others-list"><TitleList items={others} limit={3} /></div>
-        </div>
-      ) : null}
-    </section>
-  );
-}
-
 /** "最新消息" on the home page: published announcements marked 對外公開. */
 export function PublicNews() {
   const [items, setItems] = useState<NewsItem[]>([]);
@@ -120,11 +62,11 @@ export function PublicNews() {
 }
 
 /**
- * R52 (D-094): the announcement at the top of the new volunteer screens. Only one is shown: the pinned one (there is
+ * R52 (D-094): the announcement at the top of every tab after login. Only one is shown: the pinned one (there is
  * at most one), otherwise the newest, as one line (a long title ends in "…") so it takes little room. Tapping the line
  * opens it; only then 「更多公告（N）」 appears for the others, each again one line that opens when tapped.
  */
-export function SimpleBoard({ refreshKey }: { refreshKey: number }) {
+export function AnnouncementBoard({ refreshKey }: { refreshKey: number }) {
   const board = useData<{ items: NewsItem[] }>("/api/announcements", 60_000);
   const items = board.data?.items ?? [];
   const [openId, setOpenId] = useState<string | null>(null);

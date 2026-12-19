@@ -562,7 +562,7 @@ check("the system log spreadsheet leaves them out (their long texts do not fit a
 // ---------------------------------------------------------------- 10. the page
 const read = (p: string) => readFileSync(join(root, p), "utf8");
 const page = read("src/ArchivePanel.tsx"), shifts = read("src/VolunteerShifts.tsx"), schedule = read("src/VolunteerSchedule.tsx"), reports = read("src/Reports.tsx");
-check("我的班表: 「YYYY年服務紀錄」 and the 歷年服務紀錄 fold; 排班 has the same fold", shifts.includes("{records.year}年服務紀錄") && shifts.includes("<ServiceHistory") &&
+check("我的班表: 「YYYY年服務紀錄」 and the 歷年服務紀錄 fold; 排班 has the same fold", shifts.includes("<p className=\"simple-record-line\">{yearLine(totals)}</p>") /* R53: one line 今年：… (R52) */ && shifts.includes("<ServiceHistory") &&
   schedule.includes("<ServiceHistory") && read("src/ServiceHistory.tsx").includes("歷年服務紀錄"));
 check("資料報表: 年度封存 (steps, confirm, the list of what to fix, files, continue) and the archived years for admins", reports.includes("<ArchivePanel") &&
   page.includes("/api/admin/archive/confirm") && page.includes("runSteps") && page.includes("problems") && page.includes("/api/admin/archive/years/"));

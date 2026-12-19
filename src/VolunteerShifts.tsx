@@ -1,11 +1,11 @@
-import { useState, type ReactNode } from "react";
-import { Feedback, StatusChip, useFeedback } from "./Feedback";
-import { durationText, errorOf, errorText, formatDate, formatDateTime, formatTime, postJson, shiftTimeText, startChoices, taipeiParts } from "./scheduleFormat";
-import { tabName } from "./siteState";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { fetchData, updateData, useData } from "./dataCache";
-import { Refreshing } from "./Feedback";
+import { errorOf, errorText, postJson, startChoices, taipeiParts } from "./scheduleFormat";
+import { tabName } from "./siteState";
 import ServiceHistory, { KindTag, type PendingYear } from "./ServiceHistory";
 import { emptyTotals, type KindTotals, type TaskKind } from "./taskKinds";
+import BigNotice, { type Notice } from "./BigNotice";
+import { clockText, dayText, nearDay } from "./simpleUi";
 
 export type ServiceRecord = {
   shiftId: string; taskTitle: string; startAt: string; durationHours: number; durationMaxHours: number | null;
@@ -56,7 +56,6 @@ export type Shift = {
 // 我的班表 is always by date (its cards/list choice is gone). Flexible slots let volunteers pick and change their start time.
 export type OpenMode = "gaps" | "date" | "task";
 const MODE_KEY = "vfs-open-mode";
-const MODES: Array<{ key: OpenMode; label: string }> = [{ key: "gaps", label: "有名額" }, { key: "date", label: "依日期" }, { key: "task", label: "依任務" }];
 /** R34: shifts starting within this many days that still have places are marked 即將開始 (R45; was 急需) */
 export const URGENT_DAYS = 3;
 const DAY_MS = 24 * 3600_000;
@@ -76,6 +75,13 @@ type GapFields = { status: string; signupState: string; myStatus: string | null;
 export function hasGap(item: GapFields): boolean {
   return item.status !== "cancelled" && item.signupState === "open" && item.myStatus === null && (item.remaining === null || item.remaining > 0);
 }
+/**
+ * R53 (D-095): 有名額 also lists shifts whose sign-up has not opened yet (with a grey 「… 開始登記」 button), so
+ * volunteers see what is coming; 依日期／依任務 already did.
+ */
+export function inGapList(item: GapFields): boolean {
+  return hasGap(item) || (item.status !== "cancelled" && item.signupState === "not_yet" && item.myStatus === null && item.remaining !== 0);
+}
 /** R34: still needs people and starts within URGENT_DAYS */
 export function isUrgent(item: GapFields, nowMs: number): boolean {
   return item.remaining !== null && item.remaining > 0 && Date.parse(item.startAt) - nowMs <= URGENT_DAYS * DAY_MS;
@@ -83,12 +89,6 @@ export function isUrgent(item: GapFields, nowMs: number): boolean {
 export const byStart = (a: { startAt: string }, b: { startAt: string }) => Date.parse(a.startAt) - Date.parse(b.startAt);
 export const CHANGE_HOURS_MS = 24 * 3600_000;
 
-/** "09:00–12:00", "08:30 起，約 1～3 小時"; flexible slot: "08:30～12:00 自選開始" */
-export function timeOnly(shift: Shift): string {
-  if (shift.kind === "flexible" && shift.endAt) return `${formatTime(shift.startAt)}～${formatTime(shift.endAt)} 自選開始`;
-  if (shift.durationMaxHours) return `${formatTime(shift.startAt)} 起，${durationText(shift.durationHours, shift.durationMaxHours)}`;
-  return `${formatTime(shift.startAt)}–${formatTime(new Date(Date.parse(shift.startAt) + shift.durationHours * 3600_000).toISOString())}`;
-}
 export const isFlexible = (shift: Shift) => shift.kind === "flexible";
 
 // R23: 我的班表 and 任務清單 (R34; was 可登記班次) share this one list (kept while the page is open, see dataCache.ts)
@@ -117,21 +117,84 @@ export const RECORDS_MAX_AGE_MS = 10 * 60_000;
 export const hoursOf = (shift: Shift) => shift.durationMaxHours ? `${shift.durationHours}～${shift.durationMaxHours}` : String(shift.durationHours);
 
 /** view "mine" = shifts I am signed up for, by date; view "open" (任務清單) = every shift volunteers can see, in one of the three modes. */
-export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string; view: "mine" | "open" }) {
+// R52 (2026-12, D-094): 我的班表 and 任務清單 (長者友善版面; R53, D-095: the only layout, the old one was removed):
+// - one card per shift: the date and time first and largest, then the task, 「地點：…」 and one status line;
+//   the rest (description, deadline, numbers) under 「看詳細說明 ▼」;
+// - one full-width main button per card (「我要登記」 or 「加入候補」); cancelling or changing the time is a small
+//   outlined button at the bottom right;
+// - signing up and joining the waitlist happen at once (no question first) and end with a large message;
+//   cancelling still asks first, because it gives the place away;
+// - the other ways to look at the list (依日期／依任務 and dates) are under 「依日期或任務查詢 ▼」; dates apply when
+//   「查詢」 is pressed, then the page goes to the first shift found (R53).
+
+const MODE_LABEL: Record<OpenMode, string> = { gaps: "有名額", date: "依日期", task: "依任務" };
+const QUERY_MODES: OpenMode[] = ["date", "task"];
+/** R53: words for asking for leave once the volunteer can no longer cancel */
+export const LEAVE_TEXT = "不可取消，如需請假，請聯繫廠內人員";
+/** R53: 「12/27（日）上午 9:00後，不可自行取消」 next to 「✓ 你已登記」 */
+export const cancelUntilText = (deadline: string) => `${dayText(deadline)}${clockText(deadline)}後，不可自行取消`;
+
+/** "上午 9:00–12:00", "上午 9:00–下午 1:00"; flexible slot: "上午 8:30～12:00 之間自選開始" */
+export function timeRange(shift: Pick<Shift, "startAt" | "endAt" | "durationHours" | "durationMaxHours" | "kind">): string {
+  const start = clockText(shift.startAt);
+  const endIso = shift.kind === "flexible" && shift.endAt ? shift.endAt : new Date(Date.parse(shift.startAt) + shift.durationHours * 3600_000).toISOString();
+  let end = clockText(endIso);
+  if (end.slice(0, 2) === start.slice(0, 2)) end = end.slice(3);
+  if (shift.kind === "flexible" && shift.endAt) return `${start}～${end}`;
+  if (shift.durationMaxHours) return `${start} 開始，約 ${shift.durationHours}～${shift.durationMaxHours} 小時`;
+  return `${start}–${end}`;
+}
+/** "12/20（六）9:00" for the large messages */
+function shortWhen(iso: string): string {
+  return dayText(iso) + clockText(iso);
+}
+/** 「今年：值勤 12 次 36 小時・增能課程 2 次 4 小時・活動 3 次」 (kinds with nothing are left out) */
+export function yearLine(t: KindTotals): string {
+  const parts: string[] = [];
+  if (t.dutyCount) parts.push(`值勤 ${t.dutyCount} 次 ${t.dutyHours} 小時`);
+  if (t.trainingCount) parts.push(`增能課程 ${t.trainingCount} 次 ${t.trainingHours} 小時`);
+  if (t.eventCount) parts.push(`活動 ${t.eventCount} 次`);
+  return parts.length ? "今年：" + parts.join("・") : "今年還沒有服務紀錄";
+}
+
+function Fold({ label, children, className = "", open: shown, onToggle }: { label: string; children: ReactNode; className?: string; open?: boolean; onToggle?: (open: boolean) => void }) {
+  const [kept, setKept] = useState(false);
+  const open = shown ?? kept;
+  const setOpen = (value: boolean) => { if (onToggle) onToggle(value); else setKept(value); };
+  return (
+    <div className={"simple-fold " + className}>
+      <button className="simple-fold-button" type="button" aria-expanded={open} onClick={() => setOpen(!open)}>{label} {open ? "▲" : "▼"}</button>
+      {open ? <div className="simple-fold-body">{children}</div> : null}
+    </div>
+  );
+}
+
+export default function VolunteerShifts({ csrfToken, view, onGoOpen }: { csrfToken: string; view: "mine" | "open"; onGoOpen?: () => void }) {
   const shiftsData = useData<ShiftList>(SHIFTS_URL);
   const items = shiftsData.data?.items ?? [];
   const records = useData<Records>(view === "mine" ? "/api/shifts/records" : null, RECORDS_MAX_AGE_MS).data ?? null;
   const totals: KindTotals = records?.totals ?? { ...emptyTotals(), dutyCount: records?.presentCount ?? 0, dutyHours: records?.totalHours ?? 0 };
   const [busyId, setBusyId] = useState("");
+  const [notice, setNotice] = useState<Notice | null>(null);
   const [mode, setMode] = useState<OpenMode>(() => savedMode(window.location.hash));
+  // the dates typed in (draft) apply only when 「查詢」 is pressed
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
-  // R20: start time picked for a flexible slot (before signing up, or when changing it)
+  const [draftFrom, setDraftFrom] = useState("");
+  const [draftTo, setDraftTo] = useState("");
+  const [queryOpen, setQueryOpen] = useState(false);
+  const [draftMode, setDraftMode] = useState<OpenMode>("date");
+  const [jump, setJump] = useState(0);
+  const listTop = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (jump === 0) return;
+    listTop.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [jump]);
   const [picked, setPicked] = useState<Record<string, string>>({});
   const [changing, setChanging] = useState<string | null>(null);
-  const fb = useFeedback();
+  const closeNotice = useCallback(() => setNotice(null), []);
+  const nowMs = Date.now();
 
-  /** R23: the changed shift from the answer replaces its row at once; the whole list is refreshed in the background. */
   async function afterAction(result: Record<string, unknown> | null) {
     const shift = result?.shift as Shift | undefined;
     if (shift && shift.id) {
@@ -141,36 +204,34 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
       await fetchData(SHIFTS_URL).catch(() => undefined);
     }
   }
-
-  const nowMs = Date.now();
-  /** start times a volunteer can choose; when changing, only times more than 24 hours away */
   function choicesFor(item: Shift, forChange: boolean): string[] {
     if (!isFlexible(item) || !item.latestStartAt) return [];
     const all = startChoices(item.startAt, item.latestStartAt);
     return forChange ? all.filter(option => Date.parse(option) - nowMs > CHANGE_HOURS_MS) : all;
   }
-  const pickedFor = (item: Shift) => picked[item.id] ?? item.startAt;
+  const pickedFor = (item: Shift) => picked[item.id] ?? (choicesFor(item, false)[0] ?? item.startAt);
 
   async function act(shift: Shift, action: "register" | "waitlist" | "cancel") {
-    const when = isFlexible(shift) && action !== "cancel" ? `${formatDate(shift.startAt)} ${formatTime(pickedFor(shift))} 開始` : shiftTimeText(shift);
-    const label = shift.taskTitle + "（" + when + "）";
-    if (action === "cancel" && !window.confirm(`確定要取消「${label}」的登記？`)) return;
-    if (action === "waitlist" && !window.confirm(`目前名額已滿，要登記候補「${label}」嗎？有空位時將由管理員協助遞補。`)) return;
+    const startIso = isFlexible(shift) ? (action === "cancel" ? shift.myStartAt ?? shift.startAt : pickedFor(shift)) : shift.startAt;
+    const what = `${shortWhen(startIso)} ${shift.taskTitle}`;
+    if (action === "cancel" && !window.confirm(`確定要取消「${what}」嗎？`)) return;
     setBusyId(shift.id);
-    fb.clear();
     let result: Record<string, unknown> | null = null;
     try {
       if (action === "cancel") {
         result = await postJson(`/api/shifts/${shift.id}/cancel`, csrfToken);
-        fb.ok(shift.id, "已取消登記");
+        setNotice({ tone: "ok", title: `✓ 已取消：${what}` });
       } else {
         const body: Record<string, unknown> = { allowWaitlist: action === "waitlist" };
         if (isFlexible(shift)) body.startAt = pickedFor(shift);
         result = await postJson(`/api/shifts/${shift.id}/register`, csrfToken, body);
-        fb.ok(shift.id, result.status === "waitlisted" ? "已加入候補，有空位時將由管理員協助遞補" : `登記成功，已加入「${tabName("mine")}」`);
+        const after = result.shift as Shift | undefined;
+        setNotice(result.status === "waitlisted"
+          ? { tone: "ok", title: `✓ 已加入候補：${what}`, note: "有空位時，管理員會協助遞補" }
+          : { tone: "ok", title: `✓ 登記成功：${what}`, note: leaveNote(after?.cancelDeadline ?? shift.cancelDeadline) });
       }
     } catch (caught) {
-      fb.error(shift.id, errorOf(caught));
+      setNotice({ tone: "error", title: action === "cancel" ? "沒有取消成功" : "沒有登記成功", note: errorOf(caught) });
     } finally {
       setBusyId("");
       await afterAction(result);
@@ -181,310 +242,282 @@ export default function VolunteerShifts({ csrfToken, view }: { csrfToken: string
     const startAt = picked[shift.id];
     if (!startAt) return;
     setBusyId(shift.id);
-    fb.clear();
     let result: Record<string, unknown> | null = null;
     try {
       result = await postJson(`/api/shifts/${shift.id}/start`, csrfToken, { startAt });
-      fb.ok(shift.id, `已改為 ${formatTime(startAt)} 開始`);
+      setNotice({ tone: "ok", title: `✓ 已改時間：${shortWhen(startAt)} ${shift.taskTitle}`, note: leaveNote((result.shift as Shift | undefined)?.cancelDeadline ?? shift.cancelDeadline) });
       setChanging(null);
     } catch (caught) {
-      fb.error(shift.id, errorOf(caught));
+      setNotice({ tone: "error", title: "沒有改成功", note: errorOf(caught) });
     } finally {
       setBusyId("");
       await afterAction(result);
     }
   }
 
-  function statusChip(item: Shift) {
-    if (item.status === "cancelled") return <StatusChip tone="red">班次已取消</StatusChip>;
-    if (item.myStatus === "active") return <StatusChip tone="green">已登記</StatusChip>;
-    if (item.myStatus === "waitlisted") return <StatusChip tone="amber">候補中</StatusChip>;
-    if (item.signupState === "not_yet") return <StatusChip tone="blue">尚未開放</StatusChip>;
-    if (item.signupState === "closed" || item.signupState === "started") return <StatusChip tone="gray">已截止</StatusChip>;
-    if (item.remaining === 0) return <StatusChip tone="amber">額滿・可候補</StatusChip>;
-    return <StatusChip tone="green">可登記</StatusChip>;
+  /** the small words under 「✓ 登記成功」: until when the volunteer can cancel, and who to ask after that */
+  function leaveNote(deadline: string): string {
+    return deadline ? `${cancelUntilText(deadline)}，如需請假，請聯繫廠內人員` : "如需請假，請聯繫廠內人員";
   }
 
-  function startSelect(item: Shift, options: string[], label: string) {
+  function startSelect(item: Shift, options: string[], label: string, value: string) {
     return (
-      <select className="input input-short" aria-label={label} disabled={busyId !== ""} value={picked[item.id] ?? (options.includes(item.myStartAt ?? "") ? item.myStartAt! : options[0])}
-        onChange={event => setPicked(old => ({ ...old, [item.id]: event.target.value }))}>
-        {options.map(option => <option key={option} value={option}>{formatTime(option)} 開始</option>)}
-      </select>
+      <label className="simple-select">{label}
+        <select className="input" disabled={busyId !== ""} value={value} onChange={event => setPicked(old => ({ ...old, [item.id]: event.target.value }))}>
+          {options.map(option => <option key={option} value={option}>{clockText(option)} 開始</option>)}
+        </select>
+      </label>
     );
   }
 
-  /** R20: own start time in a flexible slot, with "修改" while more than 24 hours away */
-  function myStart(item: Shift) {
-    if (!isFlexible(item) || !item.myStatus || !item.myStartAt) return null;
-    const options = choicesFor(item, true);
-    const canChange = Date.parse(item.myStartAt) - nowMs > CHANGE_HOURS_MS && options.length > 0 && item.status !== "cancelled";
-    if (changing === item.id) {
+  /** the one line under the task name: places left, 即將開始, full, or what the volunteer already did */
+  function statusLine(item: Shift): ReactNode {
+    if (item.status === "cancelled") return <p className="simple-status simple-status-red">這個班次已取消</p>;
+    if (item.myStatus === "active") {
+      const canCancel = nowMs <= Date.parse(item.cancelDeadline);
       return (
-        <span className="inline-fields">
-          {startSelect(item, options, "新的開始時間")}
-          <button className="btn btn-small btn-primary" type="button" disabled={busyId !== "" || !picked[item.id] || picked[item.id] === item.myStartAt} onClick={() => void saveStart(item)}>儲存</button>
-          <button className="btn btn-small" type="button" disabled={busyId !== ""} onClick={() => { setChanging(null); setPicked(old => { const next = { ...old }; delete next[item.id]; return next; }); }}>取消</button>
-        </span>
+        <p className="simple-status simple-status-green">
+          ✓ 你已登記{isFlexible(item) && item.myStartAt ? `，${clockText(item.myStartAt)} 開始` : ""}
+          {canCancel ? <span className="simple-until">{cancelUntilText(item.cancelDeadline)}</span> : null}
+        </p>
       );
     }
+    if (item.myStatus === "waitlisted") return <p className="simple-status simple-status-amber">候補中</p>;
+    if (item.signupState === "closed" || item.signupState === "started") return <p className="simple-status">登記已截止</p>;
+    if (item.remaining === 0) return <p className="simple-status simple-status-amber">已額滿，可加入候補</p>;
+    const places = item.remaining === null ? "還有名額" : `還有 ${item.remaining} 個名額`;
     return (
-      <span className="inline-fields">
-        <strong>{formatTime(item.myStartAt)} 開始</strong>
-        {canChange ? <button className="link-button link-small" type="button" onClick={() => { fb.clear(); setChanging(item.id); setPicked(old => ({ ...old, [item.id]: item.myStartAt! })); }}>修改</button>
-          : <span className="hint">開始前 24 小時內如需調整，請聯絡管理員</span>}
-      </span>
+      <p className="simple-status simple-status-green">
+        {isUrgent(item, nowMs) ? <span className="simple-soon">即將開始</span> : null}{places}
+      </p>
     );
   }
 
-  function actions(item: Shift) {
-    const busy = busyId !== "";
-    if (item.status === "cancelled") return <p className="hint">管理員已取消這個班次。</p>;
-    if (item.myStatus === "active") {
-      return nowMs <= Date.parse(item.cancelDeadline)
-        ? <button className="btn btn-danger" type="button" disabled={busy} onClick={() => void act(item, "cancel")}>取消登記</button>
-        : <p className="hint">開始前 24 小時內如需請假或取消，請聯絡管理員。</p>;
+  function details(item: Shift): ReactNode {
+    const lines: string[] = [];
+    if (item.taskDescription) lines.push(item.taskDescription);
+    if (item.note) lines.push(item.note);
+    if (isFlexible(item)) {
+      lines.push(`在時段內自選開始時間，值勤 ${hoursOf(item)} 小時。`);
+      if (item.taskCapacity != null) lines.push(`這個任務合計 ${item.taskCapacity} 人次，還有 ${item.taskRemaining ?? 0} 人次。`);
     }
-    if (item.myStatus === "waitlisted") return <button className="btn btn-danger" type="button" disabled={busy} onClick={() => void act(item, "cancel")}>取消候補</button>;
-    if (item.signupState === "open") {
-      const options = choicesFor(item, false);
-      const select = isFlexible(item) && options.length > 0 ? startSelect(item, options, "開始時間") : null;
+    if (item.capacity !== null) lines.push(`名額 ${item.capacity} 位，已登記 ${Math.min(item.registeredCount, item.capacity)} 位。`);
+    if (item.waitlistCount > 0) lines.push(`候補 ${item.waitlistCount} 位。`);
+    if (!item.myStatus && item.signupState === "open" && item.signupClosesAt) lines.push(`登記截止：${shortWhen(item.signupClosesAt)}`);
+    if (lines.length === 0) return null;
+    return <Fold label="看詳細說明">{lines.map((line, i) => <p className="simple-detail pre-line" key={i}>{line}</p>)}</Fold>;
+  }
+
+  /** main button (full width) or small outlined buttons at the bottom right */
+  function buttons(item: Shift): ReactNode {
+    const busy = busyId !== "";
+    const working = busyId === item.id;
+    if (item.status === "cancelled") return null;
+    if (item.myStatus === "active") {
+      const canCancel = nowMs <= Date.parse(item.cancelDeadline);
+      const options = choicesFor(item, true);
+      const canChange = isFlexible(item) && !!item.myStartAt && Date.parse(item.myStartAt) - nowMs > CHANGE_HOURS_MS && options.length > 0;
+      if (changing === item.id) {
+        const value = picked[item.id] ?? (options.includes(item.myStartAt ?? "") ? item.myStartAt! : options[0]);
+        return (
+          <>
+            {startSelect(item, options, "新的開始時間", value)}
+            <button className="btn btn-primary btn-block" type="button" disabled={busy || value === item.myStartAt} onClick={() => void saveStart({ ...item })}>{working ? "處理中…" : "改成這個時間"}</button>
+            <div className="simple-minor"><button className="btn btn-outline" type="button" disabled={busy} onClick={() => setChanging(null)}>不改了</button></div>
+          </>
+        );
+      }
       return (
         <>
-          {select}
-          {item.remaining === null || item.remaining > 0
-            ? <button className="btn btn-primary" type="button" disabled={busy} onClick={() => void act(item, "register")}>{busyId === item.id ? "處理中…" : "登記"}</button>
-            : <button className="btn" type="button" disabled={busy} onClick={() => void act(item, "waitlist")}>加入候補</button>}
+          {!canCancel ? <p className="simple-leave">{LEAVE_TEXT}</p> : null}
+          {canCancel || canChange ? (
+            <div className="simple-minor">
+              {canChange ? <button className="btn btn-outline" type="button" disabled={busy} onClick={() => { setChanging(item.id); setPicked(old => ({ ...old, [item.id]: item.myStartAt! })); }}>修改時間</button> : null}
+              {canCancel ? <button className="btn btn-outline" type="button" disabled={busy} onClick={() => void act(item, "cancel")}>{working ? "處理中…" : "取消登記"}</button> : null}
+            </div>
+          ) : null}
         </>
       );
     }
-    if (item.signupState === "not_yet") return <p className="hint">將於 {formatDateTime(item.signupOpensAt)} 開始登記</p>;
-    if (item.signupState === "started") return <p className="hint">班次已開始</p>;
-    return <p className="hint">登記已截止</p>;
-  }
-
-  /** "已登記 2／5，尚有 3 位"; flexible: the slot and the task total */
-  function placesText(item: Shift): string {
-    if (isFlexible(item)) {
-      // R31: a slot assigned beyond its limit by the super admin shows as full, never "6／5"
-      const slot = item.capacity === null ? `本時段已登記 ${item.registeredCount} 人` : item.registeredCount > item.capacity ? `本時段已額滿（上限 ${item.capacity} 人）` : `本時段已登記 ${item.registeredCount}／${item.capacity}`;
-      const total = item.taskCapacity != null ? `；任務合計 ${item.taskCapacity} 人次，尚有 ${item.taskRemaining ?? 0} 人次` : "";
-      return slot + total + (item.waitlistCount > 0 ? `；候補 ${item.waitlistCount} 人` : "");
+    if (item.myStatus === "waitlisted") {
+      return <div className="simple-minor"><button className="btn btn-outline" type="button" disabled={busy} onClick={() => void act(item, "cancel")}>{working ? "處理中…" : "取消候補"}</button></div>;
     }
-    if (item.capacity !== null && item.registeredCount > item.capacity) return `已額滿（名額 ${item.capacity} 位）` + (item.waitlistCount > 0 ? `；候補 ${item.waitlistCount} 人` : "");
-    return `已登記 ${item.registeredCount}／${item.capacity ?? 0}${(item.remaining ?? 0) > 0 ? `，尚有 ${item.remaining} 位` : "，已額滿"}` +
-      (item.waitlistCount > 0 ? `；候補 ${item.waitlistCount} 人` : "");
-  }
-  function shortPlaces(item: Shift): string {
-    if (item.remaining === null) return "名額充足";
-    return item.remaining > 0 ? `尚有 ${item.remaining}${isFlexible(item) ? "" : `／${item.capacity}`} 位` : `額滿${isFlexible(item) ? "" : `（${item.capacity} 位）`}`;
+    if (item.signupState === "not_yet" && item.signupOpensAt) {
+      // R53: not open yet: a grey button that cannot be pressed, in the place of 「我要登記」
+      return <button className="btn btn-block btn-notyet" type="button" disabled>{shortWhen(item.signupOpensAt)} 開始登記</button>;
+    }
+    if (item.signupState !== "open") return null;
+    const full = item.remaining !== null && item.remaining <= 0;
+    const options = choicesFor(item, false);
+    return (
+      <>
+        {isFlexible(item) && options.length > 0 && !full ? startSelect(item, options, "選開始時間", pickedFor(item)) : null}
+        <button className={"btn btn-block " + (full ? "btn-primary btn-wait" : "btn-primary")} type="button" disabled={busy} onClick={() => void act(item, full ? "waitlist" : "register")}>
+          {working ? "處理中…" : full ? "加入候補" : "我要登記"}
+        </button>
+      </>
+    );
   }
 
-  /** 依任務: one card per shift under its task heading */
-  function card(item: Shift) {
+  function card(item: Shift, next = false): ReactNode {
+    const near = nearDay(item.myStartAt ?? item.startAt, nowMs);
+    // the date and the time each stay on one line, so a narrow screen breaks between them, not inside the time
+    const mineStart = isFlexible(item) && item.myStatus && item.myStartAt ? item.myStartAt : null;
+    const when = <>
+      <span className="nowrap">{dayText(mineStart ?? item.startAt)}</span>
+      <span className="nowrap">{mineStart ? `${clockText(mineStart)} 開始` : timeRange(item)}</span>
+      {!mineStart && isFlexible(item) ? <span className="nowrap simple-when-more">之間自選開始</span> : null}
+    </>;
     return (
-      <article className="card shift-card" key={item.id}>
-        <div className="card-head">
-          <strong>{shiftTimeText(item)}</strong>
-          {statusChip(item)}
-        </div>
-        <dl className="facts">
-          {isFlexible(item) && item.myStatus ? <><dt>我的開始</dt><dd>{myStart(item)}</dd></> : null}
-          {item.location ? <><dt>地點</dt><dd>{item.location}</dd></> : null}
-          {item.note ? <><dt>說明</dt><dd>{item.note}</dd></> : null}
-          <dt>名額</dt>
-          <dd>{placesText(item)}</dd>
-          {item.signupClosesAt && item.signupState === "open" && !item.myStatus ? <><dt>截止</dt><dd>{formatDateTime(item.signupClosesAt)}</dd></> : null}
-          {item.myStatus === "active" && nowMs <= Date.parse(item.cancelDeadline) ? <><dt>可取消至</dt><dd>{formatDateTime(item.cancelDeadline)}</dd></> : null}
-        </dl>
-        <div className="actions">{actions(item)}</div>
-        <Feedback state={fb.feedback} at={item.id} />
+      <article className={"simple-card" + (next ? " simple-card-next" : "") + (item.status === "cancelled" ? " simple-card-off" : "")} key={item.id}>
+        {next ? <p className="simple-next-label">下一次{near ? `：${near}` : ""}</p> : null}
+        <p className="simple-when">{!next && near ? <span className="simple-near">{near}</span> : null}{when}</p>
+        <p className="simple-task">{item.taskTitle}<KindTag kind={item.taskKind} /></p>
+        {item.location ? <p className="simple-place">地點：{item.location}</p> : null}
+        {statusLine(item)}
+        {details(item)}
+        {buttons(item)}
       </article>
     );
   }
 
-  /** R34: on 有名額 the row shows how many places are left (and 即將開始) instead of the status. R45: green for the
-   * places (an invitation, as on the LINE cards) and amber for 即將開始 (was red 急需). */
-  function gapChips(item: Shift) {
-    return (
-      <span className="chip-pair">
-        {isUrgent(item, nowMs) ? <StatusChip tone="amber">即將開始</StatusChip> : null}
-        {item.remaining === null ? <StatusChip tone="green">名額充足</StatusChip> : <StatusChip tone="green">尚有 {item.remaining} 位</StatusChip>}
-      </span>
-    );
-  }
-
-  function row(item: Shift, gapView = false) {
-    // R34: the cancel deadline and the sign-up deadline (shown on the cards before) are in the row now, because
-    // 我的班表 is always a list
-    const deadline = item.myStatus === "active" && item.status !== "cancelled" && nowMs <= Date.parse(item.cancelDeadline)
-      ? `可取消至 ${formatDateTime(item.cancelDeadline)}`
-      : !item.myStatus && item.signupState === "open" && item.signupClosesAt ? `登記截止 ${formatDateTime(item.signupClosesAt)}` : "";
-    return (
-      <article className={"shift-row" + (item.status === "cancelled" ? " card-muted" : "")} key={item.id}>
-        <div className="shift-row-main">
-          <span className="shift-row-time">{timeOnly(item)}</span>
-          <strong className="shift-row-title">{item.taskTitle}{isFlexible(item) ? <span className="tag tag-inline">彈性時段</span> : <KindTag kind={item.taskKind} />}</strong>
-          <span className="shift-row-meta">
-            {[item.location, isFlexible(item) ? `值勤 ${hoursOf(item)} 小時` : "", gapView ? "" : shortPlaces(item), item.note, deadline].filter(Boolean).join("・")}
-          </span>
-          {isFlexible(item) && item.myStatus ? <span className="shift-row-mine">我的開始：{myStart(item)}</span> : null}
-        </div>
-        <div className="shift-row-side">
-          {gapView ? gapChips(item) : statusChip(item)}
-          <div className="actions">{actions(item)}</div>
-        </div>
-        <Feedback state={fb.feedback} at={item.id} />
-      </article>
-    );
-  }
-
-  if (shiftsData.loading) return <p className="hint">載入中…</p>;
+  if (shiftsData.loading) return <p className="simple-hint">載入中…</p>;
   if (!shiftsData.data && shiftsData.error) {
     return (
       <div className="stack">
         <p className="feedback feedback-error" role="alert">{errorText(shiftsData.error)}</p>
-        <button className="btn" type="button" onClick={() => void shiftsData.reload()}>重新載入</button>
+        <button className="btn btn-primary btn-block" type="button" onClick={() => void shiftsData.reload()}>重新載入</button>
       </div>
     );
-  }
-  const refreshing = <Refreshing on={shiftsData.refreshing} />;
-
-  function chooseMode(value: OpenMode) {
-    setMode(value);
-    try { localStorage.setItem(MODE_KEY, value); } catch { /* not remembered */ }
   }
 
   const dateOf = (item: Shift) => taipeiParts(item.startAt).date;
   const inRange = (item: Shift) => (!dateFrom || dateOf(item) >= dateFrom) && (!dateTo || dateOf(item) <= dateTo);
   const filtering = !!dateFrom || !!dateTo;
-  const gaps = items.filter(hasGap).filter(inRange).sort(byStart);
-  const dateFilter = (
-    <div className="filter-fields">
-      <label className="field field-inline">從<input className="input" type="date" value={dateFrom} onChange={event => setDateFrom(event.target.value)} /></label>
-      <label className="field field-inline">到<input className="input" type="date" min={dateFrom || undefined} value={dateTo} onChange={event => setDateTo(event.target.value)} /></label>
-      {filtering ? <button className="link-button link-small" type="button" onClick={() => { setDateFrom(""); setDateTo(""); }}>清除日期</button> : null}
-    </div>
-  );
-  const toolbar = view === "open" ? (
-    <div className="filter-panel">
-      <div className="segmented segmented-3" role="group" aria-label="顯示方式">
-        {MODES.map(option => (
-          <button key={option.key} type="button" aria-pressed={mode === option.key} className={mode === option.key ? "segmented-on" : undefined} onClick={() => chooseMode(option.key)}>
-            {option.label}{option.key === "gaps" ? <span className="segmented-count">{gaps.length}</span> : null}
-          </button>
-        ))}
+  const dialog = notice ? <BigNotice notice={notice} onClose={closeNotice} /> : null;
+
+  function chooseMode(value: OpenMode) {
+    setMode(value);
+    try { localStorage.setItem(MODE_KEY, value); } catch { /* not remembered */ }
+  }
+  function toggleQuery(open: boolean) {
+    if (open) { setDraftFrom(dateFrom); setDraftTo(dateTo); setDraftMode(QUERY_MODES.includes(mode) ? mode : "date"); }
+    setQueryOpen(open);
+  }
+  /** 「查詢」: the dates (and 依日期／依任務) apply now, the box closes and the page goes to the first shift found */
+  function runQuery() {
+    let from = draftFrom, to = draftTo;
+    if (from && to && to < from) [from, to] = [to, from];
+    setDateFrom(from); setDateTo(to);
+    if (view === "open") chooseMode(draftMode);
+    setQueryOpen(false);
+    setJump(n => n + 1);
+  }
+  function clearDates() {
+    setDateFrom(""); setDateTo(""); setDraftFrom(""); setDraftTo("");
+  }
+  const md = (date: string) => date.slice(5).replace(/^0/, "").replace("-0", "/").replace("-", "/");
+  const rangeText = `${dateFrom ? md(dateFrom) : "今天"}～${dateTo ? md(dateTo) : "之後"}`;
+  const queryBox = (withModes: boolean) => (
+    <Fold label={withModes ? "依日期或任務查詢" : "依日期查詢"} className="simple-others" open={queryOpen} onToggle={toggleQuery}>
+      {withModes ? (
+        <div className="segmented" role="group" aria-label="顯示方式">
+          {QUERY_MODES.map(key => (
+            <button key={key} type="button" aria-pressed={draftMode === key} className={draftMode === key ? "segmented-on" : undefined} onClick={() => setDraftMode(key)}>{MODE_LABEL[key]}</button>
+          ))}
+        </div>
+      ) : null}
+      <div className="simple-dates">
+        <label className="simple-select">從哪天<input className="input" type="date" value={draftFrom} onChange={event => setDraftFrom(event.target.value)} /></label>
+        <label className="simple-select">到哪天<input className="input" type="date" min={draftFrom || undefined} value={draftTo} onChange={event => setDraftTo(event.target.value)} /></label>
       </div>
-      {dateFilter}
-    </div>
-  ) : <div className="filter-panel">{dateFilter}</div>;
-  function dayList(list: Shift[], emptyText: ReactNode, gapView = false) {
-    const days: Array<{ date: string; shifts: Shift[] }> = [];
-    for (const item of list) {
-      const date = dateOf(item);
-      const day = days[days.length - 1];
-      if (day && day.date === date) day.shifts.push(item); else days.push({ date, shifts: [item] });
+      <button className="btn btn-primary btn-block" type="button" onClick={runQuery}>查詢</button>
+    </Fold>
+  );
+
+  if (view === "mine") {
+    const mine = items.filter(item => item.myStatus !== null).sort((a, b) => Date.parse(a.myStartAt ?? a.startAt) - Date.parse(b.myStartAt ?? b.startAt));
+    const shown = mine.filter(inRange);
+    const first = filtering ? undefined : shown[0];
+    const rest = filtering ? shown : shown.slice(1);
+    return (
+      <div className="stack simple" ref={listTop}>
+        {mine.length === 0 ? (
+          <div className="simple-empty">
+            <p>目前沒有登記的班次</p>
+            {onGoOpen ? <button className="btn btn-primary btn-block" type="button" onClick={onGoOpen}>去看{tabName("open")}</button> : null}
+          </div>
+        ) : (
+          <>
+            {filtering ? <p className="simple-mode">{rangeText} 的班次（{shown.length} 個）<button className="btn btn-outline" type="button" onClick={clearDates}>清除日期</button></p> : null}
+            {first ? card(first, true) : null}
+            {rest.map(item => card(item))}
+            {filtering && shown.length === 0 ? <p className="simple-hint">這段日期沒有登記的班次</p> : null}
+            {mine.length > 2 ? queryBox(false) : null}
+          </>
+        )}
+        {records ? (
+          <section className="simple-record">
+            <p className="simple-record-line">{yearLine(totals)}</p>
+            {records.items.length > 0 || (records.pending ?? []).length > 0 ? (
+              <Fold label="看明細">
+                <p className="simple-hint">以管理員確認出席為準。</p>
+                <div className="record-list">
+                  {records.items.map(record => (
+                    <div className="record-row" key={record.shiftId}>
+                      <span className="record-main"><strong>{record.taskTitle}<KindTag kind={record.kind} /></strong><span>{dayText(record.startAt)}</span></span>
+                      <span className="simple-record-state">{record.attendance === "present" ? (record.kind === "event" ? "出席" : `出席 ${record.serviceHours} 小時`) : record.attendance === "absent" ? "未出席" : "待確認"}</span>
+                    </div>
+                  ))}
+                </div>
+                <ServiceHistory url="/api/shifts/history" pending={records.pending ?? []} current={{ year: records.year, totals }} />
+              </Fold>
+            ) : null}
+          </section>
+        ) : null}
+        {dialog}
+      </div>
+    );
+  }
+
+  const visible = items.filter(item => item.status !== "cancelled" || item.myStatus !== null).filter(inRange).sort(byStart);
+  const gaps = items.filter(inGapList).filter(inRange).sort(byStart);
+  const shownCount = mode === "gaps" ? gaps.length : visible.length;
+  let body: ReactNode;
+  if (mode === "gaps") {
+    body = gaps.length > 0 ? gaps.map(item => card(item)) : (
+      <div className="simple-empty">
+        <p>{filtering ? "這段日期沒有還有名額的班次" : "目前的班次都已額滿"}</p>
+        {!filtering ? <button className="btn btn-outline" type="button" onClick={() => chooseMode("date")}>看全部班次（可加入候補）</button> : null}
+      </div>
+    );
+  } else if (mode === "date") {
+    body = visible.length > 0 ? visible.map(item => card(item)) : <p className="simple-hint">{filtering ? "這段日期沒有班次" : "目前沒有開放的班次"}</p>;
+  } else {
+    const groups: Array<{ taskId: string; title: string; shifts: Shift[] }> = [];
+    for (const item of visible) {
+      let group = groups.find(g => g.taskId === item.taskId);
+      if (!group) { group = { taskId: item.taskId, title: item.taskTitle, shifts: [] }; groups.push(group); }
+      group.shifts.push(item);
     }
-    return days.length === 0 ? <p className="empty">{emptyText}</p> : days.map(day => (
-      <section className="day-group" key={day.date}>
-        <h3 className="day-head">{formatDate(day.shifts[0].startAt)}</h3>
-        <div className="day-rows">{day.shifts.map(item => row(item, gapView))}</div>
+    body = groups.length === 0 ? <p className="simple-hint">{filtering ? "這段日期沒有班次" : "目前沒有開放的班次"}</p> : groups.map(group => (
+      <section className="stack" key={group.taskId}>
+        <h2 className="simple-group-title">{group.title}</h2>
+        {group.shifts.map(item => card(item))}
       </section>
     ));
   }
-
-  if (view === "mine") {
-    const mine = items.filter(item => item.myStatus !== null);
-    const shown = mine.filter(inRange);
-    const emptyText = mine.length === 0 ? `目前沒有登記的班次，可以到「${tabName("open")}」看看。` : "這段日期沒有登記的班次";
-    return (
-      <div className="stack">
-        <p className="section-intro">您已登記或候補中的班次，依時間排列。彈性時段可以在開始前 24 小時以前修改自己的開始時間。</p>
-        {refreshing}
-        {mine.length > 0 ? toolbar : null}
-        {dayList(shown, emptyText)}
-        {records ? (
-          <section className="task-group">
-            <h3>{records.year}年服務紀錄</h3>
-            {records.items.length > 0 ? (
-              // R41 (D-082): 值勤 (service hours), 增能課程 (training hours) and 活動 (times) are counted apart
-              <dl className="facts record-totals">
-                <dt>值勤</dt><dd>出席 {totals.dutyCount} 次，共 {totals.dutyHours} 小時</dd>
-                <dt>增能課程</dt><dd>出席 {totals.trainingCount} 次，共 {totals.trainingHours} 小時</dd>
-                <dt>活動</dt><dd>出席 {totals.eventCount} 次</dd>
-              </dl>
-            ) : <p className="section-intro">今年還沒有服務紀錄。</p>}
-            {records.items.length > 0 ? <p className="hint">以管理員確認出席為準。</p> : null}
-            {records.items.length > 0 ? <div className="record-list">
-              {records.items.map(record => (
-                <div className="record-row" key={record.shiftId}>
-                  <span className="record-main"><strong>{record.taskTitle}<KindTag kind={record.kind} /></strong><span className="hint">{shiftTimeText(record)}</span></span>
-                  {record.attendance === "present" ? <StatusChip tone="green">{record.kind === "event" ? "出席活動" : `出席 ${record.serviceHours} 小時`}</StatusChip>
-                    : record.attendance === "absent" ? <StatusChip tone="red">未出席</StatusChip> : <StatusChip tone="gray">待確認</StatusChip>}
-                </div>
-              ))}
-            </div> : null}
-            <ServiceHistory url="/api/shifts/history" pending={records.pending ?? []} current={{ year: records.year, totals }} />
-          </section>
-        ) : null}
-      </div>
-    );
-  }
-
-  const visible = items.filter(item => item.status !== "cancelled" || item.myStatus !== null).filter(inRange);
-  const emptyText = filtering ? "這段日期沒有班次" : "目前沒有開放的班次";
-  const intro = <>
-    <p className="section-intro">先登記優先；額滿可加入候補，由管理員協助遞補。開始前 24 小時內如需請假或取消，請聯絡管理員。「彈性時段」可以自選開始時間。</p>
-    {refreshing}
-  </>;
-
-  if (mode === "gaps") {
-    const gapEmpty = filtering ? "這段日期沒有尚有名額的班次" : (
-      <>目前開放的班次皆已額滿，可以到<button className="link-button" type="button" onClick={() => chooseMode("date")}>「依日期」</button>加入候補。</>
-    );
-    return (
-      <div className="stack">
-        {intro}
-        {toolbar}
-        {gaps.length > 0 ? <p className="hint">現在就能登記、尚有名額的班次，依時間排列；{URGENT_DAYS} 天內開始的標「即將開始」。額滿可候補的班次在「依日期」。</p> : null}
-        {dayList(gaps, gapEmpty, true)}
-      </div>
-    );
-  }
-
-  if (mode === "date") {
-    return (
-      <div className="stack">
-        {intro}
-        {toolbar}
-        {dayList(visible, emptyText)}
-      </div>
-    );
-  }
-
-  const groups: Array<{ taskId: string; title: string; description: string; flexible: boolean; taskKind?: TaskKind; shifts: Shift[] }> = [];
-  for (const item of visible) {
-    let group = groups.find(g => g.taskId === item.taskId);
-    if (!group) {
-      group = { taskId: item.taskId, title: item.taskTitle, description: item.taskDescription, flexible: isFlexible(item), taskKind: item.taskKind, shifts: [] };
-      groups.push(group);
-    }
-    group.shifts.push(item);
-  }
   return (
-    <div className="stack">
-      {intro}
-      {toolbar}
-      {groups.length === 0 ? <p className="empty">{emptyText}</p> : groups.map(group => (
-        <section className="task-group" key={group.taskId}>
-          <h3>{group.title}{group.flexible ? <span className="tag tag-inline">彈性時段</span> : <KindTag kind={group.taskKind} />}</h3>
-          {group.flexible && group.shifts[0].taskCapacity != null ? (
-            <p className="task-description">合計 {group.shifts[0].taskCapacity} 人次，尚有 {group.shifts[0].taskRemaining ?? 0} 人次；在時段內自選開始時間，值勤 {hoursOf(group.shifts[0])} 小時。</p>
-          ) : null}
-          {group.description ? <p className="task-description">{group.description}</p> : null}
-          <div className="cards">{group.shifts.map(item => card(item))}</div>
-        </section>
-      ))}
+    <div className="stack simple" ref={listTop}>
+      {mode !== "gaps" || filtering ? (
+        <p className="simple-mode">
+          <span>目前看：{MODE_LABEL[mode]}{filtering ? `・${rangeText}（${shownCount} 個）` : ""}</span>
+          <button className="btn btn-outline" type="button" onClick={() => { clearDates(); chooseMode("gaps"); }}>回到有名額</button>
+        </p>
+      ) : null}
+      {body}
+      {queryBox(true)}
+      {dialog}
     </div>
   );
 }

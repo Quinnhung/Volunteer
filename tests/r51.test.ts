@@ -241,7 +241,8 @@ check("inLineApp: LINE's browser on Android and iPhone yes; Chrome, Safari, Line
 check("externalBrowserUrl: the same page with openExternalBrowser=1 (the page part after # kept)",
   externalBrowserUrl("https://example.org/?a=1#photos") === "https://example.org/?a=1&openExternalBrowser=1#photos" && externalBrowserUrl("https://example.org/") === "https://example.org/?openExternalBrowser=1");
 check("upload page: the hint shows only in LINE's browser, above the file button, with a link to open in the browser",
-  upload.includes("{inLineApp() ? (") && upload.indexOf("line-browser-hint") < upload.indexOf("選擇照片或影片（可一次選多個") && upload.includes("<a href={externalBrowserUrl()}>用瀏覽器開啟</a>"));
+  // R53: the R52 one-line hint
+  upload.includes("{inLineApp() ? (") && upload.indexOf("simple-line-hint") < upload.indexOf(">選照片上傳</button>") && upload.includes("<a href={externalBrowserUrl()}>改用瀏覽器開啟</a>"));
 
 // ---------------------------------------------------------------- 4. Drive's small previews (Worker)
 const D = "2026-12-16";

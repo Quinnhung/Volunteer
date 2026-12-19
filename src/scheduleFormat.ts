@@ -98,7 +98,7 @@ export const ERROR_TEXT: Record<string, string> = {
   OVER_CAPACITY_SUPER_ONLY: "只有超級管理員可以超額代排",
   ALREADY_REGISTERED: "您已經登記過這個班次",
   NOT_REGISTERED: "目前沒有這筆登記",
-  CANCEL_DEADLINE_PASSED: "開始前 24 小時內如需請假或取消，請聯絡管理員",
+  CANCEL_DEADLINE_PASSED: "已過可自行取消的時間，如需請假，請聯繫廠內人員", // R53 (D-095)
   SHIFT_STARTED: "班次已經開始",
   SHIFT_NOT_OPEN: "這個班次目前不開放登記",
   SIGNUP_NOT_OPEN: "尚未開放登記",
@@ -138,7 +138,7 @@ export const ERROR_TEXT: Record<string, string> = {
   TASK_FULL: "任務的合計名額已滿",
   INVALID_START_TIME: "請選擇開始時間（整點或半點）",
   START_OUTSIDE_SLOT: "開始時間要在這個時段內，且要留足最少值勤時數",
-  CHANGE_DEADLINE_PASSED: "開始前 24 小時內如需調整，請聯絡管理員",
+  CHANGE_DEADLINE_PASSED: "已過可自行修改的時間，如需調整，請聯繫廠內人員", // R53 (D-095)
   NOT_FLEXIBLE: "這個班次不是彈性時段",
   INVALID_KIND: "請選擇任務類型",
   KIND_LOCKED: "任務類型建立後不能變更",
