@@ -57,12 +57,13 @@ delete (globalThis as any).localStorage;
 
 const shifts = read("src/VolunteerShifts.tsx");
 // R45 (D-086): the first button reads 有名額 (the key and #gaps stay)
-check("three buttons 有名額／依日期／依任務 with the count on 有名額", shifts.includes('{ key: "gaps", label: "有名額" }') && shifts.includes('{ key: "date", label: "依日期" }') &&
-  shifts.includes('{ key: "task", label: "依任務" }') && shifts.includes("segmented-count") && shifts.includes("{gaps.length}"));
-check("有缺額 is sorted by start time and filtered by the date range", shifts.includes("items.filter(hasGap).filter(inRange).sort(byStart)"));
+// R53 (D-095): 有名額 first; 依日期／依任務 under 「依日期或任務查詢」 (no 有名額 there, no count)
+check("three views 有名額／依日期／依任務", shifts.includes('const MODE_LABEL: Record<OpenMode, string> = { gaps: "有名額", date: "依日期", task: "依任務" };') &&
+  shifts.includes('const QUERY_MODES: OpenMode[] = ["date", "task"];'));
+check("有缺額 is sorted by start time and filtered by the date range (R53: also not open yet)", shifts.includes("items.filter(inGapList).filter(inRange).sort(byStart)"));
 check("cards/list choice is gone (also from 我的班表)", !shifts.includes("卡片（依任務）") && !shifts.includes("清單（依日期）") && !shifts.includes("vfs-mine-layout") && !shifts.includes("vfs-open-layout"));
-check("有名額 empty: points to 依日期 for the waitlist", shifts.includes("目前開放的班次皆已額滿") && shifts.includes('onClick={() => chooseMode("date")}'));
-check("rows show 可取消至 / 登記截止 (我的班表 has no cards any more)", shifts.includes("`可取消至 ${formatDateTime(item.cancelDeadline)}`") && shifts.includes("`登記截止 ${formatDateTime(item.signupClosesAt)}`"));
+check("有名額 empty: points to 依日期 for the waitlist", shifts.includes("目前的班次都已額滿") && shifts.includes('onClick={() => chooseMode("date")}'));
+check("cards show until when to cancel (R53: next to ✓ 你已登記) and 登記截止 (詳細說明)", shifts.includes("{cancelUntilText(item.cancelDeadline)}") && shifts.includes("`登記截止：${shortWhen(item.signupClosesAt)}`"));
 
 // ================================================================ links
 const app = read("src/App.tsx");
@@ -91,7 +92,8 @@ step(true, 49); step(false, 50); // 繼續 -> the last one finishes
 check("a batch of 50 files (one paused, then resumed) reads the lists 2 times, not 50", refreshes === 2, refreshes);
 const photo = read("src/PhotoUpload.tsx");
 // R52: the new volunteer screens have their own copy of 我上傳的檔案 (3 lists: new, old, admin)
-check("both lists use the batch counter", (photo.match(/refreshKey=\{listVersion \+ deletedCount\}/g) ?? []).length === 3 && !photo.includes("doneCount + deletedCount"));
+// R53: the old layout was removed (2 lists again: mine, admin)
+check("both lists use the batch counter", (photo.match(/refreshKey=\{listVersion \+ deletedCount\}/g) ?? []).length === 2 && !photo.includes("doneCount + deletedCount"));
 
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nALL CHECKS PASSED");
 if (failures) process.exit(1);

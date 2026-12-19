@@ -279,7 +279,7 @@ const app = read("src/App.tsx");
 check("App: no fixed brand texts or menu names left", !app.includes("V1 · 試營運") && !app.includes("Volunteer Flow Sync") && !app.includes(">志工服務平台<") && !app.includes("TAB_LABEL") &&
   !app.includes("「我的班表」") && !app.includes("「志工名冊」") && app.includes('tabs.push("system", "site")'));
 check("App: the notice comes from the server and the version is sent back", app.includes("applicationInfo.consent.html") && app.includes("consentVersion: applicationInfo?.consent?.version"));
-check("other screens use the menu names in use", [["src/DrivePanel.tsx", 'tabName("photos")'], ["src/VolunteerShifts.tsx", 'tabName("mine")'], ["src/VolunteerShifts.tsx", 'tabName("open")'],
+check("other screens use the menu names in use", [["src/DrivePanel.tsx", 'tabName("photos")'], /* R53: 我的班表 names no other tab now */ ["src/VolunteerShifts.tsx", 'tabName("open")'],
   ["src/VolunteerRoster.tsx", 'tabName("reports")'], ["src/IssueReport.tsx", 'tabName("open")'], ["src/Reports.tsx", 'tabName("system")'], ["src/scheduleFormat.ts", "{tab:system}"]]
   .every(([file, text]) => read(file).includes(text)));
 const fixedNames = ["我的班表", "可登記班次", "任務清單", "上傳照片", "志工名冊", "報表", "資料報表", "系統設定"].map(n => "「" + n + "」");

@@ -1,10 +1,9 @@
-// R52 (2026-12, D-094): the volunteer screens in larger type and simpler layout (長者友善版面). While it is being tried
-// it is opened from "/new": the page remembers the choice on this device (logging in through LINE always comes back to
-// "/") and the header offers 「回到舊版」. Only the volunteer screens, the announcement at the top, the header and the
-// home page change; the admin screens stay as they are. 「字體：標準／大」 is also remembered on this device (a display
-// preference, not personal data) and only enlarges the volunteer screens, the announcement and the header.
+// R52 (2026-12, D-094): the volunteer screens in larger type and simpler layout (長者友善版面). R53 (D-095): they are
+// the only screens (no 「回到舊版」); the admin tabs keep their own layout. 「字體：標準／大」 is remembered on this
+// device (a display preference, not personal data) and only enlarges the volunteer screens, the announcement and the
+// header.
 
-const UI_KEY = "vfs-ui";
+const OLD_UI_KEY = "vfs-ui";
 const FONT_KEY = "vfs-font";
 export type FontSize = "normal" | "large";
 
@@ -15,15 +14,16 @@ function write(key: string, value: string | null) {
   try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value); } catch { /* not remembered */ }
 }
 
-/** "/new" (or "/new/…") switches this device to the new screens and leaves the address as "/" (keeping "#…"). */
+/**
+ * R53 (D-095): these screens are the only ones now. An old "/new" link (or "/new/…") opens the site and leaves the
+ * address as "/" (keeping "?…" and "#…"); the R52 choice kept on the device is no longer needed.
+ */
 export function takeNewPath(loc: Pick<Location, "pathname" | "search" | "hash"> = window.location): boolean {
+  write(OLD_UI_KEY, null);
   if (!/^\/new(\/|\/index\.html)?$/.test(loc.pathname)) return false;
-  write(UI_KEY, "simple");
   try { window.history.replaceState({}, "", "/" + loc.search + loc.hash); } catch { /* the address stays */ }
   return true;
 }
-export function simpleUi(): boolean { return read(UI_KEY) === "simple"; }
-export function leaveSimpleUi(): void { write(UI_KEY, null); }
 
 export function readFont(): FontSize { return read(FONT_KEY) === "large" ? "large" : "normal"; }
 export function saveFont(size: FontSize): void { write(FONT_KEY, size === "large" ? "large" : null); }

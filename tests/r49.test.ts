@@ -447,7 +447,7 @@ check("missingThumbs: files (photos and videos) with no picture here that were n
 const upload = read("src/PhotoUpload.tsx"), list = read("src/UploadList.tsx"), thumbsSrc = read("src/thumbs.ts");
 check("upload page: after a finished upload its thumbnail is kept here and queued for my other devices; flushed when the page is hidden or left",
   upload.includes("thumbSync.current.add(task.date, task.id, made.thumb)") && upload.includes('document.visibilityState === "hidden"') && upload.includes('"pagehide"') && upload.includes("sync.flush(true)"));
-check("upload page: the 7-day explanation under 我上傳的檔案", upload.includes("只顯示最近 7 天內上傳的檔案（依活動日期分組），方便核對與刪除誤傳；超過 7 天會自動從這裡隱藏，原檔仍保存在雲端硬碟。"));
+check("upload page: the 7-day explanation under 我上傳的檔案", upload.includes("下面只列出最近 7 天上傳的檔案，可以點開放大或刪除誤傳的檔案。") /* R53: the R52 說明 */);
 check("own list: files come with the list (no per-date reads), every date shown (no 顯示更早的日期), count says 最近 7 天上傳",
   list.includes("result.files?.[day.date]") && list.includes("if (admin && opening && !days[date]?.items") && list.includes("{admin && listed.length > shown ? (") && list.includes('"最近 " + (data.windowDays ?? 7) + " 天上傳"'));
 check("own list: thumbnails asked from the server once per date after this device was read; the enlarged view fetches the preview when there is no larger picture",

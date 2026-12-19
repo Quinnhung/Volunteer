@@ -43,23 +43,21 @@ check("no 剩 N in the places text (尚有 N 位 / 尚有 N 人次)", remaining.
 
 // ================================================================ 2. 任務清單 (VolunteerShifts)
 const shifts = read("src/VolunteerShifts.tsx");
-check("first view is 有名額; its key and the LINE link #gaps stay", shifts.includes('{ key: "gaps", label: "有名額" }') && shifts.includes('if (hash === "#gaps") return "gaps";'));
-check("chips: amber 即將開始 within 3 days, green 尚有 N 位 (was red 急需 and amber 還缺)",
-  shifts.includes('<StatusChip tone="amber">即將開始</StatusChip>') && shifts.includes('<StatusChip tone="green">尚有 {item.remaining} 位</StatusChip>'));
-check("hint names 即將開始; empty: 目前開放的班次皆已額滿 with the link to 依日期; date range: 這段日期沒有尚有名額的班次",
-  shifts.includes("天內開始的標「即將開始」") && shifts.includes("目前開放的班次皆已額滿，可以到") && shifts.includes('"這段日期沒有尚有名額的班次"'));
-check("places: 已登記 2／5，尚有 3 位; short: 尚有 N／M 位; flexible: 尚有 N 人次 (row and task card)",
-  shifts.includes("`，尚有 ${item.remaining} 位`") && shifts.includes("`尚有 ${item.remaining}${isFlexible(item)") &&
-  shifts.includes("人次，尚有 ${item.taskRemaining ?? 0} 人次`") && shifts.includes("人次，尚有 {group.shifts[0].taskRemaining ?? 0} 人次；"));
-check("waitlist: button 加入候補, confirm 目前名額已滿，要登記候補「…」嗎？有空位時將由管理員協助遞補。",
-  shifts.includes('onClick={() => void act(item, "waitlist")}>加入候補</button>') &&
-  shifts.includes("`目前名額已滿，要登記候補「${label}」嗎？有空位時將由管理員協助遞補。`") && shifts.includes('"已加入候補，有空位時將由管理員協助遞補"'));
-check("within 24 hours: 如需調整／如需請假或取消，請聯絡管理員 (row, card, intro)",
-  shifts.includes("開始前 24 小時內如需調整，請聯絡管理員</span>") && shifts.includes("<p className=\"hint\">開始前 24 小時內如需請假或取消，請聯絡管理員。</p>") &&
-  shifts.includes("開始前 24 小時內如需請假或取消，請聯絡管理員。「彈性時段」"));
-check("服務紀錄: 未出席 (still the stored value absent)", shifts.includes('record.attendance === "absent" ? <StatusChip tone="red">未出席</StatusChip>'));
+// R53 (D-095): the old volunteer screens were removed; these check the R52 cards that replaced them (positive words kept)
+check("first view is 有名額; its key and the LINE link #gaps stay", shifts.includes('gaps: "有名額"') && shifts.includes('if (hash === "#gaps") return "gaps";'));
+check("status: amber 即將開始 within 3 days, green 還有 N 個名額",
+  shifts.includes('<span className="simple-soon">即將開始</span>') && shifts.includes("`還有 ${item.remaining} 個名額`"));
+check("empty: 目前的班次都已額滿 with the link to 依日期; date range: 這段日期沒有還有名額的班次",
+  shifts.includes('"目前的班次都已額滿"') && shifts.includes("看全部班次（可加入候補）") && shifts.includes('"這段日期沒有還有名額的班次"'));
+check("places: 名額 N 位，已登記 M 位; flexible: 還有 N 人次",
+  shifts.includes("`名額 ${item.capacity} 位，已登記 ${Math.min(item.registeredCount, item.capacity)} 位。`") && shifts.includes("人次，還有 ${item.taskRemaining ?? 0} 人次。`"));
+check("waitlist: button 加入候補, at once, then ✓ 已加入候補 with 有空位時，管理員會協助遞補",
+  shifts.includes('full ? "加入候補" : "我要登記"') && shifts.includes("`✓ 已加入候補：${what}`") && shifts.includes('"有空位時，管理員會協助遞補"'));
+check("past the cancel deadline: 不可取消，如需請假，請聯繫廠內人員 (R53)",
+  shifts.includes('export const LEAVE_TEXT = "不可取消，如需請假，請聯繫廠內人員";') && shifts.includes('<p className="simple-leave">{LEAVE_TEXT}</p>'));
+check("服務紀錄: 未出席 (still the stored value absent)", shifts.includes('record.attendance === "absent" ? "未出席"'));
 check("server messages: CANCEL_DEADLINE_PASSED, CHANGE_DEADLINE_PASSED, MEMBER_GATE_CLOSED",
-  errorText("CANCEL_DEADLINE_PASSED") === "開始前 24 小時內如需請假或取消，請聯絡管理員" && errorText("CHANGE_DEADLINE_PASSED") === "開始前 24 小時內如需調整，請聯絡管理員" &&
+  errorText("CANCEL_DEADLINE_PASSED") === "已過可自行取消的時間，如需請假，請聯繫廠內人員" && errorText("CHANGE_DEADLINE_PASSED") === "已過可自行修改的時間，如需調整，請聯繫廠內人員" && // R53
   errorText("MEMBER_GATE_CLOSED") === "網站僅限本廠志工使用", // R52 (D-094)
   [errorText("CANCEL_DEADLINE_PASSED"), errorText("CHANGE_DEADLINE_PASSED"), errorText("MEMBER_GATE_CLOSED")]);
 

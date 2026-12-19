@@ -209,18 +209,17 @@ check("admin message: 已取消「○○」的置頂", unpinNote({ unpinned: ["�
 const annAdmin = read("src/Announcements.tsx");
 check("admin hint: 只能置頂一則", annAdmin.includes("只能置頂一則，置頂這則會取消原本的置頂") && annAdmin.includes("+ unpinNote(result)"));
 
-// ================================================================ 3. the new volunteer screens (/new)
+// ================================================================ 3. the new volunteer screens (R53, D-095: the only ones; checks updated)
 const mem = new Map<string, string>();
 (globalThis as any).localStorage = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v), removeItem: (k: string) => void mem.delete(k) };
 let replaced = "";
 (globalThis as any).window = { history: { replaceState: (_a: unknown, _b: string, url: string) => { replaced = url; } }, location: { pathname: "/", search: "", hash: "" } };
 const ui = await import("../src/simpleUi");
-check("'/' does not switch", ui.takeNewPath({ pathname: "/", search: "", hash: "" }) === false && !ui.simpleUi());
-check("'/new#open' switches this device and leaves '/#open' in the address", ui.takeNewPath({ pathname: "/new", search: "", hash: "#open" }) === true && ui.simpleUi() && replaced === "/#open");
+mem.set("vfs-ui", "simple");
+check("'/' stays; the R52 choice kept on the device is removed (R53)", ui.takeNewPath({ pathname: "/", search: "", hash: "" }) === false && !mem.has("vfs-ui"));
+check("an old '/new#open' link leaves '/#open' in the address", ui.takeNewPath({ pathname: "/new", search: "", hash: "#open" }) === true && replaced === "/#open");
 check("'/new/' and '/new/index.html' too; '/newsletter' not", ui.takeNewPath({ pathname: "/new/", search: "?x=1", hash: "" }) && replaced === "/?x=1" &&
   ui.takeNewPath({ pathname: "/new/index.html", search: "", hash: "" }) && !ui.takeNewPath({ pathname: "/newsletter", search: "", hash: "" }));
-ui.leaveSimpleUi();
-check("回到舊版畫面 forgets the choice", !ui.simpleUi() && !mem.has("vfs-ui"));
 check("font: 標準 by default, 大 remembered, 標準 removes the key", ui.readFont() === "normal" && (ui.saveFont("large"), ui.readFont() === "large") && (ui.saveFont("normal"), !mem.has("vfs-font")));
 const at = (s: string) => new Date(s).toISOString();
 check("dates and times in Taiwan time: 12/20（日）, 上午 9:00, 中午 12:30, 下午 2:00, 晚上 7:05", ui.dayText(at("2026-12-20T01:00:00Z")) === "12/20（日）" &&
@@ -229,39 +228,39 @@ check("dates and times in Taiwan time: 12/20（日）, 上午 9:00, 中午 12:30
 const now = Date.parse("2026-12-17T15:30:00Z"); // 12/17 23:30 in Taiwan
 check("今天／明天／後天 by Taiwan date", ui.nearDay(at("2026-12-17T15:50:00Z"), now) === "今天" && ui.nearDay(at("2026-12-17T16:10:00Z"), now) === "明天" &&
   ui.nearDay(at("2026-12-19T01:00:00Z"), now) === "後天" && ui.nearDay(at("2026-12-20T01:00:00Z"), now) === "");
-const { timeRange, yearLine } = await import("../src/SimpleShifts");
+const { timeRange, yearLine } = await import("../src/VolunteerShifts");
 check("time on the card: 下午 2:00–4:00, 上午 9:00–中午 12:00, about-hours and flexible", timeRange({ startAt: at("2026-12-20T06:00:00Z"), endAt: null, durationHours: 2, durationMaxHours: null, kind: "fixed" }) === "下午 2:00–4:00" &&
   timeRange({ startAt: at("2026-12-20T01:00:00Z"), endAt: null, durationHours: 3, durationMaxHours: null }) === "上午 9:00–中午 12:00" &&
   timeRange({ startAt: at("2026-12-20T01:00:00Z"), endAt: null, durationHours: 1, durationMaxHours: 3 }) === "上午 9:00 開始，約 1～3 小時" &&
   timeRange({ startAt: at("2026-12-20T00:30:00Z"), endAt: at("2026-12-20T04:00:00Z"), durationHours: 1, durationMaxHours: null, kind: "flexible" }) === "上午 8:30～中午 12:00");
 check("服務紀錄 one line, empty kinds left out", yearLine({ dutyCount: 12, dutyHours: 36, trainingCount: 2, trainingHours: 4, eventCount: 3 }) === "今年：值勤 12 次 36 小時・增能課程 2 次 4 小時・活動 3 次" &&
   yearLine({ dutyCount: 1, dutyHours: 2, trainingCount: 0, trainingHours: 0, eventCount: 0 }) === "今年：值勤 1 次 2 小時" && yearLine({ dutyCount: 0, dutyHours: 0, trainingCount: 0, trainingHours: 0, eventCount: 0 }) === "今年還沒有服務紀錄");
-const simple = read("src/SimpleShifts.tsx");
+const simple = read("src/VolunteerShifts.tsx");
 check("登記 and 加入候補 happen at once; only cancelling asks first", (simple.match(/window\.confirm/g) ?? []).length === 1 && simple.includes('if (action === "cancel" && !window.confirm('));
-check("large message after 登記／候補／取消／改時間 and when it did not work", simple.includes("`✓ 登記成功：${what}`") && simple.includes("note: LEAVE_TEXT") &&
-  simple.includes("`✓ 已加入候補：${what}`") && simple.includes("`✓ 已取消：${what}`") && simple.includes('"沒有登記成功"') && simple.includes('const LEAVE_TEXT = "開始前 24 小時內如需請假，請聯絡管理員";'));
+check("large message after 登記／候補／取消／改時間 and when it did not work", simple.includes("`✓ 登記成功：${what}`") && simple.includes("note: leaveNote(after?.cancelDeadline ?? shift.cancelDeadline)") &&
+  simple.includes("`✓ 已加入候補：${what}`") && simple.includes("`✓ 已取消：${what}`") && simple.includes('"沒有登記成功"'));
 check("card: one full-width main button 我要登記／加入候補; 取消登記／取消候補／修改時間 small at the bottom right",
   simple.includes('{working ? "處理中…" : full ? "加入候補" : "我要登記"}') && simple.includes('className="simple-minor"') && simple.includes(">修改時間</button>") && simple.includes('"取消登記"}') && simple.includes('"取消候補"}'));
-check("status line: 還有 N 個名額, 即將開始, 已額滿，可加入候補, ✓ 你已登記, 候補中; past the deadline: 如需請假，請聯絡管理員",
+check("status line: 還有 N 個名額, 即將開始, 已額滿，可加入候補, ✓ 你已登記, 候補中; past the deadline: R53 words",
   simple.includes("`還有 ${item.remaining} 個名額`") && simple.includes(">即將開始</span>") && simple.includes(">已額滿，可加入候補</p>") && simple.includes("✓ 你已登記") &&
-  simple.includes(">候補中</p>") && simple.includes(">如需請假，請聯絡管理員</p>") && simple.includes('<Fold label="看詳細說明">') && simple.includes("地點：{item.location}"));
-check("任務清單: 有名額 first, 依日期／依任務／dates under 其他看法; 我的班表: 下一次 card, 看明細, empty state",
-  simple.includes('<Fold label="其他看法" className="simple-others">') && simple.includes("下一次{near ?") && simple.includes('<Fold label="看明細">') &&
+  simple.includes(">候補中</p>") && simple.includes("{LEAVE_TEXT}</p>") && simple.includes('<Fold label="看詳細說明">') && simple.includes("地點：{item.location}"));
+check("任務清單: 有名額 first, 依日期／依任務／dates under 依日期或任務查詢 (R53); 我的班表: 下一次 card, 看明細, empty state",
+  simple.includes('"依日期或任務查詢"') && simple.includes("下一次{near ?") && simple.includes('<Fold label="看明細">') &&
   simple.includes("目前沒有登記的班次") && simple.includes("去看{tabName(\"open\")}") && simple.includes("savedMode(window.location.hash)"));
 check("no semicolons in the volunteer words", !/[「"`][^"`」\n]*；[^"`」\n]*[」"`]/.test(simple.replace(/\/\/[^\n]*/g, "")));
 const photo = read("src/PhotoUpload.tsx");
-const simplePhoto = photo.slice(photo.indexOf("  if (simple) {"), photo.indexOf("  return (\n    <div className=\"stack\">"));
+const simplePhoto = photo.slice(photo.indexOf('    <div className="stack simple">')); // R53: the only layout
 check("照片: big date, 選照片上傳, banner, one-line LINE hint, 說明 fold; no code/filename/drag/Drive/cache texts",
   simplePhoto.includes(">選照片上傳</button>") && simplePhoto.includes("上傳中，請不要關閉這個頁面（還有 {remaining} 個）") && simplePhoto.includes("在 LINE 裡上傳常會失敗") &&
   simplePhoto.includes("目前無法上傳，請聯絡管理員") && simplePhoto.includes('<summary className="simple-fold-button">說明</summary>') && simplePhoto.includes("30 MB") &&
-  !simplePhoto.includes("識別碼") && !simplePhoto.includes("拖") && !simplePhoto.includes("雲端硬碟") && !simplePhoto.includes("暫存") && !simplePhoto.includes("PARALLEL"));
+  !simplePhoto.includes("識別碼") && !simplePhoto.includes("拖曳") && !simplePhoto.includes("雲端硬碟") && !simplePhoto.includes("暫存") && !simplePhoto.includes("PARALLEL"));
 check("admins keep 全部上傳紀錄 on the new screens", simplePhoto.includes("{isAdmin ? adminPart : null}"));
-check("App: /new switch, fixed 3 buttons only for volunteers, admin tabs unchanged, 字體 toggle, 回到舊版畫面",
-  app.includes("takeNewPath(); return simpleUi();") && app.includes("const fixedNav = simple && groups.length === 1 && tabs.length > 1;") && app.includes(") : adminPanel(active)}") &&
-  app.includes('aria-label="字體大小"') && app.includes("回到舊版畫面") && app.includes("<SimpleBoard refreshKey={newsKey} />") && app.includes('"landing" + (simple ? " landing-simple" : "")'));
+check("App (R53: the only layout): old /new links, fixed 3 buttons only for volunteers, admin tabs unchanged, 字體 toggle, no 回到舊版畫面",
+  app.includes("useState(() => takeNewPath());") && app.includes("const fixedNav = groups.length === 1 && tabs.length > 1;") && app.includes(") : adminPanel(active)}") &&
+  app.includes('aria-label="字體大小"') && !app.includes("回到舊版畫面") && app.includes("<AnnouncementBoard refreshKey={newsKey} />") && app.includes('<div className="landing landing-simple">'));
 const board = read("src/AnnouncementViews.tsx");
 check("公告: one line (pinned or newest), tap to open; 更多公告（N） only after opening", board.includes("items.find(item => item.pinned) ?? items[0]") &&
-  board.includes("{topOpen && rest.length ? (") && board.includes("更多公告（{rest.length}）") && !board.slice(board.indexOf("export function SimpleBoard")).includes("看內容"));
+  board.includes("{topOpen && rest.length ? (") && board.includes("更多公告（{rest.length}）") && !board.includes("看內容") && (board.match(/export function AnnouncementBoard/g) ?? []).length === 1);
 const css = read("src/styles.css");
 check("sizes: 標準 17/20/22/17/15, 大 20/24/26/20/18; nav and main buttons at least 52px; title one line",
   css.includes("--s-body: 17px; --s-card: 20px; --s-title: 22px; --s-btn: 17px; --s-hint: 15px;") && css.includes(".font-large { --s-body: 20px; --s-card: 24px; --s-title: 26px; --s-btn: 20px; --s-hint: 18px; }") &&

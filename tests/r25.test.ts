@@ -179,7 +179,7 @@ check("server accepts .jfif as JPEG; the JPEG header check still applies", /"\.j
 const pu = readFile(joinPath(root, "src", "PhotoUpload.tsx"), "utf8");
 // R29: the queue became pump() with up to 3 files at once
 check("upload starts right after choosing files (queue picks up files added later)", /if \(next\.length\) void pump\(\);/.test(pu) && pu.includes("nextTask(tasksRef.current, runningRef.current)") && !pu.includes("開始／繼續上傳"));
-check("while uploading: banner and a leave-page warning", pu.includes('addEventListener("beforeunload"') && pu.includes("請不要關閉或離開這個頁面") && pu.includes("fileName: task.name"));
+check("while uploading: banner and a leave-page warning", pu.includes('addEventListener("beforeunload"') && pu.includes("上傳中，請不要關閉這個頁面（還有 {remaining} 個）") /* R53: the R52 banner */ && pu.includes("fileName: task.name"));
 
 // ================================================================ 2. reopening a cancelled flexible slot checks the task total
 const X = (await J(post(ADM, "/api/admin/tasks", { title: "彈性", kind: "flexible", totalCapacity: 3, minHours: 1, maxHours: 3 }))).body.id;
