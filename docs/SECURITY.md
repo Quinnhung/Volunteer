@@ -166,7 +166,7 @@
 
 - 封存（POST /api/admin/archive/start、step、confirm、cancel）只限超級管理員，Origin 與 CSRF 檢查。第一段只有開始的人能繼續；第二段（確認後的寫入與刪除）任何超級管理員都能繼續，不能取消。
 - 確認之前不改動網站資料；確認時伺服器再檢查工作仍是「封存檔已完成」且在 24 小時內（`ARCHIVE_EXPIRED`），並以 batchJobs 的 updateTime 前置條件避免兩個請求同時做同一步。
-- 年度摘要（GET /api/admin/archive、/api/admin/archive/years/{年}）只限管理員；內容有出席者姓名與時數，不含 LINE sub。志工的歷年服務紀錄（GET /api/shifts/history）只回自己的一份；管理員看個別志工的（GET /api/admin/volunteers/{sub}/history）。
+- 年度摘要（GET /api/admin/archive、/api/admin/archive/years/{年}）只限管理員；內容有出席者姓名與時數，不含 LINE sub。志工的歷年服務紀錄（GET /api/shifts/history）只回自己的一份；R57 的「已看過異動提示」（POST /api/shifts/changes/seen）需要 CSRF 與 Origin，只能清自己的登記（文件 ID 由登入者的 LINE sub 組成，送別人的班次 ID 只會找不到），一次最多 50 個、每人 10 分鐘 30 次；管理員看個別志工的（GET /api/admin/volunteers/{sub}/history）。
 - 封存檔（JSON 與試算表）在超級管理員的雲端硬碟「年度封存」資料夾，含個人資料（含 LINE sub），和備份檔一樣不要共用；試算表的文字以 `'` 開頭避免公式。照片檔案不刪除。
 - KV 暫存片段見第 9a 節；`batchJobs/annualArchive` 進行中時有姓名與出席明細，只在伺服器使用，API 只回筆數與待處理清單（任務名稱、日期，不含姓名）。
 - R41：`GET /api/admin/backup/status`（只限超級管理員）多回 driveStatus（雲端硬碟連線狀態的代碼）與 archive（等待中的年度封存：年份與「未完成／待確認」），只用來在折疊的標題旁提示；不含帳號、資料夾 ID 或姓名（D-082）。

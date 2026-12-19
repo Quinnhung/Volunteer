@@ -262,7 +262,9 @@ let before1 = regUT("M1", V1);
 const yearOfMs = (ms: number) => String(new Date(ms + TW).getUTCFullYear());
 const sameYearStart = new Date(yearOfMs(started.getTime() - DAY) === startedYear ? started.getTime() - DAY : started.getTime() + HOUR);
 r = await move("M1", { startAt: sameYearStart.toISOString() });
-check("a new time in the same year: the sign-ups are not written", r.status === 200 && regUT("M1", V1) === before1, r);
+// R57 (D-098): a new time marks the sign-ups (changeNote "time") — only that; the year is not written
+check("a new time in the same year: the year is not written (R57: only the change note)", r.status === 200 && regUT("M1", V1) !== before1 &&
+  doc(regPath("M1", V1)).presentYear === startedYear && doc(regPath("M1", V1)).changeNote === "time", r);
 const nextYear = tw(`${Number(startedYear) + 1}-01-05`);
 r = await move("M1", { startAt: nextYear.toISOString() });
 check("moved to the next year: the present sign-up's year moves with it (as the roster counted by the shift's start before R43)",

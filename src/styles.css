@@ -969,6 +969,9 @@ textarea.input { min-height: 84px; resize: vertical; }
 .simple-card p { margin: 0; }
 .simple-card-next { border: 2px solid var(--brand); background: #f6fbf7; }
 .simple-card-off { opacity: 0.65; }
+/* R57 (D-098): the date／time or place changed after the volunteer signed up — shown once */
+.simple-card.simple-card-changed { border: 3px solid #ea580c; background: #fff7ed; }
+.simple-changed { padding: 6px 10px; border-radius: 10px; background: #ffedd5; color: #9a3412; font-size: var(--s-body); font-weight: 800; line-height: 1.4; }
 .simple-next-label { color: var(--brand); font-size: var(--s-body); font-weight: 800; }
 .simple-when { color: var(--s-ink); font-size: var(--s-card); font-weight: 800; line-height: 1.4; }
 .simple-near { margin-right: 6px; color: var(--brand); }
@@ -1022,6 +1025,10 @@ details.simple-fold[open] > summary::after { content: " ▲"; }
 .big-notice-title { margin: 0; color: #17603a; font-size: var(--s-card, 22px); font-weight: 800; line-height: 1.45; }
 .big-notice-error .big-notice-title { color: #9b2c22; }
 .big-notice-note { margin: 0; color: #3b4a40; font-size: var(--s-body, 17px); line-height: 1.6; }
+/* R57 (D-098): 確認／取消 */
+.big-notice-ask .big-notice-title { color: #9a3412; }
+.big-notice-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.big-notice-actions .btn { min-height: 48px; font-size: var(--s-body, 17px); }
 .landing-simple .line-button { min-height: 60px; font-size: 20px; }
 .landing-simple .landing-lead { font-size: 17px; color: #2f3e34; }
 .landing-simple .landing-first { font-size: 15px; color: #3b4a40; }

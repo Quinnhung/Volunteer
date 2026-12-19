@@ -8,6 +8,32 @@ import ShiftForm from "./ShiftForm";
 import type { ShiftLike, ShiftPayload } from "./ShiftForm";
 import { errorOf, formatDateTime, formatTime, getJson, postJson, shiftTimeText, startChoices } from "./scheduleFormat";
 import { unconfirmed as countUnconfirmed } from "./attendanceUpdate";
+import BigNotice, { ConfirmDialog, type Notice } from "./BigNotice";
+
+// R57 (2026-12-19, D-098): changing the date／time or place of a shift people signed up for (or wait for) asks first,
+// and afterwards reminds the admin to tell them. The volunteers also see the change once on their cards and in LINE.
+export type ShiftChange = { time: boolean; place: boolean };
+const sameTime = (a: string | null | undefined, b: string | null | undefined) => (a ? Date.parse(a) : null) === (b ? Date.parse(b) : null);
+/** what an edit changes for the people signed up (start, length or end, and place) */
+export function shiftChange(shift: AdminShift, payload: ShiftPayload): ShiftChange {
+  const time = !sameTime(shift.startAt, payload.startAt)
+    || (payload.durationHours !== undefined && payload.durationHours !== shift.durationHours)
+    || (payload.durationMaxHours !== undefined && (payload.durationMaxHours ?? null) !== (shift.durationMaxHours ?? null))
+    || (payload.endAt !== undefined && !sameTime(shift.endAt, payload.endAt));
+  return { time, place: payload.location.trim() !== (shift.location ?? "").trim() };
+}
+/** 「日期／時間」, 「地點」 or 「日期／時間與地點」 */
+export function changeWords(change: ShiftChange): string {
+  return change.time && change.place ? "日期／時間與地點" : change.time ? "日期／時間" : "地點";
+}
+/** 「本班次已有 3 位志工登記（另有 1 位候補），確認調整日期／時間嗎？」 */
+export function changeQuestion(shift: Pick<AdminShift, "registeredCount" | "waitlistCount">, change: ShiftChange): string {
+  const people = shift.registeredCount > 0
+    ? `已有 ${shift.registeredCount} 位志工登記${shift.waitlistCount > 0 ? `（另有 ${shift.waitlistCount} 位候補）` : ""}`
+    : `已有 ${shift.waitlistCount} 位志工候補`;
+  return `本班次${people}，確認調整${changeWords(change)}嗎？`;
+}
+export const CHANGE_REMINDER = "請記得提醒已登記的志工";
 
 export type AdminShift = ShiftLike & {
   id: string; registeredCount: number; waitlistCount: number; status: "open" | "closed" | "cancelled";
@@ -70,6 +96,8 @@ export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterC
   const [assignId, setAssignId] = useState("");
   const [editing, setEditing] = useState(false);
   const [copying, setCopying] = useState(false);
+  const [asking, setAsking] = useState<{ payload: ShiftPayload; change: ShiftChange } | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
 
   async function loadRegistrations() {
     const regs = await getJson<{ items: Registration[]; shift: RosterShift }>(`/api/admin/shifts/${shift.id}/registrations`);
@@ -111,10 +139,22 @@ export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterC
   }
 
   function save(payload: ShiftPayload) {
+    const change = shiftChange(shift, payload);
+    if ((change.time || change.place) && shift.registeredCount + shift.waitlistCount > 0) { setAsking({ payload, change }); return; }
+    send(payload, null);
+  }
+  function send(payload: ShiftPayload, change: ShiftChange | null) {
+    setAsking(null);
     void run("shift-edit-" + shift.id, async () => {
-      await postJson(`/api/admin/shifts/${shift.id}`, csrfToken, payload);
+      const result = await postJson(`/api/admin/shifts/${shift.id}`, csrfToken, payload);
       await refresh();
       setEditing(false);
+      if (change) {
+        const notified = typeof result.notified === "number" ? result.notified : 0;
+        setNotice({ tone: "ok", title: `已調整${changeWords(change)}。${CHANGE_REMINDER}。`,
+          note: `名單在本班次的「名單與出席」。${notified > 0 ? `這 ${notified} 位志工下次打開「我的班表」（網站或 LINE）時，也會看到一次「本班次${changeWords(change)}已更新」。` : ""}` });
+        return { at: "shift-" + shift.id, text: `已儲存變更。${CHANGE_REMINDER}。` };
+      }
       return { at: "shift-" + shift.id, text: "已儲存變更" };
     });
   }
@@ -344,6 +384,9 @@ export default function AdminShiftCard({ taskId, shift, ctl, defaultDate, afterC
           ) : null}
         </div>
       ) : null}
+      {asking ? <ConfirmDialog title={changeQuestion(shift, asking.change)} note="按「確認」後才會儲存。"
+        onConfirm={() => send(asking.payload, asking.change)} onCancel={() => setAsking(null)} /> : null}
+      {notice ? <BigNotice notice={notice} onClose={() => setNotice(null)} /> : null}
     </article>
   );
 }
