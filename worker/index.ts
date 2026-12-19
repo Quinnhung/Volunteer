@@ -337,7 +337,7 @@ async function completeLineLogin(request: Request, env: Env): Promise<Response> 
     }
 
     if (!isSessionConfigured(env)) {
-      return htmlPage("登入服務尚未設定完成", "網站 Session 設定尚未完成，請聯絡管理員。", 503);
+      return htmlPage("登入服務尚未設定完成", "網站登入設定尚未完成，請聯絡管理員。", 503);
     }
 
     try {
@@ -451,11 +451,13 @@ interface ScheduledContext { waitUntil(promise: Promise<unknown>): void }
 export default {
   // R24: weekly automatic backup (wrangler.jsonc crons, Sunday Taiwan time)
   async scheduled(event: { scheduledTime?: number } | undefined, env: Env, ctx: ScheduledContext): Promise<void> {
-    // R37: one step of the weekly backup per run (cron "*/2 19 * * 6": Sunday 03:00～03:58 Taiwan time)
+    // R37: one step of the weekly backup per run (cron "*/2 19 * * 6": Sunday 03:00～03:58 Taiwan time).
+    // R55 (D-096): "*/2 19 * * 0" (Monday) runs the same step; it only does work when Sunday's backup did not succeed.
     const at = typeof event?.scheduledTime === "number" ? new Date(event.scheduledTime) : new Date();
     ctx.waitUntil(runAutoBackupStep(env, at));
-    // R46 (D-088): the first run of the window also removes sessions that ended more than a week ago
-    if (at.getUTCMinutes() === 0) ctx.waitUntil(cleanSessions(env));
+    // R46 (D-088): the first run of Sunday's window also removes sessions that ended more than a week ago
+    const sunday = new Date(at.getTime() + 8 * 3600_000).getUTCDay() === 0;
+    if (at.getUTCMinutes() === 0 && sunday) ctx.waitUntil(cleanSessions(env));
   },
   // R26: ctx is optional so the tests can call fetch(request, env); the LINE webhook uses ctx.waitUntil when present
   async fetch(request: Request, env: Env, ctx?: ScheduledContext): Promise<Response> {

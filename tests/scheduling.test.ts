@@ -339,7 +339,7 @@ check("task edit title/description", (await post(ADMIN, `/api/admin/tasks/${TN}`
   store.get("tasks/" + TN)?.fields.title.stringValue === "4月淨灘（改）");
 
 // ---------- R13: attendance, service records, delete ----------
-r = await J(await post(ADMIN, "/api/admin/tasks", { title: "出勤測試", status: "published" }));
+r = await J(await post(ADMIN, "/api/admin/tasks", { title: "出席測試", status: "published" }));
 const TA = r.body.id;
 const SAT = (await J(await mk(TA, { startAt: slot(30), durationHours: 3, durationMaxHours: 4, capacity: 5 }))).body.id;
 for (const v of VOLS.slice(0, 3)) await post(v, `/api/shifts/${SAT}/register`);
@@ -366,7 +366,7 @@ check("roster shows attendance/hours and shift.started/defaultHours", byVol(VOLS
   byVol(VOLS[1]).serviceHours === 2 && byVol(VOLS[2]).attendance === "absent" && rr.body.shift.started === true && rr.body.shift.defaultHours === 4, rr.body);
 let rec = await J(await get(VOLS[1], "/api/shifts/records"));
 check("my records: started shifts only, totals", rec.status === 200 && rec.body.presentCount === 1 && rec.body.totalHours === 2 &&
-  rec.body.items.length === 1 && rec.body.items[0].taskTitle === "出勤測試" && rec.body.items[0].attendance === "present" && rec.body.items[0].durationMaxHours === 4, rec.body);
+  rec.body.items.length === 1 && rec.body.items[0].taskTitle === "出席測試" && rec.body.items[0].attendance === "present" && rec.body.items[0].durationMaxHours === 4, rec.body);
 check("records need login", (await call("GET", "/api/shifts/records")).status === 401);
 check("records for volunteer with future shifts only -> empty", (await J(await get(VOLS[3], "/api/shifts/records"))).body.items.every((i: any) => Date.parse(i.startAt) <= Date.now()));
 check("admin cancel clears attendance", (await act(SAT, VOLS[1], "cancel")).body.status === "cancelled" && regDoc(SAT, VOLS[1])?.attendance.nullValue === null &&

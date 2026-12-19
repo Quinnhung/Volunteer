@@ -1,4 +1,4 @@
-// R30 (2026-12-08): 任務管理 待處理 (D-071) — 待確認出勤 per shift (started, someone unmarked; archived and cancelled left
+// R30 (2026-12-08): 任務管理 待處理 (D-071) — 待確認出席 per shift (started, someone unmarked; archived and cancelled left
 // out; oldest first), 今天的班次 (Taiwan date), 近期缺人 (7 days, sign-up open, flexible: slot and task total), per-shift
 // pending counts in the task list and the shift list, marking attendance moves a shift out, admins only.
 import "./quiet-logs";
@@ -169,7 +169,7 @@ let r = await J(get(ADM, "/api/admin/tasks"));
 const subTasks = sub;
 let a = r.body.attention;
 check("task list carries 待處理", r.status === 200 && a && Array.isArray(a.pending) && Array.isArray(a.today) && Array.isArray(a.short), r.body);
-check("待確認出勤: started shifts with someone unmarked, oldest first (archived task, cancelled shift and fully marked left out)",
+check("待確認出席: started shifts with someone unmarked, oldest first (archived task, cancelled shift and fully marked left out)",
   JSON.stringify(ids(a.pending)) === JSON.stringify([sid("P1"), sid("P3")]) && a.pendingShifts === 2 && a.pendingPeople === 2, ids(a.pending));
 const p1 = a.pending[0], p3 = a.pending[1];
 check("each row: task name, unconfirmed count, days passed (Taiwan dates), waitlisted not counted", p1.taskTitle === "淨灘" && p1.pendingAttendance === 1 &&
@@ -182,7 +182,7 @@ check("近期缺人: next 7 days, sign-up open, not full (oldest first); flexibl
 check("近期缺人 leaves out full, sign-up closed / stopped / not yet open, beyond 7 days and draft shifts",
   ![sid("S2"), sid("S3"), sid("S4"), sid("S5"), sid("S6"), sid("S9"), sid("S8")].some(id => ids(a.short).includes(id)));
 const t1 = r.body.items.find((x: any) => x.id === tid(1)), t2 = r.body.items.find((x: any) => x.id === tid(2));
-check("task cards keep their 待確認出勤 N 人 (same rule)", t1.pendingAttendance === 1 && t2.pendingAttendance === 1 && (await J(get(ADM, "/api/admin/tasks?archived=1"))).body.items.find((x: any) => x.id === tid(4)).pendingAttendance === null);
+check("task cards keep their 待確認出席 N 人 (same rule)", t1.pendingAttendance === 1 && t2.pendingAttendance === 1 && (await J(get(ADM, "/api/admin/tasks?archived=1"))).body.items.find((x: any) => x.id === tid(4)).pendingAttendance === null);
 check("shifts sent with the task list carry their own pending count", t2.shiftPreview.items.find((x: any) => x.id === sid("P3"))?.pendingAttendance === 1 &&
   t1.shiftPreview.items.every((x: any) => typeof x.pendingAttendance === "number"));
 check("no extra reads for 待處理 (task list stays well under the 50-request limit)", subTasks <= 8, subTasks);
@@ -190,13 +190,13 @@ check("no extra reads for 待處理 (task list stays well under the 50-request l
 // ---------- a task's shift list
 r = await J(get(ADM, "/api/admin/tasks/" + tid(1) + "/shifts"));
 const byId = (key: string) => r.body.items.find((x: any) => x.id === sid(key));
-check("task shift list: 待確認出勤 per shift", r.status === 200 && byId("P1").pendingAttendance === 1 && byId("P2").pendingAttendance === 0 &&
+check("task shift list: 待確認出席 per shift", r.status === 200 && byId("P1").pendingAttendance === 1 && byId("P2").pendingAttendance === 0 &&
   byId("P5").pendingAttendance === 0 && byId("S1").pendingAttendance === 0 && sub <= 6, { sub });
 
 // ---------- marking attendance moves the shift out
 r = await J(post(ADM, "/api/admin/shifts/" + sid("P1") + "/registrations/" + V1 + "/attendance", { attendance: "present" }));
 a = (await J(get(ADM, "/api/admin/tasks"))).body.attention;
-check("all marked → the shift leaves 待確認出勤, counts go down", r.status === 200 && JSON.stringify(ids(a.pending)) === JSON.stringify([sid("P3")]) && a.pendingShifts === 1 && a.pendingPeople === 1, r.body);
+check("all marked → the shift leaves 待確認出席, counts go down", r.status === 200 && JSON.stringify(ids(a.pending)) === JSON.stringify([sid("P3")]) && a.pendingShifts === 1 && a.pendingPeople === 1, r.body);
 await J(post(ADM, "/api/admin/shifts/" + sid("P1") + "/registrations/" + V1 + "/attendance", { attendance: null }));
 a = (await J(get(ADM, "/api/admin/tasks"))).body.attention;
 check("改回未確認 → back in the list", ids(a.pending).includes(sid("P1")) && a.pendingShifts === 2);

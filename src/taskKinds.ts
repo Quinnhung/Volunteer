@@ -1,4 +1,4 @@
-// R41 (2026-12-10, D-082): four task types. 固定班次 and 彈性時段 are duty (值勤: service hours, as before); 增能課程
+// R41 (2026-12-10, D-082): four task types. 固定班次 and 彈性時段 are duty (執勤: service hours, as before); 增能課程
 // (training) and 活動 (event) always have fixed start and end times like 固定班次 (several sessions are several shifts).
 // Attending a course records training hours, kept apart from service hours; attending an event only counts (no
 // hours). The type is chosen when the task is made and cannot be changed (KIND_LOCKED). Shared by the page and the Worker.
@@ -31,10 +31,10 @@ export function sumTotals(a: KindTotals, b: KindTotals): KindTotals {
     eventCount: a.eventCount + b.eventCount,
   };
 }
-/** One line, e.g. 「值勤 5 次・12 小時｜增能課程 1 次・3 小時｜活動 2 次」; kinds with nothing are left out. */
+/** One line, e.g. 「執勤 5 次・12 小時｜增能課程 1 次・3 小時｜活動 2 次」; kinds with nothing are left out. */
 export function totalsLine(t: KindTotals, empty = "沒有出席紀錄"): string {
   const parts: string[] = [];
-  if (t.dutyCount) parts.push(`值勤 ${t.dutyCount} 次・${t.dutyHours} 小時`);
+  if (t.dutyCount) parts.push(`執勤 ${t.dutyCount} 次・${t.dutyHours} 小時`);
   if (t.trainingCount) parts.push(`增能課程 ${t.trainingCount} 次・${t.trainingHours} 小時`);
   if (t.eventCount) parts.push(`活動 ${t.eventCount} 次`);
   return parts.length ? parts.join("｜") : empty;

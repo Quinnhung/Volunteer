@@ -454,7 +454,7 @@ check("own list: thumbnails asked from the server once per date after this devic
   list.includes("loadKvThumbs(date)") && list.includes("thumbsReadFor !== loadedIds") && list.includes("loadPreview(item.id)") && list.includes("if (picture) return;"));
 check("admins' table unchanged: still reads one date at a time, folder link, uploader filter", list.includes('"/api/admin/photos/day?"') && list.includes("開啟雲端資料夾") && list.includes("全部上傳者"));
 check("CSP unchanged (img-src 'self' data:, no blob:, no Google hosts)", read("public/_headers").includes("img-src 'self' data:;") && !read("public/_headers").includes("googleusercontent"));
-check("delete message says 7 days", errorText("DELETE_WINDOW_PASSED") === "上傳超過 7 天，不能自己刪除了，請聯絡管理員" && errorText("PREVIEW_FAILED") === "預覽暫時載入不了");
+check("delete message says 7 days", errorText("DELETE_WINDOW_PASSED") === "上傳超過 7 天，不能自己刪除了，請聯繫廠內人員" /* R55 */ && errorText("PREVIEW_FAILED") === "預覽暫時載入不了");
 check("thumbs.ts: only the small thumbnail goes to the server (never the larger picture or the file)", thumbsSrc.includes("body: JSON.stringify({ date, thumbs })") && !/postThumbs[\s\S]{0,400}large/.test(thumbsSrc));
 
 // ---------------------------------------------------------------- docs

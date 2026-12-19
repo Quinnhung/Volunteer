@@ -8,7 +8,7 @@
 1. Firestore 是唯一正式資料來源；Google 試算表只是報表輸出。
 2. LINE Login 的 OIDC `sub` 是使用者身分鍵，作為 users、volunteerApplications、volunteers、admins 的文件 ID；不用顯示名稱或 Email 識別使用者。
 3. 志工申請、已核准志工與管理員權限分開保存。
-4. 出勤記在登記紀錄上，不另建集合。
+4. 出席記在登記紀錄上，不另建集合。
 5. 名額相關寫入一律在 transaction 中完成。
 6. 照片檔案放在 Google Drive，Firestore 只保存中繼資料。
 7. 前端不直接讀寫 Firestore（Security Rules 全部拒絕）；所有存取經由 Worker。
@@ -24,7 +24,7 @@
 | `admins` | 管理員與超級管理員 |
 | `tasks` | 任務 |
 | `shifts` | 班次（彈性時段任務的「時段」也是班次） |
-| `registrations` | 登記、候補、取消與出勤 |
+| `registrations` | 登記、候補、取消與出席 |
 | `announcements` | 公告 |
 | `photoUploads` | 已上傳的照片與影片 |
 | `photoDays`、`photoUserDays`、`photoUsers` | 照片清單用的摘要：每個活動日期、每位上傳者每個日期、每位上傳者的檔案數與大小（R35，可由 photoUploads 重建） |
@@ -122,9 +122,9 @@ super_admin 只能在 Firebase 主控台建立或調整。admin 由 super_admin 
 | description | string | 任務說明 |
 | location | string | 地點 |
 | status | string | draft / published / closed（畫面稱「已關閉封存」） |
-| kind | string | fixed（固定班次）/ flexible（彈性時段）/ training（增能課程，R41）/ event（活動，R41）；沒有欄位視為 fixed；建立後不能變更（`KIND_LOCKED`）。fixed、flexible 是值勤（服務時數）；training、event 的班次和固定班次一樣（固定的開始與結束時間），出席分別記訓練時數、只記次數（D-082） |
+| kind | string | fixed（固定班次）/ flexible（彈性時段）/ training（增能課程，R41）/ event（活動，R41）；沒有欄位視為 fixed；建立後不能變更（`KIND_LOCKED`）。fixed、flexible 是執勤（服務時數）；training、event 的班次和固定班次一樣（固定的開始與結束時間），出席分別記訓練時數、只記次數（D-082） |
 | totalCapacity | number | 彈性時段：合計名額（總人次，1～5000） |
-| minHours / maxHours | number | 彈性時段：值勤時數區間，1～8 整數小時 |
+| minHours / maxHours | number | 彈性時段：執勤時數區間，1～8 整數小時 |
 | publishedAt | timestamp | 發布時間 |
 | copiedFrom | string | 複製來源任務 ID（可選） |
 | firstShiftAt | timestamp / null | 關閉封存時寫入：第一個未取消班次的開始時間 |
@@ -137,7 +137,7 @@ super_admin 只能在 Firebase 主控台建立或調整。admin 由 super_admin 
 | createdBy | string | 建立的管理員 LINE sub |
 | createdAt / updatedAt | timestamp | 建立與更新時間 |
 
-未封存任務的期間、是否已結束與待確認出勤人數，每次列表時由班次與登記即時計算；封存的任務改用存在任務上的期間，不再查它的班次（D-051）。
+未封存任務的期間、是否已結束與待確認出席人數，每次列表時由班次與登記即時計算；封存的任務改用存在任務上的期間，不再查它的班次（D-051）。
 
 同一個任務所有班次（含已取消）的開始時間要在同一年（台灣時間，R39，D-080）。補登的任務 ID 由年份與活動名稱計算（同一年同名＝同一個任務）。
 
@@ -148,8 +148,8 @@ super_admin 只能在 Firebase 主控台建立或調整。admin 由 super_admin 
 | taskId | string | 所屬任務 |
 | startAt | timestamp | 開始時間（整點或半點）；彈性時段為「最早可到」 |
 | endAt | timestamp | 固定班次：開始時間＋最長時間長度（後端計算）；彈性時段：時段結束時間 |
-| durationHours | number | 時間長度 1～8 整數小時；彈性時段＝任務的最少值勤時數 |
-| durationMaxHours | number / null | 時間長度上限，區間時才有；彈性時段＝任務的最多值勤時數（與最少相同時為 null） |
+| durationHours | number | 時間長度 1～8 整數小時；彈性時段＝任務的最少執勤時數 |
+| durationMaxHours | number / null | 時間長度上限，區間時才有；彈性時段＝任務的最多執勤時數（與最少相同時為 null） |
 | flexible | boolean | 彈性時段的時段為 true |
 | capacity | number / null | 名額 1～500；彈性時段為時段人數上限，null 表示不限（只受合計名額限制） |
 | registeredCount | number | 正式登記人數 |
@@ -160,7 +160,7 @@ super_admin 只能在 Firebase 主控台建立或調整。admin 由 super_admin 
 | location | string | 班次地點（可空） |
 | note | string | 班次說明（可空） |
 | createdBy | string | 建立者 LINE sub |
-| createdAt / updatedAt | timestamp | 建立與更新時間；登記、取消、遞補、代排與改開始時間都會一起寫入（R42 起改開始時間也寫，管理員改彈性時段的時間時用來判斷登記是否剛變過，D-083；R43 起標出勤也寫，班次改到別的年度時用來判斷出勤是否剛變過，D-084） |
+| createdAt / updatedAt | timestamp | 建立與更新時間；登記、取消、遞補、代排與改開始時間都會一起寫入（R42 起改開始時間也寫，管理員改彈性時段的時間時用來判斷登記是否剛變過，D-083；R43 起標出席也寫，班次改到別的年度時用來判斷出席是否剛變過，D-084） |
 
 | imported | boolean | 補登建立的班次為 true（R39；ID 由任務、日期、開始時間計算） |
 
@@ -186,12 +186,12 @@ super_admin 只能在 Firebase 主控台建立或調整。admin 由 super_admin 
 | overCapacity | boolean | 超級管理員在額滿時超額代排的登記為 true（可選；只供辨識與查詢，不影響計數；超額人數不另存，以 registeredCount 減名額計算，D-072） |
 | attendance | string / null | present / absent（畫面「出席」「未出席」，R45 前稱「缺席」，D-086）；null 或沒有欄位表示未確認 |
 | serviceHours | number / null | 只有 present 才有值，1～8 整數小時（舊資料可能是小數）。R41：增能課程任務的這一欄是**訓練時數**（統計時和服務時數分開）；活動任務的出席一律為 null（不記時數，D-082） |
-| attendanceBy / attendanceAt | string / timestamp | 標記出勤的管理員與時間 |
+| attendanceBy / attendanceAt | string / timestamp | 標記出席的管理員與時間 |
 | presentYear | string / null | R43：出席時記下班次開始時間的台灣年度（例如 "2026"），志工名冊只查今年的出席（D-084）。不是出席就是 null；R43 之前的出席由志工名冊補上（班次已不存在的補空字串，不會被計入）；班次改到別的年度時一起改 |
 | presentKind | string / null | R43：出席時記下任務類型（fixed／flexible／training／event），志工名冊依此分開統計（D-082、D-084）；任務類型建立後不能改 |
 | updatedAt | timestamp | 更新時間 |
 
-出勤只能在班次開始後標記；登記被取消或改為候補時，attendance、serviceHours、attendanceBy、attendanceAt、presentYear、presentKind 一起清為 null。presentYear 只是查詢用的索引：志工名冊仍會確認「正式登記且出席」才計入。
+出席只能在班次開始後標記；登記被取消或改為候補時，attendance、serviceHours、attendanceBy、attendanceAt、presentYear、presentKind 一起清為 null。presentYear 只是查詢用的索引：志工名冊仍會確認「正式登記且出席」才計入。
 
 彈性時段任務的已登記人次＝該任務所有未取消時段的 registeredCount 加總，不另存計數；登記、遞補、代排時在同一個交易讀取該任務所有時段來檢查合計名額（D-052）。
 
@@ -377,7 +377,7 @@ R43 之前標的出席沒有 presentYear、presentKind。志工名冊重算時�
 
 | 欄位 | 型別 | 說明 |
 |---|---|---|
-| years | string | JSON 文字：`[{ "year": "2025", "count": 出席次數, "hours": 時數, "items": [["2025-12-31", "任務名稱", 時數], …] }, …]`，年份由新到舊、每年的明細由新到舊；只有出席的班次。R41（D-082）：count、hours 只算值勤；另有 trainingCount、trainingHours（增能課程）、eventCount（活動），沒有時省略；明細的第 4 個值是類型 "training"／"event"（值勤省略），活動的時數為 0。R41 以前封存的年份沒有這些欄位，全部視為值勤 |
+| years | string | JSON 文字：`[{ "year": "2025", "count": 出席次數, "hours": 時數, "items": [["2025-12-31", "任務名稱", 時數], …] }, …]`，年份由新到舊、每年的明細由新到舊；只有出席的班次。R41（D-082）：count、hours 只算執勤；另有 trainingCount、trainingHours（增能課程）、eventCount（活動），沒有時省略；明細的第 4 個值是類型 "training"／"event"（執勤省略），活動的時數為 0。R41 以前封存的年份沒有這些欄位，全部視為執勤 |
 | updatedAt | timestamp | 最後寫入時間 |
 
 - 同一年再寫一次會整年取代（封存中途重做不會重複）。
@@ -393,7 +393,7 @@ R43 之前標的出席沒有 presentYear、presentKind。志工名冊重算時�
 | year | string | 年份 |
 | status | string | archiving（刪除中）／done（完成） |
 | summary | string | JSON 文字：`{ year, counts, tasks: [{ title, kind, location, first, last, shifts, people, times, hours, attendees: [[姓名, 次數, 時數], …] }], photoDays: [[日期, 檔案數, 資料夾網址], …] }`；kind 是任務類型的中文（R41），增能課程的 hours 是訓練時數、活動為 0 |
-| tasks / shifts / present / hours / people / photos / auditLogs | number | 筆數（列表用，不讀 summary）。present 是所有類型的出席人次，hours 只算值勤的服務時數 |
+| tasks / shifts / present / hours / people / photos / auditLogs | number | 筆數（列表用，不讀 summary）。present 是所有類型的出席人次，hours 只算執勤的服務時數 |
 | trainingHours / events | number | R41：增能課程的訓練時數、活動的出席人次 |
 | jsonUrl / sheetUrl | string | 雲端硬碟「年度封存」裡的 JSON 檔與試算表 |
 | archivedAt / doneAt | timestamp | 確認封存、完成的時間 |
@@ -552,7 +552,7 @@ Channel secret 與 access token 不在這裡（只在 Cloudflare 祕密）。這
 - 代排：與登記相同的名額檢查，記錄來源與管理員。
 - 彈性時段：登記、遞補、代排在同一個交易讀取該任務所有時段，合計名額與時段上限都要有空位。
 - 管理員的修改（審核、名冊、註銷、問題回報）以 Firestore `updateTime` 作為前置條件，避免同時操作互相覆寫。
-- 班次改到別的年度（R43）：先讀班次、再讀這班的出席登記，交易裡班次的更新時間不同就整個重讀（標出勤會寫班次），沒變才把班次與這些登記的 presentYear 一起寫入（D-084）。
+- 班次改到別的年度（R43）：先讀班次、再讀這班的出席登記，交易裡班次的更新時間不同就整個重讀（標出席會寫班次），沒變才把班次與這些登記的 presentYear 一起寫入（D-084）。
 - 邀請連結（R32）：登入時綁定或使用邀請、授予管理員，與建立登入狀態在同一次寫入，邀請文件以 `updateTime` 為前置條件；兩人同時用同一個連結時只有一人成功，另一人重新讀取後再判斷一次。受邀志工送出申請時，申請、志工、邀請改為已使用與操作紀錄在同一次寫入。
 
 ## 6. 保存與刪除
@@ -573,7 +573,7 @@ R23 起 Worker 用 Cloudflare Workers KV（命名空間 `volunteer-flow-sync-cac
 | `drive-token:v1` | Google Drive 的存取權杖與到期時間 | 同上 |
 | `public:site:v1` | `/api/public/site` 的顯示設定（已補上預設值） | 網站設定儲存時寫入、不到期；沒有時補一小時 |
 | `public:news:v1` | `/api/public/announcements` 的對外公告清單 | 公告有變動時寫入、不到期；沒有時補一小時 |
-| `roster-totals:v2` | 志工名冊每位志工今年的出席統計：`{ "LINE sub 的 SHA-256 前 16 碼": [值勤次數, 服務時數, 增能課程次數, 訓練時數, 活動次數] }`，不含 LINE sub 與姓名（R36，D-077；R41 依類型改為 5 個數字並換鍵名，舊的 `roster-totals:v1` 不再讀，到期自然消失，D-082） | 10 分鐘；管理員標出勤或取消登記時刪除（R43 起重算只查今年的出席，D-084） |
+| `roster-totals:v2` | 志工名冊每位志工今年的出席統計：`{ "LINE sub 的 SHA-256 前 16 碼": [執勤次數, 服務時數, 增能課程次數, 訓練時數, 活動次數] }`，不含 LINE sub 與姓名（R36，D-077；R41 依類型改為 5 個數字並換鍵名，舊的 `roster-totals:v1` 不再讀，到期自然消失，D-082） | 10 分鐘；管理員標出席或取消登記時刪除（R43 起重算只查今年的出席，D-084） |
 | `backup:v1:{工作}:{序號}:{亂數}` | 分批備份的一段（備份檔中間的原始文字，UTF-8 位元組；含個人資料），最後一步依序接成一個檔案上傳（R37，D-078） | 2 小時 |
 | `archive:v1:{工作}:{序號}:{亂數}` | 年度封存檔的一段（同上，含個人資料；R40，D-081） | 8 小時 |
 | `watermark:folders:v1` | 照片加浮水印最近一次向 Apps Script 讀到的日期資料夾（ID、名稱、顯示路徑），`/api/admin/watermark/run` 只接受其中的 ID（R50，D-092） | 10 分鐘 |

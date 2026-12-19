@@ -14,7 +14,7 @@ import { isDuty, kindOf } from "../src/taskKinds";
 //   shifts = 2 times); 服務人次 and 交通誤餐費 (100 per time) per row; 時數總計, 服務次數 and 帳戶轉匯總額 (100 per
 //   time) per volunteer; 合計次數 and 合計金額.
 // - 年執勤紀錄表: the same with one row per month (with 任務名稱: per month and task); a cell is that month's hours.
-// Only 值勤 counts (固定班次、彈性時段); 增能課程 and 活動 are left out. Every number is worked out here and written as
+// Only 執勤 counts (固定班次、彈性時段); 增能課程 and 活動 are left out. Every number is worked out here and written as
 // a value (no formulas: a cell like "3/3" cannot be counted by a formula). Each table is its own Google spreadsheet in
 // the Drive folder 報表, named like its title; exporting the same month again rewrites the same file (same link).
 // Months: this year's months up to the current one, and last year's until it has been archived (R40) — so January's
@@ -198,12 +198,12 @@ export function dutySheetRequests(table: DutyTable, sheetId: number, exportedAt:
 
   const grid: Cell[][] = Array.from({ length: rowCount }, () => Array.from({ length: cols }, () => ""));
   grid[0][0] = table.title;
-  grid[1][0] = "匯出時間 " + exportedAt + "（台灣時間）｜只計值勤（固定班次、彈性時段）的出席"
+  grid[1][0] = "匯出時間 " + exportedAt + "（台灣時間）｜只計執勤（固定班次、彈性時段）的出席"
     + (table.kind === "month" ? "；同一格「3/3」表示當天做了 2 班，算 2 次" : "；格子是當月的時數合計")
     + "｜交通誤餐費每人次 " + FEE_PER_TIME + " 元";
   const header: Cell[] = [...(table.withTask ? ["任務名稱"] : []), whenLabel, ...table.people.map((p) => p.name), "服務人次", "交通誤餐費"];
   grid[headRow] = header;
-  if (table.rows.length === 0) grid[first][0] = "這段期間沒有值勤出席紀錄";
+  if (table.rows.length === 0) grid[first][0] = "這段期間沒有執勤出席紀錄";
   table.rows.forEach((row, i) => {
     grid[first + i] = [...(table.withTask ? [row.task] : []), row.when, ...row.cells, row.times, row.fee];
   });

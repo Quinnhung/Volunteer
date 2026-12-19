@@ -293,7 +293,7 @@ set("announcements/A1", { title: "歲末公告", status: "published", body: "<p>
 set("photoUploads/P1", { fileName: "x.jpg", status: "completed", uploadedBy: V1, uploadedAt: new Date("2026-12-02T00:00:00Z"), sizeBytes: 100 });
 set("driveFolders/2026-12-01", { folderId: "d1", parentFolderId: "main" });
 set("issueReports/R1", { category: "ui", message: "按鈕太小", status: "new", reporterSub: V1, createdAt: new Date("2026-12-03T00:00:00Z") });
-set("system/siteSettings", { siteName: "新店廠志工隊", theme: "harbor", tabMine: "我的值勤", privacyVersion: "2026-12-05-v3", privacySeq: 3, privacyHtml: "<p>告知</p>" });
+set("system/siteSettings", { siteName: "新店廠志工隊", theme: "harbor", tabMine: "我的執勤", privacyVersion: "2026-12-05-v3", privacySeq: 3, privacyHtml: "<p>告知</p>" });
 set("system/bootstrap", { completedAt: new Date("2026-12-03T00:00:00Z"), completedBySub: SUPER });
 set("system/backupStatus", { note: "status doc is not backed up" });
 set("privacyNotices/2026-12-05-v3", { version: "2026-12-05-v3", seq: 3, html: "<p>告知</p>" });
@@ -372,7 +372,8 @@ mf = backupsOf("manual");
 check("manual backups: only the newest 4 kept, older deleted", mf.length === KEEP_FILES && KEEP_FILES === 4 && JSON.parse(String(statusDoc().manualFiles)).length === 4, mf.length);
 
 // ================================================================ automatic backup (scheduled, R37: in steps)
-check("[R37] wrangler.jsonc: a run every 2 minutes, Saturday 19:00～19:58 UTC = Sunday 03:00～03:58 Taiwan", /"crons":\s*\["\*\/2 19 \* \* 6"\]/.test(readFileSync(join(root, "wrangler.jsonc"), "utf8")));
+// R55 (D-096): plus Monday's second try ("*/2 19 * * 0")
+check("[R37] wrangler.jsonc: a run every 2 minutes, Saturday 19:00～19:58 UTC = Sunday 03:00～03:58 Taiwan", /"crons":\s*\["\*\/2 19 \* \* 6", "\*\/2 19 \* \* 0"\]/.test(readFileSync(join(root, "wrangler.jsonc"), "utf8")));
 const waits: Promise<unknown>[] = [];
 sub = 0;
 const firstRun = Date.UTC(2026, 11, 26, 19, 0);

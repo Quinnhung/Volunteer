@@ -11,6 +11,7 @@ import { publicSettings } from "./siteSettings";
 import type { SiteSettings, ThemeId } from "../src/siteConfig";
 import { defaultSettings, tabNameIn } from "../src/siteConfig";
 import { emptyTotals, totalsLine } from "../src/taskKinds";
+import { clockRange, hourText, whenText } from "../src/timeText";
 import { WEBHOOK_BODY_LIMIT, readLimitedBytes } from "./body";
 
 // R26 (2026-12-08, D-066): LINE bot on a LINE Official Account in the same provider as LINE Login, so a LINE user
@@ -87,7 +88,8 @@ export const COMMANDS = {
   groupHelp: ["/群組指令", "/指令", "/adminHelp"],
   mine: ["我的班表", "/我的班表", "班表", "/my"],
   shifts: ["任務清單", "/任務清單", "可登記班次", "/可登記班次", "/shifts"],
-  hours: ["我的時數", "/我的時數", "/hours"],
+  // R55 (D-096): shown as 服務紀錄 (the site's word); 我的時數 still works (rich menus may send it)
+  hours: ["服務紀錄", "/服務紀錄", "我的時數", "/我的時數", "/hours"],
   news: ["最新公告", "/最新公告", "/news"],
   photo: ["上傳照片", "/上傳照片", "/photo"],
   help: ["功能選單", "/功能選單", "說明", "/說明", "/help"],
@@ -134,11 +136,11 @@ function taipeiParts(ms: number) {
   const d = new Date(ms + TAIPEI_MS);
   return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(), w: d.getUTCDay(), hh: d.getUTCHours(), mm: d.getUTCMinutes() };
 }
-const pad = (n: number) => String(n).padStart(2, "0");
 const iso = (value: unknown): string => (typeof value === "string" ? value : "");
-function hm(value: string): string { const p = taipeiParts(Date.parse(value)); return pad(p.hh) + ":" + pad(p.mm); }
+// R55 (D-096): times as on the site — "下午 14:00–16:00", "12/20（日）下午 14:00" (src/timeText.ts)
+const hm = hourText;
 function dayLabel(ms: number): string { const p = taipeiParts(ms); return p.m + "/" + p.d + "（" + WEEKDAYS[p.w] + "）"; }
-function dateTime(value: string): string { return dayLabel(Date.parse(value)) + " " + hm(value); }
+const dateTime = whenText;
 /** 00:00 Taiwan time of the day containing `nowMs`, plus `days` days. */
 export function dayStart(nowMs: number, days = 0): number {
   const p = taipeiParts(nowMs);
@@ -207,7 +209,7 @@ function stack(contents: Flex[]): Flex { return { type: "box", layout: "vertical
 /** Quick-reply buttons under one-to-one answers (LINE allows 13; labels at most 20 characters; tab names at most 8). */
 export function quickItems(admin: boolean, settings: SiteSettings): Array<[string, string]> {
   const n = namesOf(settings);
-  const items: Array<[string, string]> = [n.mine, n.open, "我的時數", "最新公告", n.photos, "功能選單"].map((word) => [word, word]);
+  const items: Array<[string, string]> = [n.mine, n.open, "服務紀錄", "最新公告", n.photos, "功能選單"].map((word) => [word, word]);
   if (admin) items.splice(5, 0, ["待辦", "/待辦"]);
   return items;
 }
@@ -223,9 +225,9 @@ function kindNote(kind: string | undefined, flexible: boolean): string {
 }
 
 function shiftBox(shift: LineShift): Flex {
-  const time = hm(shift.startAt) + "–" + hm(shift.endAt) + kindNote(shift.taskKind, shift.flexible);
+  const time = clockRange(shift.startAt, shift.endAt) + kindNote(shift.taskKind, shift.flexible);
   const names = shift.registered.map((r) => r.name + (shift.flexible && r.startAt ? " " + hm(r.startAt) : "")).join("、");
-  const need = shift.remaining === null ? "不限人數" : shift.remaining > 0 ? "尚有 " + shift.remaining + " 位" : "已額滿";
+  const need = shift.remaining === null ? "不限人數" : shift.remaining > 0 ? "還有 " + shift.remaining + " 個名額" : "已額滿";
   const contents: Flex[] = [
     span(time + "　" + shift.taskTitle, { weight: "bold" }),
     span("已登記（" + shift.registered.length + "）：" + (names || "歡迎登記"), { color: "#444444" }),
@@ -274,7 +276,7 @@ export function weekMessage(shifts: LineShift[], fromMs: number, label: string, 
     perDay -= 1;
   }
   const missing = missingOf(shifts);
-  const alt = label + " " + range + "：" + shifts.length + " 個班次" + (missing ? "，尚有 " + missing + " 位名額" : "");
+  const alt = label + " " + range + "：" + shifts.length + " 個班次" + (missing ? "，還有 " + missing + " 個名額" : "");
   return flex(alt, contents);
 }
 
@@ -284,11 +286,12 @@ export function dayMessage(shifts: LineShift[], dayMs: number, label: string, se
   const link = button("到網站登記", site + "/#gaps", color);
   if (shifts.length === 0) return flex(label + " " + dayLabel(dayMs) + "：沒有安排任務", bubble(header(label, color, dayLabel(dayMs)), [span(label.slice(0, 2) + "沒有安排任務。")], link));
   const missing = missingOf(shifts);
-  const alt = label + " " + dayLabel(dayMs) + "：" + shifts.length + " 個班次" + (missing ? "，尚有 " + missing + " 位名額" : "");
+  const alt = label + " " + dayLabel(dayMs) + "：" + shifts.length + " 個班次" + (missing ? "，還有 " + missing + " 個名額" : "");
   return flex(alt, bubble(header(label, color, dayLabel(dayMs)), dayBody(shifts), link));
 }
 
 type ListShift = Pick<VolunteerShiftItem, "taskTitle" | "location" | "startAt" | "endAt" | "remaining" | "kind" | "signupState" | "myStatus" | "latestStartAt">
+  & { signupOpensAt?: unknown; status?: unknown }
   & { taskKind?: string };
 function timeRange(item: Pick<ListShift, "startAt" | "endAt" | "kind" | "taskKind">): string {
   return dateTime(iso(item.startAt)) + "–" + hm(iso(item.endAt)) + kindNote(item.taskKind, item.kind === "flexible");
@@ -298,18 +301,20 @@ function timeRange(item: Pick<ListShift, "startAt" | "endAt" | "kind" | "taskKin
  * are open for sign-up and still have places. */
 export function openShifts(items: ListShift[], nowMs: number): ListShift[] {
   const until = nowMs + LIST_DAYS * DAY_MS;
-  return items.filter((item) => item.signupState === "open" && item.remaining !== null && item.remaining > 0 && (Date.parse(iso(item.startAt)) || 0) < until);
+  // R55 (D-096): like 有名額 on the site, also shifts whose sign-up has not opened yet (labelled 「… 開始登記」)
+  return items.filter((item) => item.status !== "cancelled" && (Date.parse(iso(item.startAt)) || 0) < until &&
+    ((item.signupState === "open" && item.remaining !== null && item.remaining > 0) || (item.signupState === "not_yet" && item.remaining !== 0)));
 }
 export function openMessage(items: ListShift[], settings: SiteSettings, site: string): Flex {
   const color = colorOf(settings);
   const body = rows(items.slice(0, LIST_MAX).map((item) => stack([
-    span(timeRange(item), { weight: "bold" }), span(item.taskTitle), span("尚有 " + item.remaining + " 位", { color: AMBER, size: "xs" }),
+    span(timeRange(item), { weight: "bold" }), span(item.taskTitle), roomSpan(item),
     ...(item.location ? [note("地點：" + item.location)] : []),
   ])));
   if (items.length === 0) body.push(span("未來 " + LIST_DAYS + " 天的任務皆已額滿。"));
   if (items.length > LIST_MAX) body.push(note("還有 " + (items.length - LIST_MAX) + " 個，請點下方按鈕到網站看全部"));
   const missing = items.reduce((sum, item) => sum + (item.remaining ?? 0), 0);
-  const alt = items.length ? "有名額任務：未來 " + LIST_DAYS + " 天有 " + items.length + " 個班次，尚有 " + missing + " 位名額" : "有名額任務：未來 " + LIST_DAYS + " 天的任務皆已額滿";
+  const alt = items.length ? "有名額任務：未來 " + LIST_DAYS + " 天有 " + items.length + " 個班次，還有 " + missing + " 個名額" : "有名額任務：未來 " + LIST_DAYS + " 天的任務皆已額滿";
   return flex(alt, bubble(header("有名額任務", color, "未來 " + LIST_DAYS + " 天"), body, button("到網站登記", site + "/#gaps", color)));
 }
 
@@ -317,15 +322,22 @@ export function openMessage(items: ListShift[], settings: SiteSettings, site: st
  * this person has not signed up for or joined the waitlist of (full ones can still be waitlisted). */
 export function signupShifts(items: ListShift[], nowMs: number): ListShift[] {
   const until = nowMs + LIST_DAYS * DAY_MS;
-  return items.filter((item) => item.signupState === "open" && item.myStatus !== "active" && item.myStatus !== "waitlisted" && (Date.parse(iso(item.startAt)) || 0) < until);
+  // R55 (D-096): also shifts whose sign-up has not opened yet, as on the site
+  return items.filter((item) => (item.signupState === "open" || (item.signupState === "not_yet" && item.remaining !== 0)) && item.status !== "cancelled" &&
+    item.myStatus !== "active" && item.myStatus !== "waitlisted" && (Date.parse(iso(item.startAt)) || 0) < until);
+}
+/** R55 (D-096): the status line under a shift, in the site's words */
+function roomSpan(item: ListShift): Flex {
+  if (item.signupState === "not_yet" && typeof item.signupOpensAt === "string") return span(dateTime(item.signupOpensAt) + " 開始登記", { color: GREY, size: "xs" });
+  const room = item.remaining === null ? ["還有名額", GREEN] : item.remaining > 0 ? ["還有 " + item.remaining + " 個名額", GREEN] : ["已額滿，可加入候補", AMBER];
+  return span(room[0], { color: room[1], size: "xs" });
 }
 export function shiftsMessage(items: ListShift[], settings: SiteSettings, site: string, quick: Array<[string, string]>): Flex {
   const color = colorOf(settings);
   const title = namesOf(settings).open;
-  // R38: the same words as the site's chips (可登記, 尚有 N 位 (R45; was 還缺 N 人), 額滿・可候補)
+  // R38: the same words as the site's cards (R55, D-096: 還有 N 個名額, 已額滿，可加入候補, 「… 開始登記」)
   const body = rows(items.slice(0, LIST_MAX).map((item) => {
-    const room = item.remaining === null ? ["可登記", GREEN] : item.remaining > 0 ? ["可登記・尚有 " + item.remaining + " 位", GREEN] : ["額滿・可候補", AMBER];
-    return stack([span(timeRange(item), { weight: "bold" }), span(item.taskTitle), span(room[0], { color: room[1], size: "xs" }),
+    return stack([span(timeRange(item), { weight: "bold" }), span(item.taskTitle), roomSpan(item),
       ...(item.location ? [note("地點：" + item.location)] : [])]);
   }));
   if (items.length === 0) body.push(span("未來 " + LIST_DAYS + " 天沒有可以登記的班次。"));
@@ -342,10 +354,11 @@ export function myMessage(items: LineMyShift[], name: string, settings: SiteSett
   for (const item of items.slice(0, MAX_MY_SHIFTS)) {
     const start = item.myStartAt ?? item.startAt;
     const parts: Flex[] = [span(dateTime(start) + "–" + hm(item.endAt), { weight: "bold" }), span(item.taskTitle + kindNote(item.taskKind, false))];
-    parts.push(span(item.status === "active" ? "已登記" : "候補中", { color: item.status === "active" ? GREEN : AMBER, size: "xs" }));
+    parts.push(span(item.status === "active" ? "✓ 你已登記" : "候補中", { color: item.status === "active" ? GREEN : AMBER, size: "xs" }));
     if (item.status === "active") {
       const deadline = Date.parse(start) - CANCEL_HOURS * 3600_000;
-      parts.push(note(nowMs < deadline ? "可取消至 " + dateTime(new Date(deadline).toISOString()) : "開始前 24 小時內如需請假或取消，請聯絡管理員"));
+      // R55 (D-096): the site's words
+      parts.push(note(nowMs < deadline ? dateTime(new Date(deadline).toISOString()) + "後，不可自行取消" : "不可取消，如需請假，請聯繫廠內人員"));
     }
     if (item.location) parts.push(note("地點：" + item.location));
     body.push(stack(parts));
@@ -363,11 +376,11 @@ type Records = Awaited<ReturnType<typeof serviceRecords>>;
  * only, with a small line saying earlier years are on the site. */
 export function hoursMessage(records: Records, name: string, settings: SiteSettings, site: string, quick: Array<[string, string]>): Flex {
   const color = colorOf(settings);
-  // R41 (D-082): three lines — 值勤 (service hours), 增能課程 (training hours), 活動 (times)
+  // R41 (D-082): three lines — 執勤 (service hours), 增能課程 (training hours), 活動 (times)
   const t = records.totals ?? emptyTotals();
   const body: Flex[] = [stack([
     note(records.year + "年"),
-    span("值勤 " + t.dutyCount + " 次・服務時數 " + hoursText(t.dutyHours), { weight: "bold", size: "md" }),
+    span("執勤 " + t.dutyCount + " 次・服務時數 " + hoursText(t.dutyHours), { weight: "bold", size: "md" }),
     span("增能課程 " + t.trainingCount + " 次・" + hoursText(t.trainingHours), { weight: "bold" }),
     span("活動 " + t.eventCount + " 次", { weight: "bold" }),
   ])];
@@ -385,9 +398,9 @@ export function hoursMessage(records: Records, name: string, settings: SiteSetti
     body.push(note(records.year + "年還沒有服務紀錄。"));
   }
   body.push({ type: "text", text: "歷年紀錄請到網站查看", size: "xs", color: GREY, wrap: false });
-  const alt = "我的時數：" + records.year + "年值勤 " + t.dutyCount + " 次，" + hoursText(t.dutyHours) +
+  const alt = "服務紀錄：" + records.year + "年執勤 " + t.dutyCount + " 次，" + hoursText(t.dutyHours) +
     (t.trainingCount ? "；增能課程 " + t.trainingCount + " 次，" + hoursText(t.trainingHours) : "") + (t.eventCount ? "；活動 " + t.eventCount + " 次" : "");
-  return flex(alt, bubble(header("我的時數", color, text(name, 30)), body, button("到網站「" + namesOf(settings).mine + "」看服務紀錄", site + "/#mine", color)), quick);
+  return flex(alt, bubble(header("服務紀錄", color, text(name, 30)), body, button("到網站「" + namesOf(settings).mine + "」看服務紀錄", site + "/#mine", color)), quick);
 }
 
 type NewsItem = { title: string; text: string; pinned: boolean; publishedAt: string | null };
@@ -424,18 +437,18 @@ export function helpMessage(settings: SiteSettings, site: string, admin = false)
     span("點下方按鈕，或直接傳下面的文字："),
     line(n.mine, "接下來登記和候補的班次、可取消期限"),
     line(n.open, "未來 " + LIST_DAYS + " 天還能登記或候補的班次"),
-    line("我的時數", "今年的出席次數、服務時數與最近紀錄"),
+    line("服務紀錄", "今年的出席次數、服務時數與最近紀錄"),
     line("最新公告", "置頂公告與最新公告"),
     line(n.photos, "檔名識別碼與上傳頁面"),
   ];
   if (admin) {
     body.push({ type: "separator" }, note("管理員（只在私訊回覆）"),
-      line("/待辦", "待審核、待確認出勤、候補等待處理的數量"),
+      line("/待辦", "待審核、待確認出席、候補等待處理的數量"),
       line("/查志工 姓名或編號", "某位志工的排班與累計時數"),
       line(GROUP_WORDS, "全隊的任務（和群組指令相同，可先在私訊看卡片）"));
   }
   body.push(note("登記、取消與上傳照片請到網站操作。"));
-  return flex("功能選單：" + [n.mine, n.open, "我的時數", "最新公告", n.photos].join("、"), bubble(header(unitName(settings), color, "功能選單"), body, button("開啟網站", site + "/", color)), quickItems(admin, settings));
+  return flex("功能選單：" + [n.mine, n.open, "服務紀錄", "最新公告", n.photos].join("、"), bubble(header(unitName(settings), color, "功能選單"), body, button("開啟網站", site + "/", color)), quickItems(admin, settings));
 }
 
 /** R46 (D-087): the group commands as shown on the cards and in 系統設定 */
@@ -446,12 +459,12 @@ export function groupHelpMessage(settings: SiteSettings): Flex {
   const color = colorOf(settings);
   const line = (cmd: string, what: string) => stack([span(cmd, { weight: "bold" }), note(what)]);
   return flex("群組指令：" + GROUP_WORDS, bubble(header("群組指令", color, "管理員在這個群組輸入"), [
-    line("/今日任務（/today）", "今天的任務、地點與值勤人員"),
-    line("/明日任務（/tomorrow）", "明天的任務與值勤人員"),
+    line("/今日任務（/today）", "今天的任務、地點與執勤人員"),
+    line("/明日任務（/tomorrow）", "明天的任務與執勤人員"),
     line("/本週任務（/week）", "今天到本週日的任務"),
     line("/下週任務（/nextWeek）", "下週一到週日的任務與名額"),
     line("/未來5天任務（/next5）", "從今天起 5 天的任務；天數可改 1～" + NEXT_DAYS_MAX + "，例如 /未來3天"),
-    line("/有名額任務（/open）", "未來 " + LIST_DAYS + " 天尚有名額的任務"),
+    line("/有名額任務（/open）", "未來 " + LIST_DAYS + " 天還有名額的任務"),
     note("「週」「周」都可以；舊的指令（例如 /今日班表、/有名額班次）也照樣可用。"),
     note("只有管理員輸入才會回覆。/待辦、/查志工 請私訊機器人使用。"),
   ]));
@@ -460,7 +473,7 @@ export function groupHelpMessage(settings: SiteSettings): Flex {
 /** R46: /未來N天任務 with N outside 1～NEXT_DAYS_MAX */
 export function nextDaysLimitMessage(settings: SiteSettings, quick?: Array<[string, string]>): Flex {
   return noticeMessage("未來幾天的任務", "一次最多查 " + NEXT_DAYS_MAX + " 天，請輸入 1～" + NEXT_DAYS_MAX + " 天，例如 /未來5天任務。" +
-    "要看更久以後，可以輸入 /有名額任務（未來 " + LIST_DAYS + " 天尚有名額的任務）或到網站查看。", settings, quick);
+    "要看更久以後，可以輸入 /有名額任務（未來 " + LIST_DAYS + " 天還有名額的任務）或到網站查看。", settings, quick);
 }
 
 /** Answer to anyone who is not an active volunteer or admin of this unit. R45 (D-086): a welcome, not a refusal. */
@@ -496,7 +509,7 @@ export function todoMessage(todo: Todo, settings: SiteSettings, site: string, qu
   } as Flex);
   const body: Flex[] = [
     item("待審核加入申請", todo.pendingApplications, "筆"),
-    item("待確認出勤", todo.pendingAttendance, "人次"),
+    item("待確認出席", todo.pendingAttendance, "人次"),
     item("有候補的班次", todo.waitlistShifts, "個"),
   ];
   if (todo.waitlistWithRoom) body.push(note("其中 " + todo.waitlistWithRoom + " 個已有空位，可以遞補候補的人。"));
@@ -514,7 +527,7 @@ export function todoMessage(todo: Todo, settings: SiteSettings, site: string, qu
     if (b?.attention) links.push([n.reports, site + "/#reports"]);
   }
   const total = todo.pendingApplications + todo.pendingAttendance + todo.waitlistShifts + (todo.newIssues ?? 0);
-  const alt = "待辦：申請 " + todo.pendingApplications + "、待確認出勤 " + todo.pendingAttendance + "、候補班次 " + todo.waitlistShifts +
+  const alt = "待辦：申請 " + todo.pendingApplications + "、待確認出席 " + todo.pendingAttendance + "、候補班次 " + todo.waitlistShifts +
     (todo.newIssues !== undefined ? "、問題回報 " + todo.newIssues : "");
   return flex(alt, bubble(header("待辦", color, total ? "有 " + total + " 項待處理" : "目前沒有待處理事項"), body, buttons(color, links)), quick);
 }
@@ -558,7 +571,7 @@ export function lookupMessage(query: string, found: Person[], detail: Detail | n
   }
   if (upcoming.length === 0) body.push(span("沒有登記的班次。"));
   if (detail.upcoming.length > LOOKUP_MAX) body.push(note("還有 " + (detail.upcoming.length - LOOKUP_MAX) + " 個，請到「" + rosterName + "」查看"));
-  const alt = "查志工：" + (person.realName || person.code) + "，" + detail.year + "年值勤 " + detail.yearPresentCount + " 次，接下來 " + detail.upcoming.length + " 個班次";
+  const alt = "查志工：" + (person.realName || person.code) + "，" + detail.year + "年執勤 " + detail.yearPresentCount + " 次，接下來 " + detail.upcoming.length + " 個班次";
   return flex(alt, bubble(header(person.realName || "（未填姓名）", color, "查志工"), body, roster), quick);
 }
 
@@ -675,7 +688,7 @@ export function scheduleRange(cmd: "today" | "tomorrow" | "thisWeek" | "nextWeek
       empty: "本週接下來沒有安排任務。可以輸入 /下週任務 或 /未來5天任務 看接下來的安排。" };
     case "nextWeek": return { from: weekStart(nowMs, 1), to: weekStart(nowMs, 2), label: "下週任務", empty: "下週沒有安排任務。" };
     case "nextDays": return { from: dayStart(nowMs, 0), to: dayStart(nowMs, days), label: "未來" + days + "天任務",
-      empty: "未來 " + days + " 天沒有安排任務。可以輸入 /有名額任務 看未來 " + LIST_DAYS + " 天尚有名額的任務。" };
+      empty: "未來 " + days + " 天沒有安排任務。可以輸入 /有名額任務 看未來 " + LIST_DAYS + " 天還有名額的任務。" };
   }
 }
 

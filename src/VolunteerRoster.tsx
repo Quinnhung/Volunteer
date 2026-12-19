@@ -170,11 +170,11 @@ export default function VolunteerRoster({ csrfToken, onChanged }: { csrfToken: s
         <p className="empty">{active === "pending" && !keyword ? "目前沒有待審核的申請" : "沒有符合的資料"}</p>
       ) : (
         <>
-        {year ? <p className="hint roster-year">時數與次數只算 {year} 年（值勤出席次數與歷年紀錄請按「排班」）。</p> : null}
+        {year ? <p className="hint roster-year">時數與次數只算 {year} 年（執勤出席次數與歷年紀錄請按「排班」）。</p> : null}
         <div className="table-wrap roster-wrap">
           <table className="data-table roster-table">
             <thead>
-              <tr><th>姓名</th><th>志工編號</th><th>LINE 名稱</th><th>狀態</th><th>最近登入</th><th className="num">值勤時數</th><th className="num">訓練時數</th><th className="num">活動次數</th><th>操作</th></tr>
+              <tr><th>姓名</th><th>志工編號</th><th>LINE 名稱</th><th>狀態</th><th>最近登入</th><th className="num">執勤時數</th><th className="num">訓練時數</th><th className="num">活動次數</th><th>操作</th></tr>
             </thead>
             <tbody>
               {shown.map(row => {
@@ -205,7 +205,7 @@ export default function VolunteerRoster({ csrfToken, onChanged }: { csrfToken: s
                       {a?.status === "rejected" && a.reviewNote ? <span className="hint">備註：{a.reviewNote}</span> : null}
                     </td>
                     <td data-label="最近登入"><span className="cell-fixed">{m ? day(m.lastLoginAt) : "—"}</span></td>
-                    <td className="num" data-label="值勤時數"><span className="cell-fixed">{m ? m.serviceHours : "—"}</span></td>
+                    <td className="num" data-label="執勤時數"><span className="cell-fixed">{m ? m.serviceHours : "—"}</span></td>
                     <td className="num" data-label="訓練時數"><span className="cell-fixed">{m ? m.trainingHours ?? 0 : "—"}</span></td>
                     <td className="num" data-label="活動次數"><span className="cell-fixed">{m ? m.eventCount ?? 0 : "—"}</span></td>
                     <td className="cell-actions">

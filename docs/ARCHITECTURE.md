@@ -47,15 +47,15 @@ Cloudflare Worker  volunteer-flow-sync
 | `access.ts` | 取得登入者角色、Origin／CSRF 檢查、共用 auditLogs 寫入 |
 | `applications.ts` | 志工申請與審核 |
 | `admins.ts` | 管理員指定、停用、職稱 |
-| `roster.ts` | 志工名冊、志工編號、註銷志工資格；出席／時數只算今年（R40，`taipeiYearRange`）；R41 依任務類型分開（值勤、增能課程、活動），暫存在 KV `roster-totals:v2`；R43 只查登記的 `presentYear`＝今年，R43 之前的出席由 `stampPresentYears` 補上（`system/rosterIndex`，D-084） |
-| `scheduling.ts` | 任務、班次、彈性時段、登記、候補、遞補、代排、出勤、封存；服務紀錄分今年與還沒封存的年份、歷年服務紀錄（serviceHistory）的讀取（R40） |
+| `roster.ts` | 志工名冊、志工編號、註銷志工資格；出席／時數只算今年（R40，`taipeiYearRange`）；R41 依任務類型分開（執勤、增能課程、活動），暫存在 KV `roster-totals:v2`；R43 只查登記的 `presentYear`＝今年，R43 之前的出席由 `stampPresentYears` 補上（`system/rosterIndex`，D-084） |
+| `scheduling.ts` | 任務、班次、彈性時段、登記、候補、遞補、代排、出席、封存；服務紀錄分今年與還沒封存的年份、歷年服務紀錄（serviceHistory）的讀取（R40） |
 | `announcements.ts`、`html.ts` | 公告與 HTML 白名單清理；首頁公開公告與登入後的公告清單（R46）都存在 Workers KV，管理員修改時重建（先讀所有已發布公告的少數欄位，選出置頂與最新的，再讀那幾則全文） |
 | `issues.ts` | 問題回報與次數限制 |
 | `rateLimit.ts` | 不用登入的入口（問題回報、檢查邀請連結）在記憶體的大約次數限制（R36，D-077） |
 | `drive.ts`、`photos.ts` | 雲端硬碟連線、照片上傳（先建日期資料夾）、清單（日期摘要＋點開才讀那一天，R35）、誤傳刪除；R46 起讀雲端硬碟空間（`driveSpace`，about.get，`drive.file` 權限即可） |
 | `sheets.ts` | 資料報表試算表同步（R37 起分批：start、step）、試算表共用的建立分頁／寫表頭／附加列 |
 | `watermark.ts` | 照片加浮水印（R50，D-092）：呼叫超級管理員帳號的 Apps Script 網頁應用程式（`GAS_WATERMARK_URL`＋`GAS_WATERMARK_WEBHOOK_TOKEN`）列出日期資料夾、處理一個資料夾或巡檢新照片；檢查回應、寫操作紀錄。Apps Script 程式本身在 repo 的 `gas/`（網站不執行） |
-| `dutyRecord.ts` | 志工月／年執勤紀錄表（R47，D-089）：分批讀值勤出席（start、step），算好每格的時數、人次與交通誤餐費，每一份表一個試算表（重畫「執勤紀錄表」分頁、版面與框線） |
+| `dutyRecord.ts` | 志工月／年執勤紀錄表（R47，D-089）：分批讀執勤出席（start、step），算好每格的時數、人次與交通誤餐費，每一份表一個試算表（重畫「執勤紀錄表」分頁、版面與框線） |
 | `line-bot.ts` | LINE 機器人 webhook、指令解析（中文與英文別名；R38 起改過的分頁名稱也可以）、群組綁定、Flex Message 卡片（R38 起標題與按鈕用網站設定的功能表名稱，`tabNameIn`）、管理員 /待辦 與 /查志工、超級管理員狀態面板（R26、R28）；R46 起群組指令用「任務」、「周」視同「週」、`/未來N天任務`（`scheduleRange`），群組裡不是指令的訊息在連線 Firestore 之前就略過；查詢沿用 `scheduling.ts`、`announcements.ts`、`backup.ts` 的同一套計算 |
 | `backup.ts` | 系統紀錄試算表、JSON 備份（手動與每週排程；R24，R37 起全部分批） |
 | `restore.ts` | 從備份補回資料（R44，D-085）：`POST /api/admin/restore/batch`（超級管理員）收一批文件，檢查類別、ID 與 Firestore 值，批次讀取後比對（相同／不同／缺少），補回模式只寫缺少的（exists:false），順帶刪除 `photoStats/summary`、必要時 `system/rosterIndex`，清 KV 暫存，寫操作紀錄 |
@@ -77,12 +77,12 @@ Cloudflare Worker  volunteer-flow-sync
 - **讀取量**（R36，D-077）：我的班表先讀還沒結束的班次，再只讀自己在這些班次的登記；任務管理預設不讀已封存任務；志工名冊的出席／時數暫存在 KV 10 分鐘；Firestore 每日額度用完時 `index.ts` 把該請求的 5xx 改成 503 `DB_QUOTA_EXCEEDED`（`firestore.ts` 記錄 429／RESOURCE_EXHAUSTED 的次數，請求前後比較）。
 - **分批工作**（R37，D-078）：網頁呼叫 `…/start` 取得工作代號，再一直呼叫 `…/step`（`src/steps.ts`：遇到 `BUSY_TRY_AGAIN`、`BACKUP_TEMP_MISSING`、`ARCHIVE_TEMP_MISSING` 稍等再問，最多 3 次）直到回答 done。每一步讀 `batchJobs` 的進度、用 `runQueryPage`（欄位＋`__name__` 排序與游標）讀一頁、寫出結果，再以 updateTime 為前置條件存回進度；同時送出的另一步回 409。
 - **報表**：管理員按同步，Worker 分批讀取（60 個班次與它們的登記、500 筆照片上傳），用同一個 Drive 授權附加到「報表」資料夾裡的試算表（`values.append`），最後寫志工名冊與服務時數。
-- **志工執勤紀錄表**（R47）：管理員選期間與選項，Worker 每一步讀 60 個值勤班次與它們標「出席」的登記，存在 `batchJobs/dutyRecord`；讀完後算好整張表（不用公式），一次 `batchUpdate` 在該表的試算表新增「執勤紀錄表」分頁、刪掉舊的、寫入數值與格式（字型 Noto Sans TC、合併儲存格、框線、凍結前 3 列）。一份表一個檔案，檔案編號記在 `systemIntegrations/dutyRecordFiles`。
+- **志工執勤紀錄表**（R47）：管理員選期間與選項，Worker 每一步讀 60 個執勤班次與它們標「出席」的登記，存在 `batchJobs/dutyRecord`；讀完後算好整張表（不用公式），一次 `batchUpdate` 在該表的試算表新增「執勤紀錄表」分頁、刪掉舊的、寫入數值與格式（字型 Noto Sans TC、合併儲存格、框線、凍結前 3 列）。一份表一個檔案，檔案編號記在 `systemIntegrations/dutyRecordFiles`。
 - **備份**（R24，R37 分批）：每一步讀最多 2 頁（500 筆一頁），把檔案中間那一段文字存在 KV（2 小時）；最後一步依序接起來（不解析）上傳成一個 JSON 檔到「系統紀錄與備份」資料夾。自動備份由 Cloudflare 每週日 03:00～03:58（台灣時間）每 2 分鐘呼叫 `scheduled`（`runAutoBackupStep`）一次，每次一步；手動備份由網頁呼叫 step 與 finish。系統紀錄試算表同樣分批附加。雲端硬碟主資料夾底下有「照片」「報表」「系統紀錄與備份」三個子資料夾（D-063），R40 起第一次年度封存時再建「年度封存」。
 - **從備份補回**（R44，D-085）：網頁（`src/RestorePanel.tsx`、`src/restore.ts`）在瀏覽器讀取超級管理員選的備份檔（檢查格式、版本、最後的筆數），每類資料分批（200 筆或 400 KB）送到 `restore.ts`；先「檢查」（不寫入）再「補回」勾選的類別。伺服器不存檔案、不經過 KV，請求內容上限 2 MiB（`body.ts`）。
 - **年度封存**（R40，D-081）：第一段每一步讀那一年的一部分（班次依 startAt 範圍每頁 300 筆、任務批次讀取、跨年檢查用 taskId IN、登記用 shiftId IN、照片上傳依 date 範圍、操作紀錄依 createdAt 範圍），原始文件存成 KV 片段（8 小時），出席明細與待處理清單存在工作進度裡；有待處理事項就停下。之後一步把片段接成 JSON 上傳、一步建立試算表、一步寫服務紀錄與志工時數。確認後：先寫 `archiveYears/{年}`，每步 100 位志工合併到 `serviceHistory/{sub}`（同一年整年取代），再依登記、照片上傳、照片摘要、操作紀錄、班次、任務的順序每步刪除最多 450 筆，最後刪除 `photoStats/summary` 讓照片摘要重建。第二段不會過期，額度用完隔天繼續。
 - **同時修改的保護**（R42，D-083）：先檢查別的文件再寫入的地方，先讀一份「版本」文件，寫入時一起寫它並以讀取時的更新時間為前置條件（或在交易裡比對），不同就整個重讀重做（最多 3 次）：志工編號用 `system/volunteerCodeLock`（`roster.ts`）；新增班次、彈性時段與改開始時間用任務文件的 `shiftsChangedAt`（`scheduling.ts` 的 TaskGuard、runAgainIfStale）；管理員改彈性時段的時間時用時段文件本身（所有登記操作都寫時段）。
-- **出席年度**（R43，D-084）：標出席時在同一個交易寫登記的 `presentYear`（班次開始的台灣年度）與 `presentKind`（任務類型），並寫班次的 updatedAt；補登同樣寫入；班次改到別的年度時先讀班次、再讀出席登記，交易裡班次沒被改過才一起改登記的年度（標出勤會寫班次，所以同時發生時會重讀）。志工名冊只查今年的出席，再確認「正式登記且出席」才計入。
+- **出席年度**（R43，D-084）：標出席時在同一個交易寫登記的 `presentYear`（班次開始的台灣年度）與 `presentKind`（任務類型），並寫班次的 updatedAt；補登同樣寫入；班次改到別的年度時先讀班次、再讀出席登記，交易裡班次沒被改過才一起改登記的年度（標出席會寫班次，所以同時發生時會重讀）。志工名冊只查今年的出席，再確認「正式登記且出席」才計入。
 
 ## 5. 限制與設計考量
 
@@ -93,11 +93,11 @@ Cloudflare Worker  volunteer-flow-sync
 
 細節見 [DATA_MODEL](DATA_MODEL.md)、[SECURITY](SECURITY.md)；後台設定與變數見 [OPERATIONS](OPERATIONS.md)。
 
-任務管理最上方的「待處理」區塊是 `src/TaskAttention.tsx`，資料來自任務列表 API 回應的 attention 欄位（`worker/scheduling.ts` 的 attentionOf，與任務列表同一次讀取），選單的待確認出勤數也用同一份網頁暫存資料（R30，D-071）。R43 起標出勤後只重讀那一班的名單，再由 `src/attendanceUpdate.ts` 改網頁暫存的任務清單、待處理與任務的班次清單（`dataCache.ts` 的 updateData，保留資料的時間不變）；需要伺服器組新的一列時才重讀整份清單（D-084）。
+任務管理最上方的「待處理」區塊是 `src/TaskAttention.tsx`，資料來自任務列表 API 回應的 attention 欄位（`worker/scheduling.ts` 的 attentionOf，與任務列表同一次讀取），選單的待確認出席數也用同一份網頁暫存資料（R30，D-071）。R43 起標出席後只重讀那一班的名單，再由 `src/attendanceUpdate.ts` 改網頁暫存的任務清單、待處理與任務的班次清單（`dataCache.ts` 的 updateData，保留資料的時間不變）；需要伺服器組新的一列時才重讀整份清單（D-084）。
 
 網站設定的欄位、字數上限、預設值與配色清單在 `src/siteConfig.ts`，網頁與 Worker 共用；網頁目前使用的設定在 `src/siteState.ts`（R22，D-058）。
 
-任務類型（R41，D-082）在 `src/taskKinds.ts`，網頁與 Worker 共用：四種類型與中文名稱、`kindOf`（沒有或不認得的值視為固定班次）、依類型加總出席（`addPresent`：值勤次數與服務時數、增能課程次數與訓練時數、活動次數）與一行文字（`totalsLine`）。出勤 API 標出席時在同一個交易讀任務，活動的時數存 null；我的班表、名冊、LINE、報表同步與年度封存都用同一套加總。
+任務類型（R41，D-082）在 `src/taskKinds.ts`，網頁與 Worker 共用：四種類型與中文名稱、`kindOf`（沒有或不認得的值視為固定班次）、依類型加總出席（`addPresent`：執勤次數與服務時數、增能課程次數與訓練時數、活動次數）與一行文字（`totalsLine`）。出席 API 標出席時在同一個交易讀任務，活動的時數存 null；我的班表、名冊、LINE、報表同步與年度封存都用同一套加總。
 
 上傳照片的縮圖（R48，D-090）在 `src/thumbs.ts`，只在瀏覽器：選好檔案後一次一張用 `createImageBitmap` 解碼（解碼前讀 JPEG／PNG 檔頭，超過 5,000 萬畫素不做；瀏覽器沒有轉正時依 EXIF 方向在 canvas 轉正），畫成長邊 240 與 800 像素的 JPEG `data:` 文字；上傳完成後以上傳紀錄編號存進 IndexedDB `vfs-thumbs`（7 天、300 張）。`src/UploadList.tsx` 的「我上傳的檔案」以本人清單的編號讀出，格狀顯示並有放大畫面。R49（D-091）起「我上傳的檔案」只列 7 天內上傳的（`GET /api/photos/mine` 依 `photoUserDays.lastUploadAt` 選日期、連同檔案回傳）；小縮圖另由 `createThumbSync` 分批送到 `POST /api/photos/mine/thumbs`，存 Workers KV `thumbs:v1:{雜湊}:{日期}` 7 天，別台裝置缺縮圖時讀 `GET /api/photos/mine/thumbs?date=` 並存回自己的 IndexedDB；放大畫面缺放大圖時讀 `GET /api/photos/files/{id}/preview`（Worker 以 Drive 的 `thumbnailLink` 取 `=s800` 圖片後回傳，網頁轉成 `data:`）。三層的讀圖順序見下面「照片縮圖的三層快取」。
 

@@ -256,12 +256,13 @@ check("任務清單 -> the list card titled 任務清單 (未來 14 天可登記
   T(r).includes("未來 14 天可登記或候補") && T(r).includes("淨灘") && T(r).includes(ORIGIN + "/#gaps"), T(r).slice(0, 800));
 check("the old word 可登記班次 (an existing rich menu), /任務清單 and /shifts give the same card", (await sayAll(user(LVOL), ["可登記班次", "/可登記班次", "/任務清單", "/SHIFTS"]))
   .every(x => head(x) === "任務清單"));
-check("list card uses the site's chip words: 可登記・尚有 N 位, 額滿・可候補 (not 剩 N 位)", T(r).includes("可登記・尚有 2 位") && T(r).includes("額滿・可候補") && !T(r).includes("剩 "));
-check("quick replies: 我的班表, 任務清單, 我的時數, 最新公告, 上傳照片, 功能選單", JSON.stringify(quickWords(r)) === JSON.stringify(["我的班表", "任務清單", "我的時數", "最新公告", "上傳照片", "功能選單"]), quickWords(r));
+// R55 (D-096): the site's words 還有 N 個名額, 已額滿，可加入候補
+check("list card uses the site's words: 還有 N 個名額, 已額滿，可加入候補 (not 剩 N 位)", T(r).includes("還有 2 個名額") && T(r).includes("已額滿，可加入候補") && !T(r).includes("剩 "));
+check("quick replies: 我的班表, 任務清單, 服務紀錄 (R55), 最新公告, 上傳照片, 功能選單", JSON.stringify(quickWords(r)) === JSON.stringify(["我的班表", "任務清單", "服務紀錄", "最新公告", "上傳照片", "功能選單"]), quickWords(r));
 r = keep(await say(user(LVOL), "說明"));
-check("功能選單 lists 任務清單, not 可登記班次", T(r).includes("任務清單") && !T(r).includes("可登記班次") && r.altText === "功能選單：我的班表、任務清單、我的時數、最新公告、上傳照片");
+check("功能選單 lists 任務清單, not 可登記班次", T(r).includes("任務清單") && !T(r).includes("可登記班次") && r.altText === "功能選單：我的班表、任務清單、服務紀錄、最新公告、上傳照片");
 r = keep(await say(user(LVOL), "我的班表"));
-check("我的班表: 可取消至 (as on the site), buttons 到網站「我的班表」 and 找有名額的班次", T(r).includes("可取消至") && !T(r).includes("可取消到") &&
+check("我的班表: …後，不可自行取消 (as on the site, R55), buttons 到網站「我的班表」 and 找有名額的班次", T(r).includes("後，不可自行取消") && !T(r).includes("可取消到") &&
   JSON.stringify(footer(r)) === JSON.stringify([["到網站「我的班表」", ORIGIN + "/#mine"], ["找有名額的班次", ORIGIN + "/#gaps"]]), footer(r));
 r = keep(await say(user(LVOL), "我的時數"));
 // R40: 我的時數 lists this year's shifts only; the absent one is 2 days ago, so on 1 January it belongs to last year
@@ -289,20 +290,20 @@ set("system/siteSettings", { orgName: "新店廠志工隊", theme: "harbor", tab
 clearSiteCache();
 r = keep(await say(user(LVOL), "找班次"));
 check("renamed 任務清單 -> 找班次: the new name is a command, and the card, alt text and quick replies use it", head(r) === "找班次" && r.altText.startsWith("找班次：") &&
-  JSON.stringify(quickWords(r)) === JSON.stringify(["我的排班", "找班次", "我的時數", "最新公告", "照片上傳", "功能選單"]), { head: head(r), q: quickWords(r) });
+  JSON.stringify(quickWords(r)) === JSON.stringify(["我的排班", "找班次", "服務紀錄", "最新公告", "照片上傳", "功能選單"]), { head: head(r), q: quickWords(r) });
 check("after renaming, the default names and 可登記班次 still work (rich menu), and /找班次", (await sayAll(user(LVOL), ["任務清單", "可登記班次", "/找班次", "我的班表", "上傳照片"]))
   .map(head).join() === "找班次,找班次,找班次,我的排班,照片上傳");
 const quickTaps = await sayAll(user(LVOL), quickWords(r));
-check("every quick-reply button is understood (none falls back to the menu, except 功能選單 itself)", quickTaps.map(head).join() === "我的排班,找班次,我的時數,最新公告,照片上傳,新店廠志工隊",
+check("every quick-reply button is understood (none falls back to the menu, except 功能選單 itself)", quickTaps.map(head).join() === "我的排班,找班次,服務紀錄,最新公告,照片上傳,新店廠志工隊",
   quickTaps.map(head));
 r = keep(await say(user(LVOL), "我的排班"));
 check("renamed 我的班表: title and button 到網站「我的排班」", head(r) === "我的排班" && footer(r)[0][0] === "到網站「我的排班」" && r.altText.startsWith("我的排班："));
 r = keep(await say(user(LVOL), "/hours"));
-check("我的時數 keeps its name; its button follows 我的排班", head(r) === "我的時數" && footer(r)[0][0] === "到網站「我的排班」看服務紀錄");
+check("服務紀錄 (R55; /hours still works) keeps its name; its button follows 我的排班", head(r) === "服務紀錄" && footer(r)[0][0] === "到網站「我的排班」看服務紀錄");
 r = keep(await say(user(LVOL), "照片上傳"));
 check("renamed 上傳照片: title and button 到網站「照片上傳」", head(r) === "照片上傳" && footer(r)[0][0] === "到網站「照片上傳」");
 r = keep(await say(user(LVOL), "說明"));
-check("功能選單 lists the renamed tabs", r.altText === "功能選單：我的排班、找班次、我的時數、最新公告、照片上傳" && T(r).includes("找班次") && !T(r).includes("任務清單"));
+check("功能選單 lists the renamed tabs", r.altText === "功能選單：我的排班、找班次、服務紀錄、最新公告、照片上傳" && T(r).includes("找班次") && !T(r).includes("任務清單"));
 set("system/backupStatus", { autoAt: new Date(NOW - DAY), autoOk: false, autoError: "X", autoSuccessAt: new Date(NOW - 9 * DAY) });
 r = keep(await say(user(LSUPER), "/待辦"));
 check("/待辦 buttons and the backup note use the renamed tabs", JSON.stringify(footer(r).map((b: any) => b[0])) === JSON.stringify(["活動管理", "隊員名冊", "後台設定", "報表中心"]) &&

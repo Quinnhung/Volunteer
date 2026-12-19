@@ -433,7 +433,7 @@ export default function PhotoUpload({ csrfToken, isAdmin }: { csrfToken: string;
       {/* R29: drag and drop on computers (no words about it, the button is the way most people pick files) */}
       <article className={"simple-card" + (dragOver ? " simple-card-drop" : "")} onDragOver={dropEnabled ? onDragOver : undefined}
         onDragLeave={dropEnabled ? () => setDragOver(false) : undefined} onDrop={dropEnabled ? onDrop : undefined}>
-        {driveOff ? <p className="simple-stop">目前無法上傳，請聯絡管理員</p> : null}
+        {driveOff ? <p className="simple-stop">目前無法上傳，請聯繫廠內人員</p> : null}
         <label className="simple-select simple-date">活動日期<input className="input" type="date" value={photoDate} onChange={event => setPhotoDate(event.target.value)} /></label>
         {inLineApp() ? (
           <p className="simple-line-hint">在 LINE 裡上傳常會失敗，建議<a href={externalBrowserUrl()}>改用瀏覽器開啟</a></p>

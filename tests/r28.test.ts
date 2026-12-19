@@ -258,7 +258,7 @@ check("/明日班表 (old word) same card", m?.altText.startsWith("明日任務"
 m = keep(await say(group(GROUP, LADMIN), "/缺額班次"));
 const openText = T(m);
 // R45 (D-086): the card is titled 有名額班次 and says 尚有 N 位; the old command /缺額班次 still answers
-check("/缺額班次 (old word) -> shifts with places in the next 14 days, with how many", m?.altText.startsWith("有名額任務") && openText.includes("尚有 2 位") && openText.includes("環境教育") && openText.includes("尚有 3 位") &&
+check("/缺額班次 (old word) -> shifts with places in the next 14 days, with how many", m?.altText.startsWith("有名額任務") && openText.includes("還有 2 個名額") /* R55 */ && openText.includes("環境教育") && openText.includes("還有 3 個名額") &&
   openText.includes("導覽") && openText.includes(ORIGIN + "/#gaps"), openText.slice(0, 1500));
 check("/缺額班次 leaves out full, draft, closed, beyond-14-day and started shifts", !openText.includes("交通指揮") && !openText.includes("草稿任務") && !openText.includes("截止任務") && !openText.includes("遠期任務"));
 m = keep(await say(group(GROUP, LADMIN), "/open"));
@@ -278,11 +278,11 @@ m = keep(await say(user(LVOL), "可登記班次"));
 const shiftText = T(m);
 // R38: the card is now titled 任務清單 (the old word still works) and uses the site's chip words
 check("可登記班次 -> open shifts in 14 days the person has not signed up for, waitlist option, button to #gaps (R34)", m?.altText.startsWith("任務清單") &&
-  shiftText.includes("淨灘") && shiftText.includes("可登記・尚有 2 位") && shiftText.includes("交通指揮") && shiftText.includes("額滿・可候補") && shiftText.includes(ORIGIN + "/#gaps"), shiftText.slice(0, 1500));
+  shiftText.includes("淨灘") && shiftText.includes("還有 2 個名額") && shiftText.includes("交通指揮") && shiftText.includes("已額滿，可加入候補") /* R55 */ && shiftText.includes(ORIGIN + "/#gaps"), shiftText.slice(0, 1500));
 check("可登記班次 leaves out own sign-ups, draft, closed and beyond 14 days", !shiftText.includes("環境教育") && !shiftText.includes("草稿任務") && !shiftText.includes("截止任務") && !shiftText.includes("遠期任務"));
 check("/SHIFTS alias", (await say(user(LVOL), "/SHIFTS"))?.altText.startsWith("任務清單"));
 m = keep(await say(user(LVOL), "我的班表"));
-check("我的班表: cancel deadline shown, or 'contact an admin' within 24 h (R45); buttons to #mine and #gaps (R34)", T(m).includes("開始前 24 小時內如需請假或取消，請聯絡管理員") && T(m).includes("可取消至") &&
+check("我的班表: cancel deadline shown, or 'ask the staff' within 24 h (R55); buttons to #mine and #gaps (R34)", T(m).includes("不可取消，如需請假，請聯繫廠內人員") && T(m).includes("後，不可自行取消") &&
   T(m).includes(ORIGIN + "/#mine") && T(m).includes(ORIGIN + "/#gaps") && m.quickReply.items[0].action.text === "我的班表", T(m).slice(0, 1500));
 check("/my alias; volunteer quick replies have no admin items", (await say(user(LVOL), "/my"))?.altText.startsWith("我的班表") && !T(last().messages[0].quickReply).includes("待辦") &&
   T(last().messages[0].quickReply).includes("任務清單") && T(last().messages[0].quickReply).includes("上傳照片"));
@@ -295,12 +295,12 @@ const MINE = [[NOW - 10 * DAY, 3], [NOW - 5 * DAY, 2.5]].filter(([at]) => YEAR_O
 const MINE_COUNT = MINE.length, MINE_HOURS = MINE.reduce((t, [, h]) => t + h, 0);
 const hoursWord = (h: number) => h + " 小時";
 check("我的時數: this year's totals as in 服務紀錄 (2 times, 5.5 hours), recent list with 待確認 and 未出席 (R45: the site's word); R40: note about earlier years",
-  // R41 (D-082): three lines (值勤, 增能課程, 活動)
-  m?.altText === "我的時數：" + THIS_YEAR + "年值勤 " + MINE_COUNT + " 次，" + hoursWord(MINE_HOURS) && T(m).includes(THIS_YEAR + "年") &&
-  T(m).includes("值勤 " + MINE_COUNT + " 次・服務時數 " + hoursWord(MINE_HOURS)) && T(m).includes("增能課程 0 次") && T(m).includes("活動 0 次") && (YEAR_OF(NOW - 3 * DAY) !== THIS_YEAR || T(m).includes("待確認")) &&
+  // R41 (D-082): three lines (執勤, 增能課程, 活動)
+  m?.altText === "服務紀錄：" + THIS_YEAR /* R55: shown as 服務紀錄 */ + "年執勤 " + MINE_COUNT + " 次，" + hoursWord(MINE_HOURS) && T(m).includes(THIS_YEAR + "年") &&
+  T(m).includes("執勤 " + MINE_COUNT + " 次・服務時數 " + hoursWord(MINE_HOURS)) && T(m).includes("增能課程 0 次") && T(m).includes("活動 0 次") && (YEAR_OF(NOW - 3 * DAY) !== THIS_YEAR || T(m).includes("待確認")) &&
   (YEAR_OF(NOW - 2 * DAY) !== THIS_YEAR || T(m).includes("未出席")) && (YEAR_OF(NOW - 10 * DAY) !== THIS_YEAR || T(m).includes("出席 3 小時")) && T(m).includes(ORIGIN + "/#mine") &&
   T(m).includes("歷年紀錄請到網站查看"), m?.altText);
-check("/hours alias; no records yet", (await say(user(LVOL), "/Hours"))?.altText.startsWith("我的時數") && T(await say(user(LSUPER), "/hours")).includes(THIS_YEAR + "年還沒有服務紀錄"));
+check("/hours alias; no records yet", (await say(user(LVOL), "/Hours"))?.altText.startsWith("服務紀錄") && T(await say(user(LSUPER), "/hours")).includes(THIS_YEAR + "年還沒有服務紀錄"));
 m = keep(await say(user(LVOL), "最新公告"));
 check("最新公告: pinned first with a short plain-text summary, then newest titles; drafts left out", m?.altText === "最新公告：颱風停班通知" && T(m).includes("📌 颱風停班通知") &&
   T(m).includes("停止 服務") && !T(m).includes("<b>") && T(m).includes("12 月活動") && !T(m).includes("草稿公告"), T(m).slice(0, 1200));
@@ -341,7 +341,7 @@ check("/查志工 with two matches -> short list and a button for each (by numbe
   picks.includes("/查志工 V010") && picks.includes("/查志工 V011") && labelsOk(m), picks);
 fetches = 0;
 m = keep(await say(user(LADMIN), "/查 V010"));
-check("/查 <number> -> one volunteer: this year's totals as in the roster (R40), upcoming shifts, button to #roster", T(m).includes("陳小明") && (MINE_COUNT ? T(m).includes(THIS_YEAR + "年 值勤 " + MINE_COUNT + " 次・" + MINE_HOURS + " 小時") : T(m).includes(THIS_YEAR + "年 還沒有出席紀錄")) &&
+check("/查 <number> -> one volunteer: this year's totals as in the roster (R40), upcoming shifts, button to #roster", T(m).includes("陳小明") && (MINE_COUNT ? T(m).includes(THIS_YEAR + "年 執勤 " + MINE_COUNT + " 次・" + MINE_HOURS + " 小時") : T(m).includes(THIS_YEAR + "年 還沒有出席紀錄")) &&
   T(m).includes("環境教育") && T(m).includes("已登記") && T(m).includes(ORIGIN + "/#roster") && fetches <= 15, { text: T(m).slice(0, 1500), fetches });
 const fw = keep(await say(user(LADMIN), "/查志工　小明"));
 check("/查志工 with a full-width space and part of the name", T(fw).includes("陳小明") && T(fw).includes(THIS_YEAR + "年 "));
@@ -356,7 +356,8 @@ check("admin menu lists the admin commands", T(keep(await say(user(LADMIN), "說
 const many = Array.from({ length: 25 }, (_, i) => ({ taskTitle: "任務" + i, location: "地點".repeat(20), startAt: new Date(NOW + DAY + i * HOUR).toISOString(), endAt: new Date(NOW + DAY + (i + 1) * HOUR).toISOString(),
   remaining: 2, kind: "fixed", signupState: "open", myStatus: null, latestStartAt: null })) as any[];
 check("list helpers: 14-day window", openShifts([...many, { ...many[0], startAt: new Date(NOW + (LIST_DAYS + 1) * DAY).toISOString() }], NOW).length === 25 &&
-  signupShifts([{ ...many[0], myStatus: "waitlisted" }, many[1], { ...many[2], signupState: "not_yet" }], NOW).length === 1);
+  // R55 (D-096): a shift not open yet is listed too (as on the site); a cancelled one is not
+  signupShifts([{ ...many[0], myStatus: "waitlisted" }, many[1], { ...many[2], signupState: "not_yet" }, { ...many[3], status: "cancelled" }], NOW).length === 2);
 const bigOpen = openMessage(openShifts(many, NOW), defaultSettings(), ORIGIN);
 const bigList = shiftsMessage(signupShifts(many, NOW), defaultSettings(), ORIGIN, []);
 check("25 shifts: " + LIST_MAX + " shown + '還有 15 個', each card under 30 KB", T(bigOpen).includes("還有 15 個") && T(bigList).includes("還有 15 個") &&

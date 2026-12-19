@@ -45,7 +45,11 @@ const STEP_BYTES = 1_500_000;
 /** R37: a backup has at most 30 parts (the step that saves the file reads them all: outside-call budget) */
 export const MAX_PIECES = 30;
 export const PIECE_TTL_SECONDS = 2 * 3600;
-/** R37: cron "*\/2 19 * * 6" — the run at 19:58 UTC is the last chance to finish this week's backup */
+/** R37: cron "*\/2 19 * * 6" — the run at 19:58 UTC is the last chance to finish this week's backup.
+ * R55 (D-096): a second cron "*\/2 19 * * 0" (Monday 03:00～03:58 Taiwan time) tries again when Sunday's backup did not
+ * succeed (for example Workers KV had used up its daily writes); when Sunday's succeeded, each Monday run only reads
+ * the job and stops. */
+export const RETRY_WEEKDAY = 1;
 export const AUTO_LAST_MINUTE = 58;
 const ATTENTION_MS = 8 * 24 * 3600_000;
 const TAIPEI_MS = 8 * 3600_000;
@@ -103,7 +107,7 @@ export const ACTION_LABELS: Record<string, string> = {
   registration_promote: "候補遞補",
   registration_admin_cancel: "管理員取消登記",
   registration_start_change: "修改登記開始時間",
-  attendance_mark: "標記出勤",
+  attendance_mark: "標記出席",
   announcement_create: "新增公告",
   announcement_update: "修改公告",
   announcement_delete: "刪除公告",
@@ -169,6 +173,9 @@ class BackupError extends Error {
 function str(value: unknown): string { return typeof value === "string" ? value : ""; }
 function taipeiDate(ms: number): string {
   return new Date(ms + TAIPEI_MS).toISOString().slice(0, 10);
+}
+function taipeiWeekday(ms: number): number {
+  return new Date(ms + TAIPEI_MS).getUTCDay();
 }
 function taipeiText(ms: number): string {
   const iso = new Date(ms + TAIPEI_MS).toISOString();
@@ -465,6 +472,10 @@ export async function runAutoBackupStep(env: Env, now = new Date()): Promise<{ o
   try {
     const loaded = await loadJob<BackupState>(ctx, "backupAuto");
     if (loaded && loaded.state.key === key && loaded.state.result) return { ok: loaded.state.result === "ok", stage: "skipped" };
+    // R55 (D-096): Monday's runs are only a second try
+    if (taipeiWeekday(now.getTime()) === RETRY_WEEKDAY && loaded && loaded.state.key === taipeiDate(now.getTime() - 24 * 3600_000) && loaded.state.result === "ok") {
+      return { ok: true, stage: "not-needed" };
+    }
     if (!loaded || loaded.state.key !== key) {
       // an earlier week's job that never finished (runs skipped, or too much data) is recorded as failed
       if (loaded && !loaded.state.result) {
@@ -611,7 +622,7 @@ const FIELD_LABELS: Record<string, string> = {
   appliedAt: "申請時間", approvedAt: "核准時間", approvedBy: "核准者", reviewedAt: "審核時間", reviewedBy: "審核者",
   consentVersion: "同意的個資告知版本", consentedAt: "同意時間", taskId: "任務 ID", shiftId: "班次 ID",
   volunteerSub: "志工", startAt: "開始時間", endAt: "結束時間", capacity: "名額", registeredCount: "已登記",
-  waitlistCount: "候補", attendance: "出勤", serviceHours: "服務時數", location: "地點", note: "說明",
+  waitlistCount: "候補", attendance: "出席", serviceHours: "服務時數", location: "地點", note: "說明",
   description: "任務說明", kind: "類型", publishedAt: "發布時間", pinned: "置頂", audience: "對象", body: "內容",
   date: "日期", fileName: "雲端檔名", originalFileName: "原始檔名", sizeBytes: "大小（位元組）", uploadedBy: "上傳者",
   uploadedAt: "上傳時間", uploaderName: "上傳者姓名", uploaderCode: "上傳者識別碼", folderId: "資料夾 ID",

@@ -68,8 +68,8 @@ export default function VolunteerSchedule({ sub, name, csrfToken, onChanged }: {
         </ul>
       )}
       <Feedback state={fb.feedback} at="schedule" />
-      {/* R41 (D-082): by type — 值勤, 增能課程 (training hours), 活動 (times) */}
-      <h3 className="schedule-title">最近 12 個月的出勤（{totalsLine(data.totals ?? { ...emptyTotals(), dutyCount: data.presentCount, dutyHours: data.totalHours })}）</h3>
+      {/* R41 (D-082): by type — 執勤, 增能課程 (training hours), 活動 (times) */}
+      <h3 className="schedule-title">最近 12 個月的出席（{totalsLine(data.totals ?? { ...emptyTotals(), dutyCount: data.presentCount, dutyHours: data.totalHours })}）</h3>
       {data.history.length === 0 ? <p className="hint">沒有紀錄</p> : (
         <ul className="schedule-list">
           {data.history.map(item => (

@@ -6,10 +6,10 @@ import { StatusChip } from "./Feedback";
 import { formatDate, formatTime, taipeiParts } from "./scheduleFormat";
 
 // R30 (2026-12-08, D-071): 待處理 at the top of 任務管理 — shifts (not tasks) that need an admin, in three groups:
-// 待確認出勤 (started, someone not marked present or absent; oldest first, no time limit), 今天的班次, and 近期缺人
+// 待確認出席 (started, someone not marked present or absent; oldest first, no time limit), 今天的班次, and 近期缺人
 // (R45: 近期尚有名額; next 7 days, sign-up open, not full). Each row opens its roster in place with the usual 出席／未出席 buttons and
 // 未確認者全部標出席. The data comes with the task list (/api/admin/tasks), so marking someone updates this block, the
-// task list and the number on the menu together. A shift whose attendance is all marked leaves 待確認出勤 and
+// task list and the number on the menu together. A shift whose attendance is all marked leaves 待確認出席 and
 // "已完成" shows for a few seconds.
 
 export type AttentionShift = AdminShift & {
@@ -39,7 +39,7 @@ export default function TaskAttention({ attention, ctl, afterChange, afterAttend
   const touched = useRef(new Set<string>());
   const shown = useRef(new Map<string, AttentionShift>());
 
-  // a shift someone just marked here or in the task list that left 待確認出勤 → "已完成" for a few seconds
+  // a shift someone just marked here or in the task list that left 待確認出席 → "已完成" for a few seconds
   useEffect(() => {
     if (!attention) return;
     const now = new Map(attention.pending.map(shift => [shift.id, shift]));
@@ -84,10 +84,10 @@ export default function TaskAttention({ attention, ctl, afterChange, afterAttend
       {nothing ? null : (
         <>
           <div className="attention-group">
-            {head("pending", "待確認出勤", attention.pendingShifts ? `${attention.pendingShifts} 班・${attention.pendingPeople} 人` : "沒有", attention.pendingShifts ? "amber" : "gray")}
+            {head("pending", "待確認出席", attention.pendingShifts ? `${attention.pendingShifts} 班・${attention.pendingPeople} 人` : "沒有", attention.pendingShifts ? "amber" : "gray")}
             {closed.pending ? null : (
               <div className="attention-list">
-                {done.map(shift => <p className="attention-done" role="status" key={"done-" + shift.id}>✓ {when(shift)} {shift.taskTitle}：出勤都確認了，已完成</p>)}
+                {done.map(shift => <p className="attention-done" role="status" key={"done-" + shift.id}>✓ {when(shift)} {shift.taskTitle}：出席都確認了，已完成</p>)}
                 {attention.pending.length === 0 && done.length === 0 ? <p className="hint">所有已開始的班次都已標好出席或未出席。</p> : null}
                 {attention.pending.map(shift => row(shift, <StatusChip tone={shift.daysAgo > 0 ? "red" : "gray"}>{shift.daysAgo > 0 ? `已過 ${shift.daysAgo} 天` : "今天"}</StatusChip>))}
                 {attention.pendingShifts > attention.pending.length ? <p className="hint">還有 {attention.pendingShifts - attention.pending.length} 班（較新的），處理完上面的就會補上來。</p> : null}

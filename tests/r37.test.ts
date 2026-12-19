@@ -361,12 +361,24 @@ const readRuns = runs.filter(r => r.stage === "read").length;
 check("[auto] one part per run, the run after the last part saves the file, all before 03:58", runs[runs.length - 1].stage === "saved" && readRuns === autoJob().pieces.length &&
   runs.length === readRuns + 1 && runs.length <= 30 && statusDoc2().autoOk === true, runs.map(r => r.stage));
 check("[auto] the file of that Sunday is named with its start time", [...files.values()].some(f => f.appProperties?.vfsBackup === "auto" && f.name === "備份-自動-2026-10-04-0300.json"));
+// R55 (D-096): Monday's runs (cron "*/2 19 * * 0") only read the job when Sunday's backup succeeded
+const monday = (y: number, m: number, d: number, minute: number) => new Date(Date.UTC(y, m, d, 19, minute)); // Sunday UTC = Monday 03:00 Taiwan
+const autoFiles = () => [...files.values()].filter(f => f.appProperties?.vfsBackup === "auto" && !f.trashed).length;
+const beforeMonday = autoFiles();
+const mondayRuns = [await runAutoBackupStep(env, monday(2026, 9, 4, 0)), await runAutoBackupStep(env, monday(2026, 9, 4, 2))];
+check("[R55] Sunday succeeded -> Monday's runs do nothing (no new job, no file)", mondayRuns.every(r => r.stage === "not-needed" && r.ok) && autoFiles() === beforeMonday && autoJob().key === "2026-10-04", mondayRuns);
 
 // time runs out: started at 03:56, not all read by the 03:58 run -> failed, reminder
 runs = [await runAutoBackupStep(env, sunday(2026, 9, 10, 56)), await runAutoBackupStep(env, sunday(2026, 9, 10, 58))];
 check("[auto] not all read by the last run (03:58) -> recorded as failed (BACKUP_TOO_LARGE), no file", runs[0].stage === "read" && runs[1].stage === "failed" && runs[1].error === "BACKUP_TOO_LARGE" &&
   statusDoc2().autoOk === false && statusDoc2().autoError === "BACKUP_TOO_LARGE" && ![...files.values()].some(f => f.name.includes("2026-10-11")), runs);
 check("[auto] after a failure the remaining runs of that day do nothing", (await runAutoBackupStep(env, sunday(2026, 9, 10, 58))).stage === "skipped");
+// R55 (D-096): Sunday failed -> Monday 03:00～03:58 tries again and succeeds
+runs = [];
+for (let minute = 0; minute <= 58; minute += 2) { runs.push(await runAutoBackupStep(env, monday(2026, 9, 11, minute))); if (runs[runs.length - 1].stage === "saved") break; }
+check("[R55] Sunday failed -> Monday's runs make the backup (file of Monday, status ok, no reminder)", runs[runs.length - 1].stage === "saved" && statusDoc2().autoOk === true &&
+  [...files.values()].some(f => f.name === "備份-自動-2026-10-12-0300.json") && autoJob().key === "2026-10-12", runs.map(r => r.stage));
+check("[R55] …and the rest of Monday's runs do nothing", (await runAutoBackupStep(env, monday(2026, 9, 11, 58))).stage === "skipped");
 
 // runs missed: an earlier week left unfinished is recorded when the next week starts
 await runAutoBackupStep(env, sunday(2026, 9, 17, 0));
@@ -407,7 +419,7 @@ const regs = logTab("登記");
 const lateCol = regs[0].indexOf("zzLateField");
 // pages in document-name order: BIG__… (page 1 without the late field, page 2 with it), then S…__… (more fields)
 check("[log] fields first seen on later pages are added at the end, in the order met; earlier rows leave them empty",
-  JSON.stringify(regs[0].slice(lateCol)) === JSON.stringify(["zzLateField", "出勤（attendance）", "registeredAt", "服務時數（serviceHours）"]) && lateCol === 6 &&
+  JSON.stringify(regs[0].slice(lateCol)) === JSON.stringify(["zzLateField", "出席（attendance）", "registeredAt", "服務時數（serviceHours）"]) && lateCol === 6 &&
   regs.slice(1).filter(r => r[lateCol]).length === 10 && regs.slice(1, 501).every(r => r.length === lateCol) && regs.length === total("registrations") + 1,
   { lateCol, header: regs[0].slice(-5), rows: regs.length, lens: [...new Set(regs.slice(1, 501).map(r => r.length))], late: regs.filter(r => r[lateCol]).length });
 const audit = logTab("操作紀錄").slice(1);

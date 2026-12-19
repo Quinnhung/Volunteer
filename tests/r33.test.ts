@@ -147,7 +147,7 @@ const OPEN = ["zzzzzzzzzzzzzzzzzzz1", "zzzzzzzzzzzzzzzzzzz2", "zzzzzzzzzzzzzzzzz
 set("tasks/" + OPEN[0], { name: "進行中 A", status: "published", kind: "fixed" });
 set("tasks/" + OPEN[1], { name: "草稿 B", status: "draft", kind: "fixed" });
 set("tasks/" + OPEN[2], { name: "進行中 C", status: "published", kind: "fixed" });
-// a started shift of task A with one unmarked sign-up (待確認出勤), and one with a waiting list and a free place
+// a started shift of task A with one unmarked sign-up (待確認出席), and one with a waiting list and a free place
 set("shifts/zzzzzzzzzzzzzzzzzzs1", { taskId: OPEN[0], status: "open", startAt: new Date(NOW - 2 * HOUR), endAt: new Date(NOW - HOUR), capacity: 3, registeredCount: 1, waitlistCount: 0, durationHours: 1 });
 set("registrations/zzzzzzzzzzzzzzzzzzs1_" + V1, { shiftId: "zzzzzzzzzzzzzzzzzzs1", taskId: OPEN[0], volunteerSub: V1, status: "active", attendance: null, realName: "王一" });
 set("shifts/zzzzzzzzzzzzzzzzzzs2", { taskId: OPEN[2], status: "open", startAt: new Date(NOW + 5 * DAY), endAt: new Date(NOW + 5 * DAY + HOUR), capacity: 2, registeredCount: 1, waitlistCount: 1, durationHours: 1 });
@@ -160,7 +160,7 @@ check("task list: all 3 open tasks are listed although 600 archived tasks come f
 const archivedList = await J(get(ADM, "/api/admin/tasks?archived=1"));
 check("task list: open tasks by default (3); archived ones with ?archived=1 (600), 603 in all", ids.size === 3 &&
   archivedList.status === 200 && archivedList.body.items.length === 600 && archivedList.body.attention === undefined, { open: ids.size, archived: archivedList.body.items?.length });
-check("task list: the open task's started shift is counted as 待確認出勤", (list.body.items.find((t: any) => t.id === OPEN[0])?.pendingAttendance ?? 0) === 1 && list.body.attention?.pendingShifts === 1, list.body.attention);
+check("task list: the open task's started shift is counted as 待確認出席", (list.body.items.find((t: any) => t.id === OPEN[0])?.pendingAttendance ?? 0) === 1 && list.body.attention?.pendingShifts === 1, list.body.attention);
 const ctx = await getFirestoreContext(env);
 const todo = await adminTodoForLine(ctx);
 check("LINE /待辦: counts come from the open tasks (pending 1, waiting list 1 with room)", todo.pendingAttendance === 1 && todo.waitlistShifts === 1 && todo.waitlistWithRoom === 1, todo);

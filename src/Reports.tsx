@@ -107,7 +107,7 @@ function SheetSync({ csrfToken }: { csrfToken: string }) {
         <div className="card-head"><strong>試算表裡有什麼</strong></div>
         <dl className="facts">
           <dt>志工名冊</dt><dd>姓名、識別碼、LINE 名稱、狀態、核准日期、最近登入、累計出席次數與時數</dd>
-          <dt>登記紀錄</dt><dd>每一筆登記：班次日期、任務、志工、登記狀態、出勤、服務時數、月份</dd>
+          <dt>登記紀錄</dt><dd>每一筆登記：班次日期、任務、志工、登記狀態、出席、服務時數、月份</dd>
           <dt>服務時數</dt><dd>每月每位志工的出席次數與時數</dd>
           <dt>任務班次</dt><dd>每個班次的時間、名額、已登記與候補人數</dd>
           <dt>照片上傳</dt><dd>每個上傳的檔案：活動日期、檔名、上傳者、識別碼、大小、上傳時間</dd>

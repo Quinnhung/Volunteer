@@ -156,6 +156,7 @@ export function lineContact(value: string): { href: string; text: string } | nul
 // ---------------------------------------------------------------- privacy notice (個資告知)
 // Every saved change becomes a new version "YYYY-MM-DD-vN" (Taiwan date, N counts up from the built-in version), and
 // the full text of each version is kept. Applications record the version the applicant agreed to.
+// R55 (D-096): the built-in notice is kept word for word (people agreed to this version), so it still says 出勤
 export const DEFAULT_PRIVACY_VERSION = "2026-12-05-v2";
 export const DEFAULT_PRIVACY_SEQ = 2;
 export const DEFAULT_PRIVACY_HTML =

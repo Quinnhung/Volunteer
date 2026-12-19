@@ -14,6 +14,7 @@ import Fold from "./Fold";
 import VolunteerRoster from "./VolunteerRoster";
 import VolunteerShifts from "./VolunteerShifts";
 import { readFont, saveFont, takeNewPath, type FontSize } from "./simpleUi";
+import { useUpdateCheck } from "./updateCheck";
 import SiteSettingsPage from "./SiteSettings";
 import { InvitePanel, MemberGatePanel } from "./MemberAccess";
 import { BrandMark, LandingCard, SiteFooter } from "./SiteViews";
@@ -111,7 +112,7 @@ const JOINED_TEXT: Record<string, string> = {
   already: "您已經是本隊成員（或已送出申請），這次沒有用到邀請連結。",
   invalid: "邀請連結已失效（已使用、已過期或已撤銷），這次以一般方式登入。",
 };
-function inviteText(info: InviteInfo, button = "使用 LINE 登入"): string {
+function inviteText(info: InviteInfo, button = "用 LINE 登入"): string {
   const until = info.expiresAt ? "連結有效到 " + formatDateTime(info.expiresAt) + "，只能使用一次。" : "";
   switch (info.status) {
     case "valid": return info.role === "admin"
@@ -162,6 +163,8 @@ export default function App() {
   const [tab, setTab] = useState<string>(() => tabFromHash());
   // R53 (D-095): the R52 screens are the only ones; an old "/new" link still opens the site
   useState(() => takeNewPath());
+  // R55 (D-096): a page left open after a deploy is told to reload
+  const updateReady = useUpdateCheck();
   const [font, setFont] = useState<FontSize>(() => readFont());
   const [applicationInfo, setApplicationInfo] = useState<ApplicationMe | null>(null);
   const [applicationLoading, setApplicationLoading] = useState(false);
@@ -479,7 +482,7 @@ export default function App() {
       clearData(); // R23: nothing of this person stays in the page
       await refreshMe();
     } catch {
-      setLogoutError("登出失敗，請重新整理後再試");
+      setLogoutError("登出失敗，請重新整理頁面後再試一次");
     }
   }
 
@@ -498,16 +501,23 @@ export default function App() {
     window.history.replaceState({}, "", window.location.pathname + window.location.search + "#" + key);
   }
 
-  const offlineBanner = connection === "offline" ? (
-    <p className="notice-bar" role="alert">目前無法連線到系統，部分功能可能無法使用，請稍後重新整理。</p>
-  ) : null;
+  const offlineBanner = (
+    <>
+      {updateReady ? (
+        <p className="notice-bar update-bar" role="status">
+          <button type="button" onClick={() => window.location.reload()}>網站已更新，請按這裡重新整理</button>
+        </p>
+      ) : null}
+      {connection === "offline" ? <p className="notice-bar" role="alert">目前無法連線到系統，部分功能可能無法使用，請稍後重新整理頁面。</p> : null}
+    </>
+  );
 
   const loginArea = meState === "checking" ? (
     <p className="login-placeholder" aria-live="polite">確認登入狀態中…</p>
   ) : lineConfigured ? (
     <a className="line-button" href={inviteLogin} onClick={rememberTarget}>
       <span className="line-icon" aria-hidden="true">LINE</span>
-      <span>使用 LINE 登入</span>
+      <span>用 LINE 登入</span>
     </a>
   ) : (
     <>
@@ -658,7 +668,7 @@ export default function App() {
                     <button key={key} type="button" data-tab={key} aria-current={active === key ? "page" : undefined}
                       className={"nav-item" + (active === key ? " nav-item-active" : "")} onClick={() => chooseTab(key)}>
                       <span>{tabName(key)}</span>
-                      {key === "tasks" && attendanceCount > 0 ? <span className="nav-badge" aria-label={attendanceCount + " 班待確認出勤"}>{attendanceCount}</span> : null}
+                      {key === "tasks" && attendanceCount > 0 ? <span className="nav-badge" aria-label={attendanceCount + " 班待確認出席"}>{attendanceCount}</span> : null}
                       {key === "roster" && pendingCount > 0 ? <span className="nav-badge" aria-label={pendingCount + " 筆待審核"}>{pendingCount}</span> : null}
                       {key === "reports" && (backupAlert || driveFull) ? <span className="nav-badge" aria-label={backupAlert ? "自動備份失敗" : "雲端硬碟空間快滿了"}>!</span> : null}
                       {key === "system" && issueCount > 0 ? <span className="nav-badge" aria-label={issueCount + " 筆未處理的問題回報"}>{issueCount}</span> : null}
@@ -673,7 +683,7 @@ export default function App() {
             {joinedNotice ? <p className="feedback feedback-ok" role="status">{joinedNotice}</p> : null}
             {account.roles.volunteer === "active" || account.roles.admin ? <AnnouncementBoard refreshKey={newsKey} /> : null}
             {active === null ? (
-              <article className="simple-card"><p className="simple-task">志工資格已停權</p><p className="simple-detail">目前無法登記班次，如有疑問請聯絡管理員。</p></article>
+              <article className="simple-card"><p className="simple-task">志工資格已停權</p><p className="simple-detail">目前無法登記班次，如有疑問請聯繫廠內人員。</p></article>
             ) : volunteerTab ? (
               <section className="simple-panel" aria-labelledby="page-title">
                 <h1 className="simple-title" id="page-title">{tabName(active)}</h1>

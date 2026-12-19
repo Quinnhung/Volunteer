@@ -103,9 +103,10 @@ check("/有名額任務 (R46), /有名額班次, the old /缺額班次 and /open
 const listItem = (startMs: number, remaining: number | null, title = "淨灘") =>
   ({ taskTitle: title, location: "海邊", startAt: iso(startMs), endAt: iso(startMs + 2 * 3600_000), remaining, kind: "fixed", signupState: "open", myStatus: null, latestStartAt: null }) as never;
 let m = openMessage([listItem(NOW + DAY, 2), listItem(NOW + 3 * DAY, 3, "環境教育")], settings, SITE) as any;
-check("有名額任務 card: title, 尚有 N 位, alt 尚有 5 位名額, button to #gaps",
-  m.contents.header.contents[0].text === "有名額任務" && T(m).includes("尚有 2 位") && T(m).includes("尚有 3 位") &&
-  m.altText === "有名額任務：未來 14 天有 2 個班次，尚有 5 位名額" && T(m).includes(SITE + "/#gaps"), m.altText);
+// R55 (D-096): the site's words 還有 N 個名額
+check("有名額任務 card: title, 還有 N 個名額, alt 還有 5 個名額, button to #gaps",
+  m.contents.header.contents[0].text === "有名額任務" && T(m).includes("還有 2 個名額") && T(m).includes("還有 3 個名額") &&
+  m.altText === "有名額任務：未來 14 天有 2 個班次，還有 5 個名額" && T(m).includes(SITE + "/#gaps"), m.altText);
 m = openMessage([], settings, SITE) as any;
 check("有名額任務 empty: 未來 14 天的任務皆已額滿。", T(m).includes("未來 14 天的任務皆已額滿。") && m.altText === "有名額任務：未來 14 天的任務皆已額滿", m.altText);
 const lineShift = (startMs: number, remaining: number | null, names: string[]) => ({
@@ -113,25 +114,25 @@ const lineShift = (startMs: number, remaining: number | null, names: string[]) =
   remaining, registered: names.map(name => ({ name, startAt: null })), waitlisted: [],
 }) as never;
 m = dayMessage([lineShift(NOW + 3600_000, 3, []), lineShift(NOW + 5 * 3600_000, 1, ["陳小明"])], NOW, "今日班表", settings, SITE) as any;
-check("班表 card: nobody yet -> 已登記（0）：歡迎登記; places -> 尚有 N 位; alt 尚有 4 位名額",
-  T(m).includes("已登記（0）：歡迎登記") && T(m).includes("尚有 3 位") && T(m).includes("已登記（1）：陳小明") && T(m).includes("尚有 1 位") && m.altText.endsWith("2 個班次，尚有 4 位名額"), m.altText);
+check("班表 card: nobody yet -> 已登記（0）：歡迎登記; places -> 還有 N 個名額 (R55); alt 還有 4 個名額",
+  T(m).includes("已登記（0）：歡迎登記") && T(m).includes("還有 3 個名額") && T(m).includes("已登記（1）：陳小明") && T(m).includes("還有 1 個名額") && m.altText.endsWith("2 個班次，還有 4 個名額"), m.altText);
 m = weekMessage([lineShift(NOW + 3600_000, 0, ["甲", "乙"])], NOW, "本週班表", settings, SITE) as any;
-check("full shift: 已額滿, no 尚有 in the alt", T(m).includes("已額滿") && m.altText.endsWith("1 個班次"), m.altText);
+check("full shift: 已額滿, no 還有 in the alt", T(m).includes("已額滿") && m.altText.endsWith("1 個班次"), m.altText);
 m = shiftsMessage([listItem(NOW + DAY, 2), listItem(NOW + 2 * DAY, 0)], settings, SITE, []) as any;
-check("任務清單 card: 可登記・尚有 N 位, 額滿・可候補", T(m).includes("可登記・尚有 2 位") && T(m).includes("額滿・可候補"));
+check("任務清單 card: 還有 N 個名額, 已額滿，可加入候補 (R55)", T(m).includes("還有 2 個名額") && T(m).includes("已額滿，可加入候補"));
 const mine = (startMs: number) => ({ taskTitle: "淨灘", location: "", startAt: iso(startMs), endAt: iso(startMs + 2 * 3600_000), myStartAt: null, status: "active", flexible: false }) as never;
 m = myMessage([mine(NOW + 5 * 3600_000), mine(NOW + 3 * DAY)], "陳小明", settings, SITE, [], NOW) as any;
 const buttons = m.contents.footer.contents.map((b: any) => [b.action.label, b.action.uri]);
-check("我的班表 card: within 24 h -> 開始前 24 小時內如需請假或取消，請聯絡管理員; later -> 可取消至; button 找有名額的班次 to #gaps",
-  T(m).includes("開始前 24 小時內如需請假或取消，請聯絡管理員") && T(m).includes("可取消至") && T(buttons[1]) === T(["找有名額的班次", SITE + "/#gaps"]), buttons);
+check("我的班表 card (R55): within 24 h -> 不可取消，如需請假，請聯繫廠內人員; later -> …後，不可自行取消; button 找有名額的班次 to #gaps",
+  T(m).includes("不可取消，如需請假，請聯繫廠內人員") && T(m).includes("後，不可自行取消") && T(buttons[1]) === T(["找有名額的班次", SITE + "/#gaps"]), buttons);
 m = hoursMessage({ year: "2026", totals: null, items: [
   { attendance: "absent", kind: "duty", serviceHours: null, startAt: iso(NOW - DAY), taskTitle: "淨灘" },
   { attendance: "present", kind: "duty", serviceHours: 3, startAt: iso(NOW - 2 * DAY), taskTitle: "環境教育" },
 ] } as never, "陳小明", settings, SITE, []) as any;
 check("我的時數 card: 未出席 (absent), 出席 3 小時", T(m).includes("\"未出席\"") && T(m).includes("出席 3 小時") && !T(m).includes("缺席"));
 m = groupHelpMessage(settings) as any;
-check("/群組指令: /有名額任務（/open）尚有名額的任務, old words still named; 下週…任務與名額 (R46)",
-  T(m).includes("/有名額任務（/open）") && T(m).includes("未來 14 天尚有名額的任務") && T(m).includes("舊的指令（例如 /今日班表、/有名額班次）也照樣可用") &&
+check("/群組指令: /有名額任務（/open）還有名額的任務 (R55), old words still named; 下週…任務與名額 (R46)",
+  T(m).includes("/有名額任務（/open）") && T(m).includes("未來 14 天還有名額的任務") && T(m).includes("舊的指令（例如 /今日班表、/有名額班次）也照樣可用") &&
   T(m).includes("下週一到週日的任務與名額") && m.altText === "群組指令：/今日任務 /明日任務 /本週任務 /下週任務 /未來5天任務 /有名額任務", m.altText);
 check("admin 功能選單 lists /有名額任務", T(helpMessage(settings, SITE, true)).includes("/有名額任務") && !T(helpMessage(settings, SITE, true)).includes("/缺額班次"));
 m = outsiderMessage(settings) as any;
@@ -142,7 +143,7 @@ check("系統設定 → LINE 機器人 help: /有名額任務, old words work, o
   read("src/LineBotPanel.tsx").includes("不論傳什麼都只會收到歡迎訊息"));
 
 // ================================================================ 6. spreadsheet and audit labels
-check("試算表 登記紀錄 出勤: 未出席 for absent", code("worker/sheets.ts").includes('reg.attendance === "absent" ? "未出席" : "未確認"'));
+check("試算表 登記紀錄 出席: 未出席 for absent", code("worker/sheets.ts").includes('reg.attendance === "absent" ? "未出席" : "未確認"'));
 check("操作紀錄 labels: 退回志工申請, 新成員加入方式改為僅限邀請／自由申請 (codes unchanged)",
   ACTION_LABELS.application_reject === "退回志工申請" && ACTION_LABELS.member_gate_close === "新成員加入方式改為僅限邀請" &&
   ACTION_LABELS.member_gate_open === "新成員加入方式改為自由申請", [ACTION_LABELS.application_reject, ACTION_LABELS.member_gate_close, ACTION_LABELS.member_gate_open]);
