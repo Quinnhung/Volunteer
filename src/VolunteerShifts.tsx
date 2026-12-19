@@ -6,6 +6,7 @@ import ServiceHistory, { KindTag, type PendingYear } from "./ServiceHistory";
 import { emptyTotals, type KindTotals, type TaskKind } from "./taskKinds";
 import BigNotice, { type Notice } from "./BigNotice";
 import { clockRange, clockText, dayText, nearDay, whenText } from "./timeText";
+import { changeText } from "./changeNote";
 
 export type ServiceRecord = {
   shiftId: string; taskTitle: string; startAt: string; durationHours: number; durationMaxHours: number | null;
@@ -43,7 +44,29 @@ export type Shift = {
   taskRemaining?: number | null;
   latestStartAt?: string | null;
   myStartAt?: string | null;
+  /** R57 (D-098): "time", "place" or "time,place" — an admin changed the shift after the volunteer signed up */
+  myChange?: string;
 };
+
+// R57 (2026-12-19, D-098): a shift whose date／time or place was changed after the volunteer signed up is shown with
+// an orange frame and 「注意：本班次日期／時間已更新」 once. The page tells the server it was seen (the note is removed,
+// also for LINE); the notes stay in this page (both tabs) until it is loaded again.
+const shownChanges = new Map<string, string>();
+const sentChanges = new Set<string>();
+export const CHANGES_SEEN_URL = "/api/shifts/changes/seen";
+/** the notes to show now (also ones already reported as seen in this page), remembering new ones */
+export function changeNotes(items: Shift[]): Map<string, string> {
+  for (const item of items) if (item.myStatus && changeText(item.myChange)) shownChanges.set(item.id, item.myChange!);
+  return shownChanges;
+}
+/** the shift ids whose notes have not been reported yet (marked as sent) */
+export function unsentChanges(items: Shift[]): string[] {
+  const ids = items.filter((item) => item.myStatus && changeText(item.myChange) && !sentChanges.has(item.id)).map((item) => item.id).slice(0, 50);
+  for (const id of ids) sentChanges.add(id);
+  return ids;
+}
+/** tests only */
+export function resetChanges() { shownChanges.clear(); sentChanges.clear(); }
 
 // R19 (2026-12-05): the open shifts could be shown as cards grouped by task or as a list sorted by date, with a date
 // range filter. R34 (2026-12, beta feedback, D-075): on a phone the two looked alike, and finding a shift that still
@@ -204,6 +227,13 @@ export default function VolunteerShifts({ csrfToken, view, onGoOpen }: { csrfTok
   const [changing, setChanging] = useState<string | null>(null);
   const closeNotice = useCallback(() => setNotice(null), []);
   const nowMs = Date.now();
+  const changes = changeNotes(items);
+  useEffect(() => {
+    const ids = unsentChanges(items);
+    if (ids.length === 0) return;
+    // shown once: if this fails, the note simply shows again next time
+    void postJson(CHANGES_SEEN_URL, csrfToken, { shiftIds: ids }).catch(() => { for (const id of ids) sentChanges.delete(id); });
+  }, [items, csrfToken]);
 
   async function afterAction(result: Record<string, unknown> | null) {
     const shift = result?.shift as Shift | undefined;
@@ -378,10 +408,12 @@ export default function VolunteerShifts({ csrfToken, view, onGoOpen }: { csrfTok
       <span className="nowrap">{mineStart ? `${clockText(mineStart)} 開始` : timeRange(item)}</span>
       {!mineStart && isFlexible(item) ? <span className="nowrap simple-when-more">之間自選開始</span> : null}
     </>;
+    const changed = item.myStatus ? changeText(changes.get(item.id)) : "";
     return (
-      <article className={"simple-card" + (next ? " simple-card-next" : "") + (item.status === "cancelled" ? " simple-card-off" : "")} key={item.id}>
+      <article className={"simple-card" + (next ? " simple-card-next" : "") + (changed ? " simple-card-changed" : "") + (item.status === "cancelled" ? " simple-card-off" : "")} key={item.id}>
         {next ? <p className="simple-next-label">下一次{near ? `：${near}` : ""}</p> : null}
         <p className="simple-when">{!next && near ? <span className="simple-near">{near}</span> : null}{when}</p>
+        {changed ? <p className="simple-changed" role="status">⚠ {changed}</p> : null}
         <p className="simple-task">{item.taskTitle}<KindTag kind={item.taskKind} /></p>
         {item.location ? <p className="simple-place">地點：{item.location}</p> : null}
         {statusLine(item)}

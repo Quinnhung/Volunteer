@@ -22,3 +22,27 @@ export default function BigNotice({ notice, onClose }: { notice: Notice; onClose
     </div>
   );
 }
+
+/** R57 (D-098): a large question with 「確認」 and 「取消」 (Esc or the backdrop's 取消 change nothing). 取消 has the focus,
+ * so pressing Enter by habit does not change anything. */
+export function ConfirmDialog({ title, note, onConfirm, onCancel }: { title: string; note?: string; onConfirm: () => void; onCancel: () => void }) {
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    cancelRef.current?.focus();
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onCancel(); };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onCancel]);
+  return (
+    <div className="big-notice-backdrop">
+      <div className="big-notice big-notice-ask" role="alertdialog" aria-modal="true" aria-labelledby="big-confirm-title">
+        <p className="big-notice-title" id="big-confirm-title">{title}</p>
+        {note ? <p className="big-notice-note">{note}</p> : null}
+        <div className="big-notice-actions">
+          <button className="btn btn-outline" type="button" ref={cancelRef} onClick={onCancel}>取消</button>
+          <button className="btn btn-primary" type="button" onClick={onConfirm}>確認</button>
+        </div>
+      </div>
+    </div>
+  );
+}

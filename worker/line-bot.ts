@@ -3,7 +3,8 @@ import type { FirestoreContext } from "./firestore";
 import { QUOTA_TEXT, batchGet, commit, firestoreQuotaHits, fromFields, getDocument, runQuery, toFields } from "./firestore";
 import { getFirestoreContext } from "./gcp";
 import { auditWrite, checkWrite, docName, fail, getCaller, json, uploaderCode } from "./access";
-import { CANCEL_HOURS, adminTodoForLine, myShiftsForLine, serviceRecords, shiftsForLine, volunteerShiftData, volunteerShiftItems } from "./scheduling";
+import { changeText } from "../src/changeNote";
+import { CANCEL_HOURS, adminTodoForLine, clearChangeNotes, myShiftsForLine, serviceRecords, shiftsForLine, volunteerShiftData, volunteerShiftItems } from "./scheduling";
 import type { LineMyShift, LineShift, VolunteerShiftItem } from "./scheduling";
 import { announcementsForLine } from "./announcements";
 import { DRIVE_WARN_SHARE, STATUS_PATH, driveSpaceOf, needsAttention } from "./backup";
@@ -181,7 +182,7 @@ const NAMED_COMMANDS: Array<[keyof TabNames, CommandKey]> = [["mine", "mine"], [
 
 // ---------------------------------------------------------------- Flex Message builders
 
-const GREY = "#666666", AMBER = "#b45309", GREEN = "#15803d";
+const GREY = "#666666", AMBER = "#b45309", GREEN = "#15803d", ALERT = "#c2410c";
 function span(t: string, extra: Flex = {}): Flex { return { type: "text", text: text(t), wrap: true, size: "sm", ...extra }; }
 function note(t: string): Flex { return span(t, { color: GREY, size: "xs" }); }
 function header(title: string, color: string, sub?: string): Flex {
@@ -353,7 +354,10 @@ export function myMessage(items: LineMyShift[], name: string, settings: SiteSett
   const body: Flex[] = [];
   for (const item of items.slice(0, MAX_MY_SHIFTS)) {
     const start = item.myStartAt ?? item.startAt;
-    const parts: Flex[] = [span(dateTime(start) + "–" + hm(item.endAt), { weight: "bold" }), span(item.taskTitle + kindNote(item.taskKind, false))];
+    const parts: Flex[] = [span(dateTime(start) + "–" + hm(item.endAt), { weight: "bold" })];
+    // R57 (D-098): shown once after an admin changed the date／time or place (cleared after this reply)
+    if (changeText(item.change)) parts.push(span(changeText(item.change), { color: ALERT, weight: "bold", size: "sm" }));
+    parts.push(span(item.taskTitle + kindNote(item.taskKind, false)));
     parts.push(span(item.status === "active" ? "✓ 你已登記" : "候補中", { color: item.status === "active" ? GREEN : AMBER, size: "xs" }));
     if (item.status === "active") {
       const deadline = Date.parse(start) - CANCEL_HOURS * 3600_000;
@@ -782,7 +786,14 @@ export async function handleEvent(env: Env, database: FirestoreContext | (() => 
       const cmd = parsed?.cmd;
       const quick = quickItems(member.admin, settings);
       switch (cmd) {
-        case "mine": return send(env, token, myMessage(await myShiftsForLine(ctx, userId), member.name, settings, site, quick), "mine_sent");
+        case "mine": {
+          const mine = await myShiftsForLine(ctx, userId);
+          const result = await send(env, token, myMessage(mine, member.name, settings, site, quick), "mine_sent");
+          // R57: the change notes shown in this reply are not shown again (site or LINE)
+          const shown = mine.slice(0, MAX_MY_SHIFTS).filter((item) => changeText(item.change) && item.shiftId).map((item) => item.shiftId!);
+          if (shown.length && result === "mine_sent") await clearChangeNotes(ctx, userId, shown);
+          return result;
+        }
         case "shifts": return send(env, token, shiftsMessage(signupShifts(await volunteerShiftItems(ctx, userId), Date.now()), settings, site, quick), "shifts_sent");
         case "hours": return send(env, token, hoursMessage(await serviceRecords(ctx, userId), member.name, settings, site, quick), "hours_sent");
         case "news": return send(env, token, newsMessage(await announcementsForLine(env, ctx, NEWS_MAX), settings, site, quick), "news_sent");

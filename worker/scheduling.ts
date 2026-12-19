@@ -1,4 +1,5 @@
 import type { Env } from "./env";
+import { take, type Limit } from "./rateLimit";
 import type { FirestoreContext, FsValue } from "./firestore";
 import {
   FirestoreError, batchGet, batchGetInTransaction, commit, fromFields, getDocument, rollback, runQuery, toFields,
@@ -214,7 +215,7 @@ async function commitWithTaskGuard(ctx: FirestoreContext, writes: Array<Record<s
     throw error;
   }
 }
-const REG_TIME_KEYS = new Set(["registeredAt", "waitlistedAt", "cancelledAt", "updatedAt", "attendanceAt", "startAt"]);
+const REG_TIME_KEYS = new Set(["registeredAt", "waitlistedAt", "cancelledAt", "updatedAt", "attendanceAt", "startAt", "changedAt", "changeSeenAt"]); // R57: changedAt, changeSeenAt
 /**
  * Existing registration values with timestamp strings turned back into Dates, plus overrides.
  * Leaving the "active" status clears attendance, so a cancelled registration never counts as service.
@@ -311,7 +312,7 @@ function defaultServiceHours(shift: Values, reg?: Values | null): number {
 
 type TaskTotals = { capacity: number; active: number };
 function shiftView(id: string, shift: Values, task: Values, myStatus: string | null, nowMs: number,
-  extra: { totals?: TaskTotals; myStartAt?: string | null } = {}) {
+  extra: { totals?: TaskTotals; myStartAt?: string | null; myChange?: string } = {}) {
   const startMs = timeMs(shift.startAt) ?? 0;
   const opensMs = timeMs(shift.signupOpensAt);
   const closesMs = timeMs(shift.signupClosesAt);
@@ -359,6 +360,8 @@ function shiftView(id: string, shift: Values, task: Values, myStatus: string | n
     signupState,
     myStatus,
     cancelDeadline: new Date(ownStartMs - CANCEL_HOURS * 3600_000).toISOString(),
+    /** R57: "time", "place" or "time,place" until the volunteer has seen the change once */
+    myChange: extra.myChange ?? "",
   };
 }
 
@@ -410,11 +413,13 @@ export async function volunteerShiftItems(ctx: FirestoreContext, sub: string | n
   const minePromise = sub ? myRegistrationsOn(ctx, sub, shifts.map((shift) => shift.id)) : Promise.resolve([]);
   const myStatus = new Map<string, string>();
   const myStart = new Map<string, string | null>();
+  const myChange = new Map<string, string>();
   const fillMine = (mine: Awaited<typeof minePromise>) => {
     for (const reg of mine) {
       const values = fromFields(reg.fields);
       myStatus.set(str(values.shiftId), str(values.status));
       myStart.set(str(values.shiftId), typeof values.startAt === "string" ? values.startAt : null);
+      myChange.set(str(values.shiftId), str(values.changeNote));
     }
   };
   const taskIds = [...new Set(shifts.map((shift) => str(fromFields(shift.fields).taskId)).filter((id) => ID_PATTERN.test(id)))];
@@ -441,7 +446,7 @@ export async function volunteerShiftItems(ctx: FirestoreContext, sub: string | n
     if (!visible && !mineActive) continue;
     const mineNow = status === "cancelled" ? null : status;
     items.push(shiftView(shift.id, values, taskValues, mineNow, now.getTime(),
-      { totals: totals.get(str(values.taskId)), myStartAt: mineNow ? myStart.get(shift.id) ?? null : null }));
+      { totals: totals.get(str(values.taskId)), myStartAt: mineNow ? myStart.get(shift.id) ?? null : null, myChange: mineNow ? myChange.get(shift.id) ?? "" : "" }));
   }
   items.sort((a, b) => (timeMs(a.startAt) ?? 0) - (timeMs(b.startAt) ?? 0));
   return items;
@@ -450,6 +455,40 @@ export type VolunteerShiftItem = Awaited<ReturnType<typeof volunteerShiftItems>>
 
 async function listVolunteerShifts(ctx: FirestoreContext, who: Who): Promise<Response> {
   return json({ items: await volunteerShiftItems(ctx, who.userSub), cancelHours: CANCEL_HOURS });
+}
+
+/** R57 (D-098): the volunteer has seen the change notes of these shifts (once): they are removed from the sign-ups.
+ * Only the caller's own sign-ups (registrations/{shiftId}__{sub}); at most CHANGE_SEEN_MAX per call. */
+export const CHANGE_SEEN_MAX = 50;
+export async function clearChangeNotes(ctx: FirestoreContext, sub: string, shiftIds: string[]): Promise<number> {
+  const ids = [...new Set(shiftIds)].filter((id) => ID_PATTERN.test(id)).slice(0, CHANGE_SEEN_MAX);
+  if (ids.length === 0) return 0;
+  const now = new Date();
+  const write = (id: string) => ({
+    update: { name: docName(ctx, "registrations/" + regId(id, sub)), fields: toFields({ changeSeenAt: now }) },
+    updateMask: { fieldPaths: ["changeNote", "changeSeenAt"] }, // changeNote is left out of the fields: removed
+    currentDocument: { exists: true },
+  });
+  try {
+    await commit(ctx, ids.map(write));
+    return ids.length;
+  } catch (error) {
+    if (!(error instanceof FirestoreError)) throw error;
+  }
+  // one of them is gone (for example moved by the yearly archive): the others one by one (rare)
+  let cleared = 0;
+  for (const id of ids.slice(0, 10)) {
+    try { await commit(ctx, [write(id)]); cleared++; } catch (error) { if (!(error instanceof FirestoreError)) throw error; }
+  }
+  return cleared;
+}
+/** R57: one person's 「已看過」 calls — a page sends one per load; this only stops a loop from writing all day */
+export const CHANGE_SEEN_LIMIT: Limit = { limit: 30, windowMs: 10 * 60_000 };
+async function seenChanges(ctx: FirestoreContext, who: Who, body: Record<string, unknown>): Promise<Response> {
+  if (!take("changeseen:" + who.userSub, CHANGE_SEEN_LIMIT)) return fail("TOO_MANY_REQUESTS", 429);
+  const ids = Array.isArray(body.shiftIds) ? body.shiftIds.filter((id): id is string => typeof id === "string") : null;
+  if (!ids || ids.length === 0 || ids.length > CHANGE_SEEN_MAX) return fail("INVALID_INPUT", 400);
+  return json({ cleared: await clearChangeNotes(ctx, who.userSub, ids) });
 }
 
 // ---------------------------------------------------------------- R26: data for the LINE bot
@@ -506,7 +545,9 @@ export async function shiftsForLine(ctx: FirestoreContext, fromMs: number, toMs:
   return out;
 }
 
-export type LineMyShift = { taskTitle: string; location: string; startAt: string; endAt: string; myStartAt: string | null; status: "active" | "waitlisted"; flexible: boolean; taskKind?: TaskKind };
+export type LineMyShift = { taskTitle: string; location: string; startAt: string; endAt: string; myStartAt: string | null; status: "active" | "waitlisted"; flexible: boolean; taskKind?: TaskKind;
+  /** R57: the shift's id and its change note ("" when nothing changed since the volunteer last looked) */
+  shiftId?: string; change?: string };
 
 /** One volunteer's registrations (active or waitlisted) on shifts that have not ended, soonest first. */
 export async function myShiftsForLine(ctx: FirestoreContext, sub: string): Promise<LineMyShift[]> {
@@ -531,7 +572,7 @@ export async function myShiftsForLine(ctx: FirestoreContext, sub: string): Promi
     return {
       taskTitle: str(task.title), location: str(shift.location) || str(task.location), startAt: str(shift.startAt), endAt: str(shift.endAt),
       myStartAt: typeof reg.startAt === "string" ? reg.startAt : null, status: reg.status as "active" | "waitlisted", flexible: isFlexibleShift(shift),
-      taskKind: kindOf(task.kind),
+      taskKind: kindOf(task.kind), shiftId: str(reg.shiftId), change: str(reg.changeNote),
     };
   }).sort((a, b) => (timeMs(a.startAt) ?? 0) - (timeMs(b.startAt) ?? 0));
 }
@@ -1300,12 +1341,17 @@ async function updateSlot(
   if (input instanceof Response) return input;
   if (Object.keys(input).length === 0) return fail("NOTHING_TO_UPDATE", 400);
   const windowChange = input.startAt !== undefined || input.endAt !== undefined;
+  // R57: the window or place changed -> mark the sign-ups
+  const old = fromFields(before.fields);
+  const change: ShiftChange = { time: !sameMs(old.startAt, input.startAt) || !sameMs(old.endAt, input.endAt), place: input.location !== undefined && input.location !== str(old.location) };
   // chosen start times must stay inside the new window. The sign-ups are read before the transaction; R42: `before`
   // (the slot) was read first, and every sign-up change writes the slot, so a changed update time below means a
-  // sign-up changed in between and everything is read again (runAgainIfStale in updateShift).
+  // sign-up changed in between and everything is read again (runAgainIfStale in updateShift). R57: the same read
+  // gives the sign-ups to mark (one query, not two)
   const regs = windowChange
-    ? await runQuery(ctx, "registrations", { filters: [{ field: "shiftId", op: "EQUAL", value: shiftId }], select: ["status", "startAt"], limit: 1000 })
+    ? await runQuery(ctx, "registrations", { filters: [{ field: "shiftId", op: "EQUAL", value: shiftId }], select: ["status", "startAt", "changeNote"], limit: 1000 })
     : [];
+  const targets = await changeTargets(ctx, shiftId, old, change, windowChange ? regs : undefined);
   const path = "shifts/" + shiftId;
   // R25: reopening a cancelled slot that still has sign-ups counts them against the task's total again, so the
   // task and all its slots are read in the transaction to check the total
@@ -1320,7 +1366,7 @@ async function updateSlot(
   return inTransaction(ctx, paths, (docs, now) => {
     const doc = docs.get(path);
     if (!doc?.exists) return fail("NOT_FOUND", 404);
-    if (windowChange && doc.updateTime !== before.updateTime) return stale("SHIFT_CHANGED");
+    if ((windowChange || targets.length) && doc.updateTime !== before.updateTime) return stale("SHIFT_CHANGED");
     if (guard && docs.get(guard.path)?.updateTime !== guard.updateTime) return stale("TASK_CHANGED");
     const current = fromFields(doc.fields);
     if (!isFlexibleShift(current)) return fail("NOT_FLEXIBLE", 409);
@@ -1359,9 +1405,10 @@ async function updateSlot(
         { update: { name: docName(ctx, path), fields: toFields(values) }, updateMask: { fieldPaths: Object.keys(values) }, currentDocument: { exists: true } },
         ...(guard ? [taskTouch(ctx, guard, now)] : []),
         ...yearMoveWrites(ctx, yearMove), // R43 (the slot's update time is checked above: windowChange)
+        ...changeWrites(ctx, targets, change, now),
         audit(ctx, who.userSub, "shift_update", path, now),
       ],
-      response: json({ id: shiftId }),
+      response: json({ id: shiftId, notified: targets.length }),
     };
   });
 }
@@ -1406,11 +1453,20 @@ async function updateShiftOnce(ctx: FirestoreContext, who: Who, shiftId: string,
   if (input instanceof Response) return input;
   if (Object.keys(input).length === 0) return fail("NOTHING_TO_UPDATE", 400);
   const path = "shifts/" + shiftId;
+  // R57: date／time (start or length) or place changed -> mark the sign-ups (read after `before`, checked below)
+  const old = fromFields(before.fields);
+  const oldDur = durations(old);
+  const change: ShiftChange = {
+    time: !sameMs(old.startAt, input.startAt) || (input.durationHours !== undefined && input.durationHours !== oldDur.durationHours) ||
+      (input.durationMaxHours !== undefined && input.durationMaxHours !== oldDur.durationMaxHours),
+    place: input.location !== undefined && input.location !== str(old.location),
+  };
+  const targets = await changeTargets(ctx, shiftId, old, change);
   return inTransaction(ctx, guard ? [path, guard.path] : [path], (docs, now) => {
     const doc = docs.get(path);
     if (!doc?.exists) return fail("NOT_FOUND", 404);
     if (guard && docs.get(guard.path)?.updateTime !== guard.updateTime) return stale("TASK_CHANGED");
-    if (yearMove && doc.updateTime !== before.updateTime) return stale("SHIFT_CHANGED");
+    if ((yearMove || targets.length) && doc.updateTime !== before.updateTime) return stale("SHIFT_CHANGED");
     const current = fromFields(doc.fields);
     const asDate = (value: unknown): Date | null => (timeMs(value) === null ? null : new Date(timeMs(value)!));
     const existing = durations(current);
@@ -1439,9 +1495,10 @@ async function updateShiftOnce(ctx: FirestoreContext, who: Who, shiftId: string,
         { update: { name: docName(ctx, path), fields: toFields(values) }, updateMask: { fieldPaths: Object.keys(values) }, currentDocument: { exists: true } },
         ...(guard ? [taskTouch(ctx, guard, now)] : []),
         ...yearMoveWrites(ctx, yearMove),
+        ...changeWrites(ctx, targets, change, now),
         audit(ctx, who.userSub, "shift_update", path, now),
       ],
-      response: json({ id: shiftId }),
+      response: json({ id: shiftId, notified: targets.length }),
     };
   });
 }
@@ -1455,6 +1512,36 @@ function yearMoveWrites(ctx: FirestoreContext, move: YearMove | null): Array<Rec
     currentDocument: { exists: true },
   }));
 }
+
+// R57 (2026-12-19, D-098): when an admin changes the date, time or place of a shift that people have signed up for
+// (or are waiting for), each of their sign-ups gets `changeNote` ("time", "place" or "time,place"), written with the
+// shift. The volunteer's 我的班表／任務清單 (and LINE 我的班表) show it once — those lists read the sign-ups anyway — and
+// then clear it (POST /api/shifts/changes/seen, or the LINE reply itself).
+type ShiftChange = { time: boolean; place: boolean };
+type ChangeTarget = { id: string; note: string };
+const CHANGE_KINDS = ["time", "place"] as const;
+function mergeNote(old: string, change: ShiftChange): string {
+  const kinds = new Set(old.split(",").filter((k) => (CHANGE_KINDS as readonly string[]).includes(k)));
+  if (change.time) kinds.add("time");
+  if (change.place) kinds.add("place");
+  return CHANGE_KINDS.filter((k) => kinds.has(k)).join(",");
+}
+/** the sign-ups to mark (active or waiting), read only when something people need to know changed */
+const needsMarks = (before: Values, change: ShiftChange) => (change.time || change.place) && num(before.registeredCount) + num(before.waitlistCount) > 0;
+async function changeTargets(ctx: FirestoreContext, shiftId: string, before: Values, change: ShiftChange, read?: Array<{ id: string; fields: Record<string, FsValue> | undefined }>): Promise<ChangeTarget[]> {
+  if (!needsMarks(before, change)) return [];
+  const regs = read ?? await runQuery(ctx, "registrations", { filters: [{ field: "shiftId", op: "EQUAL", value: shiftId }], select: ["status", "changeNote"], limit: 1000 });
+  return regs.filter((doc) => { const st = fromFields(doc.fields).status; return st === "active" || st === "waitlisted"; })
+    .map((doc) => ({ id: doc.id, note: str(fromFields(doc.fields).changeNote) }));
+}
+function changeWrites(ctx: FirestoreContext, targets: ChangeTarget[], change: ShiftChange, now: Date): Array<Record<string, unknown>> {
+  return targets.map((t) => ({
+    update: { name: docName(ctx, "registrations/" + t.id), fields: toFields({ changeNote: mergeNote(t.note, change), changedAt: now }) },
+    updateMask: { fieldPaths: ["changeNote", "changedAt"] },
+    currentDocument: { exists: true },
+  }));
+}
+const sameMs = (a: unknown, b: Date | null | undefined) => b === undefined || (timeMs(a) ?? null) === (b === null ? null : b.getTime());
 
 function taipeiDate(ms: number): string {
   return new Date(ms + TAIPEI_OFFSET_MS).toISOString().slice(0, 10);
@@ -2147,6 +2234,7 @@ export async function handleSchedulingRequest(request: Request, env: Env, url: U
   on(/^\/api\/shifts\/([^/]+)\/register$/, "POST", "register");
   on(/^\/api\/shifts\/([^/]+)\/cancel$/, "POST", "cancel_own");
   on(/^\/api\/shifts\/([^/]+)\/start$/, "POST", "start_own");
+  on(/^\/api\/shifts\/changes\/seen$/, "POST", "changes_seen"); // R57
   on(/^\/api\/admin\/tasks$/, "GET", "task_list");
   on(/^\/api\/admin\/tasks$/, "POST", "task_create");
   on(/^\/api\/admin\/tasks\/archive$/, "POST", "task_archive");
@@ -2194,6 +2282,7 @@ export async function handleSchedulingRequest(request: Request, env: Env, url: U
       case "volunteer_list": return await listVolunteerShifts(ctx, who);
       case "my_records": return await myRecords(ctx, who);
       case "my_history": return await myHistory(ctx, who);
+      case "changes_seen": return await seenChanges(ctx, who, body);
       case "task_delete": return await deleteTask(ctx, who, params[0]);
       case "shift_delete": return await deleteShift(ctx, who, params[0]);
       case "attendance": {

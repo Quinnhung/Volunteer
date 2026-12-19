@@ -33,7 +33,7 @@ if (unknown.length > 0) {
 // R43: r43 marks attendance a few hours back and moves a shift one day back),
 // so from mid-December to 2 January (Taiwan time) they run as of 40 days earlier (tests/clock-shift.mjs);
 // the year boundary itself is tested in r39 and r40.
-const YEAR_END_SUITES = new Set(["scheduling", "r20", "r23", "r25", "r41", "r43"]);
+const YEAR_END_SUITES = new Set(["scheduling", "r20", "r23", "r25", "r41", "r43", "r57"]);
 const taipei = new Date(Date.now() + 8 * 3600_000);
 const nearYearEnd = (taipei.getUTCMonth() === 11 && taipei.getUTCDate() >= 15) || (taipei.getUTCMonth() === 0 && taipei.getUTCDate() <= 2);
 const CLOCK_SHIFT_MS = nearYearEnd ? -40 * 86400_000 : 0;
