@@ -107,6 +107,7 @@
 | D-096 | 依任務改任務下拉（一次一個條件）、志工端時間「下午 14:00」（網站與 LINE）、用詞統一（聯繫廠內人員、還有 N 個名額、執勤、出席、服務紀錄）、網站已更新提示、自動備份星期一重試（R55） | 有效 |
 | D-097 | 排程星期改寫英文縮寫（Cloudflare 1＝星期日），自動備份回到台灣時間星期日 03:00、星期一重試生效（R56） | 有效 |
 | D-098 | 班次改日期／時間或地點：有人登記時管理員先確認、存後提醒通知志工；志工在網站或 LINE 看到一次「本班次…已更新」；健康檢查 GAS 放 repo（R57） | 有效 |
+| D-099 | 本機照片裁切與日期浮水印工具 `tools/local-watermark-tool.html`（照片不上傳；裁切、水印、資料夾判斷逐字複製 gas/Code.gs；HEIC 依拍攝日期轉檔；孤兒 _wm 移到「已移除」）（R58） | 有效 |
 
 ## D-001：改採純網頁
 
@@ -1216,3 +1217,16 @@
 - **負擔**：志工讀清單不多讀（本來就讀自己的登記）；管理員改時間＋地點時多讀這個班次的登記一次、多寫 N 筆（同一次 commit）；彈性時段改時間本來就讀登記，合併成一次查詢；每位志工看過一次寫 1 筆。
 - **沒有涵蓋**：在「編輯任務」改任務地點，而班次地點留空（沿用任務地點）時不標示；這種情況請管理員自行通知。
 - **健康檢查 GAS**（`gas/HealthCheck.gs`，另一個 Apps Script 專案，不和照片水印放一起）：每小時讀 `/api/health` 與首頁，連續 2 次不正常才用 Google（MailApp）寄信、沒恢復每 12 小時再提醒、恢復寄「已恢復」；網址與收件人放指令碼屬性 `HEALTH_SITE_URL`、`HEALTH_MAIL_TO`，repo 不放網址、Email 或密鑰。設定步驟在 `gas/README.md`。
+
+## D-099：本機照片裁切與日期浮水印工具（R58）
+
+- 狀態：Accepted（2026-12-21；專案擁有者貼【討論結論】，Claude 審查後確認：照片資料夾**不是**雲端硬碟同步資料夾；孤兒 `_wm` 不直接刪除；「像素一致」指日期浮水印的樣子；HEIC 轉檔依拍攝日期建立日期子資料夾）
+- **形式**：單一網頁檔 `tools/local-watermark-tool.html`，Windows 上用 Chrome／Edge 雙擊開啟（`file://`），以 File System Access API 讀寫使用者選的資料夾，照片不上傳。網站與 Cloudflare 不發布它；放在 repo 供下載、版本比對與一鍵更新。
+- **和線上一致**：`classifyFolderByName_`、`buildNewMonthFolderName_`、`computeTargetOutputDimensions_`、`computeRequiredThumbLongEdge_`、`centerCropAndResizeRgb_`、`drawVectorDateWatermark_`（含向量字型與輔助函式）、`buildOutputFileName_`、`extractDateFromText_` 從 `gas/Code.gs` 逐字複製（`tools/src/build-local-watermark-tool.mjs` 由 template 產生；`tests/r58` 檢查逐字相同，並讓兩邊處理同一批像素逐 byte 比對）。處理流程比照線上：EXIF 轉正 → 大圖先縮到線上取縮圖的大小（`computeRequiredThumbLongEdge_`）→ gas 的中央裁切縮放 → gas 的日期水印 → JPG（品質預設 0.92，可在本機調整）。照片本身的像素因解碼與 JPEG 壓縮不同，不會和線上逐點相同；日期水印的位置、大小、字形、描邊與輸出尺寸相同。透明部分當白色（同 gas）。
+- **資料夾**：比照 `scanFullHierarchy_`：根目錄第一層的月份資料夾展開為日期資料夾，其他第一層資料夾本身當日期資料夾；另外（本機才有）自訂資料夾底下以日期命名的子資料夾也處理（HEIC 轉檔會建立）。略過「已加水印_WM」與「原始檔_HEIC」。根目錄直接放的照片不處理（同線上）。範圍可選全部、月份資料夾或單一日期資料夾。
+- **對帳**：已有對應 `_wm` 就跳過（原檔不動）。兩張照片對到同一個 `_wm` 檔名（例如 X.jpg 與 X.png）時只做第一張並列出。資料夾名稱沒有日期時，水印用照片 EXIF 拍攝日期，沒有再用檔案修改日期（線上用雲端硬碟建立時間）。
+- **孤兒 `_wm`**：本機沒有「來源ID」，以檔名配對（`主檔名_wm.jpg／.png` 對同主檔名的任何照片，含 HEIC）；原檔不在時**移到「已加水印_WM／已移除」**（同名加 (2)），不直接刪除（瀏覽器在本機刪檔不進資源回收筒）。其他名稱的檔案不動。預設勾選。
+- **月份整理**：比照 `organizeDateFoldersIntoMonths_`：根目錄的日期資料夾移入第一個同年月的月份資料夾，沒有就建立（前綴＋YYYY-MM＋後綴）；月份資料夾裡已有同名時**不搬移、不合併、不刪除**，照常加水印並列出。瀏覽器支援就直接搬移；否則先詢問，再複製、逐一核對名稱與大小，一致才刪除根目錄的舊資料夾，失敗就刪除複製到一半的資料夾、保留原資料夾。可在加水印前勾選，或單獨執行。
+- **HEIC 轉 JPG**：heic2any 0.0.4（MIT）：先載入同資料夾的 `heic2any.min.js`，沒有才用 jsDelivr。HEIC 已在日期資料夾 → jpg 放同一個資料夾；其他（根目錄、月份資料夾、自訂資料夾）→ 放進以 EXIF 拍攝日期命名的子資料夾（沒有拍攝日期用檔案修改日期，並在紀錄標示）。同名 jpg 已存在就跳過。原檔：移入同資料夾的「原始檔_HEIC」（預設）、留在原地、或確認 jpg 寫入且大小 > 0 後刪除。
+- **規格同步**：啟動時讀 main 的 `gas/Config.gs`（GitHub raw，公開；8 秒逾時、加時間參數避免快取），只解析 `CONFIG` 物件字面值（略過 getter 與函式、不執行程式），逐欄檢查範圍與名稱字元，不合理的欄位用預設值；也接受 JSON（整個物件或 `{"CONFIG":…}`）。成功存 localStorage；失敗用上次的快取，再沒有用內建 `DEFAULT_CONFIG`。工具不含、不讀、不送資料夾 ID 與密鑰。
+- **自我更新**：讀 main 的 `tools/local-watermark-tool.html`，比較 `TOOL_VERSION`（語意化版本），較新時顯示橘色橫幅；按下用 `showSaveFilePicker` 讓使用者覆蓋原檔，不支援或失敗時下載新版。能合併到 main 的人發布的版本會在使用者電腦上有所選資料夾的讀寫權限（與網站相同的信任範圍）。
