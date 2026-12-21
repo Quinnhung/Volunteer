@@ -1,5 +1,5 @@
 // R58 (2026-12-21, D-099): the local photo tool (tools/local-watermark-tool.html). Its image and folder functions are
-// copied word for word from gas/Code.gs, so the date watermark, the output size and the folder decisions are the same
+// copied word for word from gas/VFS_Jpgwm_Code.gs, so the date watermark, the output size and the folder decisions are the same
 // as online. Here both are run side by side in Node: the same inputs must give the same bytes.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -13,16 +13,16 @@ const check = (n: string, c: boolean, info?: unknown) => { console.log((c ? "PAS
 
 const html = read("tools/local-watermark-tool.html");
 const template = read("tools/src/local-watermark-tool.template.html");
-const code = read("gas/Code.gs").replace(/\r\n/g, "\n");
+const code = read("gas/VFS_Jpgwm_Code.gs").replace(/\r\n/g, "\n");
 
 // ================================================================ 1. the copy is word for word and up to date
-for (const name of GAS_FUNCTIONS) check("same as gas/Code.gs: " + name, html.includes(functionSource(code, name)));
-const rebuilt = template.replace("/*@@GAS_FUNCTIONS@@*/", () => GAS_FUNCTIONS.map((n) => "// 來源：gas/Code.gs " + n + "\n" + functionSource(code, n)).join("\n\n"));
+for (const name of GAS_FUNCTIONS) check("same as gas/VFS_Jpgwm_Code.gs: " + name, html.includes(functionSource(code, name)));
+const rebuilt = template.replace("/*@@GAS_FUNCTIONS@@*/", () => GAS_FUNCTIONS.map((n) => "// 來源：gas/VFS_Jpgwm_Code.gs " + n + "\n" + functionSource(code, n)).join("\n\n"));
 check("tools/local-watermark-tool.html is the built template (run node tools/src/build-local-watermark-tool.mjs after changing either)", rebuilt === html);
 
 // ================================================================ 2. run both
 const gas: any = vm.createContext({ console, Math, Date, JSON, Uint8Array, PropertiesService: { getScriptProperties: () => ({ getProperty: () => "" }) } });
-vm.runInContext(read("gas/Config.gs") + "\n" + code, gas);
+vm.runInContext(read("gas/VFS_Jpgwm_Config.gs") + "\n" + code, gas);
 const script = html.slice(html.indexOf("<script>") + 8, html.indexOf("// @@PURE-END"));
 const tool: any = vm.createContext({ console, Math, Date, JSON, Uint8Array, DataView, Map, Set, Number, String, Array, Object, Error });
 vm.runInContext(script, tool);
@@ -30,7 +30,7 @@ const T = (expr: string) => vm.runInContext(expr, tool);
 const G = (expr: string) => vm.runInContext(expr, gas);
 
 const gasConfig = G("JSON.stringify({ MONTH_ARCHIVE: CONFIG.MONTH_ARCHIVE, WM_SUBFOLDER_NAME: CONFIG.WM_SUBFOLDER_NAME, OUTPUT_SUFFIX: CONFIG.OUTPUT_SUFFIX, OUTPUT_FORMAT: CONFIG.OUTPUT_FORMAT, TARGET_SHORT_EDGE: CONFIG.TARGET_SHORT_EDGE, TARGET_LONG_EDGE: CONFIG.TARGET_LONG_EDGE, WATERMARK: CONFIG.WATERMARK })");
-check("DEFAULT_CONFIG has the values of gas/Config.gs (no folder ID, no secret)", T("JSON.stringify(DEFAULT_CONFIG)") === gasConfig, { tool: T("JSON.stringify(DEFAULT_CONFIG)"), gas: gasConfig });
+check("DEFAULT_CONFIG has the values of gas/VFS_Jpgwm_Config.gs (no folder ID, no secret)", T("JSON.stringify(DEFAULT_CONFIG)") === gasConfig, { tool: T("JSON.stringify(DEFAULT_CONFIG)"), gas: gasConfig });
 
 const names = ["2026-09-15", "20260915", "2026.09.15", "2026年09月15日", "活動_2026-09-15_淨灘", "115-09-15", "115.09.15 環境日", "2026-09", "專案_2026-11_結案", "2026年9月",
   "202609", "活動_202611_照片", "115-09", "115年9月", "手機匯入", "2026-13-01", "2026-02-31", "12026-09-15", "IMG_20260915_1234", "", "2026-12-21 (2)"];
@@ -81,9 +81,9 @@ check("new month folder name with prefix and suffix: same as online", (() => {
 })());
 
 // ================================================================ 3. the specification from the internet
-const parsed = T(`JSON.stringify(sanitizeConfig(parseRemoteConfig(${JSON.stringify(read("gas/Config.gs"))}), DEFAULT_CONFIG))`);
-check("gas/Config.gs as it is in the repo: read without running it (getters skipped); every field accepted", parsed === JSON.stringify({ config: JSON.parse(gasConfig), rejected: [] }), parsed);
-const changed = read("gas/Config.gs").replace("WM_SUBFOLDER_NAME: '已加水印_WM'", "WM_SUBFOLDER_NAME: '浮水印'").replace("HEIGHT_RATIO: 0.028", "HEIGHT_RATIO: 0.04");
+const parsed = T(`JSON.stringify(sanitizeConfig(parseRemoteConfig(${JSON.stringify(read("gas/VFS_Jpgwm_Config.gs"))}), DEFAULT_CONFIG))`);
+check("gas/VFS_Jpgwm_Config.gs as it is in the repo: read without running it (getters skipped); every field accepted", parsed === JSON.stringify({ config: JSON.parse(gasConfig), rejected: [] }), parsed);
+const changed = read("gas/VFS_Jpgwm_Config.gs").replace("WM_SUBFOLDER_NAME: '已加水印_WM'", "WM_SUBFOLDER_NAME: '浮水印'").replace("HEIGHT_RATIO: 0.028", "HEIGHT_RATIO: 0.04");
 check("…a changed value online is used", T(`(() => { const c = sanitizeConfig(parseRemoteConfig(${JSON.stringify(changed)}), DEFAULT_CONFIG).config; return c.WM_SUBFOLDER_NAME + '|' + c.WATERMARK.HEIGHT_RATIO; })()`) === "浮水印|0.04");
 check("JSON is accepted too (flat, or inside {\"CONFIG\": …})",
   T(`sanitizeConfig(parseRemoteConfig('{"OUTPUT_SUFFIX":"_dated","WATERMARK":{"MIN_FONT_PX":20}}'), DEFAULT_CONFIG).config.OUTPUT_SUFFIX`) === "_dated" &&
@@ -104,8 +104,8 @@ check("local changes: JPG quality 0.5–1, month prefix／suffix; nothing else",
 // ================================================================ 4. self-update
 check("version: read from the html; 1.0.10 > 1.0.9 > 1.0.0", T("versionInHtml(" + JSON.stringify(html) + ")") === T("TOOL_VERSION") && /^\d+\.\d+\.\d+$/.test(T("TOOL_VERSION")) &&
   T("compareVersions('1.0.10', '1.0.9')") > 0 && T("compareVersions('1.0.9', '1.0.0')") > 0 && T("compareVersions('1.0.0', '1.0.0')") === 0 && T("compareVersions('0.9.9', '1.0.0')") < 0 && T("versionInHtml('<html>')") === null);
-check("addresses: the public repo's gas/Config.gs and this file on main; heic2any 0.0.4 next to the file, then the CDN",
-  T("REMOTE_CONFIG_URL") === "https://raw.githubusercontent.com/Quinnhung/Volunteer/main/gas/Config.gs" &&
+check("addresses: the public repo's gas/VFS_Jpgwm_Config.gs and this file on main; heic2any 0.0.4 next to the file, then the CDN",
+  T("REMOTE_CONFIG_URL") === "https://raw.githubusercontent.com/Quinnhung/Volunteer/main/gas/VFS_Jpgwm_Config.gs" &&
   T("REMOTE_TOOL_HTML_URL") === "https://raw.githubusercontent.com/Quinnhung/Volunteer/main/tools/local-watermark-tool.html" &&
   T("HEIC_LIB_LOCAL_FILE") === "heic2any.min.js" && T("HEIC_LIB_CDN_URL") === "https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js");
 check("the tool knows nothing secret: no folder ID, no webhook secret, no Apps Script address; runs no downloaded code (no eval)",

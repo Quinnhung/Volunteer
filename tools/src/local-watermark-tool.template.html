@@ -168,9 +168,9 @@
 //   一、集中參數區（日後維護只需修改這裡）
 // ====================================================================
 // 本機工具版本（語意化版本號）：發布新版時加大，大家的工具會提示「一鍵更新」
-const TOOL_VERSION = '1.0.0';
-// 線上公開規格：網站公開 repo 的 gas/Config.gs（也接受同欄位的 JSON）
-const REMOTE_CONFIG_URL = 'https://raw.githubusercontent.com/Quinnhung/Volunteer/main/gas/Config.gs';
+const TOOL_VERSION = '1.0.1';
+// 線上公開規格：網站公開 repo 的 gas/VFS_Jpgwm_Config.gs（也接受同欄位的 JSON）
+const REMOTE_CONFIG_URL = 'https://raw.githubusercontent.com/Quinnhung/Volunteer/main/gas/VFS_Jpgwm_Config.gs';
 // 線上最新版的本工具（檢查新版與一鍵更新用）
 const REMOTE_TOOL_HTML_URL = 'https://raw.githubusercontent.com/Quinnhung/Volunteer/main/tools/local-watermark-tool.html';
 // HEIC 解碼套件：先找和本檔案放在同一個資料夾的 heic2any.min.js（離線也能用），找不到才從 CDN 載入
@@ -184,7 +184,7 @@ const DEFAULT_JPEG_QUALITY = 0.92;
 const HEIC_BACKUP_FOLDER = '原始檔_HEIC';
 // 「原檔已不在」的浮水印檔移到這個子資料夾（在浮水印資料夾裡面）
 const ORPHAN_FOLDER = '已移除';
-// 和 gas/Config.gs 的 CONFIG 欄位一致的出廠預設（不含資料夾 ID 與密鑰：本工具不需要也不會讀取它們）
+// 和 gas/VFS_Jpgwm_Config.gs 的 CONFIG 欄位一致的出廠預設（不含資料夾 ID 與密鑰：本工具不需要也不會讀取它們）
 const DEFAULT_CONFIG = {
   MONTH_ARCHIVE: { ENABLED: true, MONTH_PREFIX: '', MONTH_SUFFIX: '' },
   WM_SUBFOLDER_NAME: '已加水印_WM',
@@ -203,11 +203,11 @@ const DEFAULT_CONFIG = {
   }
 };
 
-// 目前生效的規格（下面移植自 gas/Code.gs 的函式直接讀這個變數，名稱必須是 CONFIG）
+// 目前生效的規格（下面移植自 gas/VFS_Jpgwm_Code.gs 的函式直接讀這個變數，名稱必須是 CONFIG）
 let CONFIG = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
 
 // ====================================================================
-//   二、移植自 gas/Code.gs（逐字相同，請勿在這裡修改；改 Code.gs 後重新產生本檔）
+//   二、移植自 gas/VFS_Jpgwm_Code.gs（逐字相同，請勿在這裡修改；改 gas/VFS_Jpgwm_Code.gs 後重新產生本檔）
 // ====================================================================
 // @@GAS-BEGIN
 /*@@GAS_FUNCTIONS@@*/
@@ -313,7 +313,7 @@ function parseObjectLiteral(src, start) {
   return obj();
 }
 
-/** 從線上文字取出規格：可以是 gas/Config.gs（const CONFIG = {...}），或 JSON（整個物件，或 { "CONFIG": {...} }） */
+/** 從線上文字取出規格：可以是 gas/VFS_Jpgwm_Config.gs（const CONFIG = {...}），或 JSON（整個物件，或 { "CONFIG": {...} }） */
 function parseRemoteConfig(text) {
   const t = String(text || '').replace(/^\uFEFF/, '').trim();
   let raw;

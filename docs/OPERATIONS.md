@@ -795,9 +795,9 @@ D-086。網站和 LINE 卡片的用詞改成正向、邀請的語氣，兩邊一
 ### 32.1 設定（超級管理員，一次）
 
 1. **換一組新密鑰**（2026-12-17 舊密鑰曾寫在程式裡並貼到對話，不再使用）：電腦執行 `openssl rand -base64 32`，或用密碼管理器產生 40 個字元以上的隨機字串。
-2. **更新 Apps Script 程式**：打開 Apps Script 專案，把 `Config.gs` 換成 repo 的 `gas/Config.gs`、`程式碼.gs` 換成 `gas/Code.gs`（全選、貼上、儲存）。新的 `Config.gs` 不含資料夾 ID 與密鑰。
+2. **更新 Apps Script 程式**：R59 起用第 36 節（`checkRepoUpdate` → `applyRepoUpdate`）從 repo 更新；檔案為 `gas/VFS_Jpgwm_Config.gs`、`gas/VFS_Jpgwm_Code.gs`，不含資料夾 ID 與密鑰。
 3. **指令碼屬性**：左側「專案設定」（齒輪）→「指令碼屬性」→ 新增 `ROOT_FOLDER_ID`（網站主資料夾底下「照片」子資料夾的 ID）與 `GAS_WATERMARK_WEBHOOK_TOKEN`（第 1 步的新密鑰）→ 儲存。
-4. **部署**：「部署」→「管理部署作業」→ 鉛筆 →「版本：新版本」→「部署」（第一次則「新增部署作業」→ 類型「網頁應用程式」、執行身分「我」、存取權「所有人」）。複製網頁應用程式網址（結尾是 `/exec`）。
+4. **部署**：R59 起 `applyRepoUpdate` 會自動讓部署改用新版本（第一次則手動「新增部署作業」→ 類型「網頁應用程式」、執行身分「我」、存取權「所有人」）。複製網頁應用程式網址（結尾是 `/exec`）。
 5. **Cloudflare**：「Workers 和 Pages」→ `volunteer-flow-sync` →「設定」→「變數和祕密」→「新增」：
    - 類型「文字」，名稱 `GAS_WATERMARK_URL`，值貼第 4 步的網址；
    - 類型「祕密」，名稱 `GAS_WATERMARK_WEBHOOK_TOKEN`，值貼第 1 步的新密鑰 → 部署。
@@ -926,7 +926,7 @@ R55 起 LINE 的「我的時數」改稱「服務紀錄」。圖文選單如果�
 
 1. GitHub → `tools` → `local-watermark-tool.html` → 右上「Download raw file」，存到固定位置（例如「文件\照片工具\」）。
 2. 用 **Chrome 或 Edge** 雙擊打開（Firefox、Safari 不能讀寫本機資料夾）。
-3. 上方顯示「規格：已同步線上最新規格」代表已讀到 repo 的 `gas/Config.gs`；沒網路時顯示「離線模式」，照樣可以用。
+3. 上方顯示「規格：已同步線上最新規格」代表已讀到 repo 的 `gas/VFS_Jpgwm_Config.gs`（R59 前的 v1.0.0 讀 `gas/Config.gs`，改名後會顯示離線模式並提示更新）；沒網路時顯示「離線模式」，照樣可以用。
 4. 「選擇照片根資料夾」→ 選放照片的資料夾 → 瀏覽器詢問時選「編輯檔案」。**不要選雲端硬碟電腦版的同步資料夾**（本機改動會同步上雲端，和線上 GAS 互相干擾）。
 
 ### 35.2 資料夾怎麼放
@@ -950,4 +950,15 @@ R55 起 LINE 的「我的時數」改稱「服務紀錄」。圖文選單如果�
 
 - 有新版時上方出現橘色提示 →「一鍵更新本機檔案」→ 選原本的 html 覆蓋；不能覆蓋時會下載到「下載」資料夾，請用它取代舊檔。
 - 「③ 規格檢視與進階設定」可看目前規格與來源，並在這台電腦調整 JPG 品質、新建月資料夾的前綴／後綴；「還原為線上同步規格」取消調整。
-- 維護：改 `tools/src/local-watermark-tool.template.html` 或 `gas/Code.gs` 後執行 `node tools/src/build-local-watermark-tool.mjs` 重新產生；發布新版要把 `TOOL_VERSION` 加大。`gas/Code.gs` 的裁切或水印改了而沒有重新產生，`tests/r58` 會失敗提醒。
+- 維護：改 `tools/src/local-watermark-tool.template.html` 或 `gas/VFS_Jpgwm_Code.gs` 後執行 `node tools/src/build-local-watermark-tool.mjs` 重新產生；發布新版要把 `TOOL_VERSION` 加大。`gas/Code.gs` 的裁切或水印改了而沒有重新產生，`tests/r58` 會失敗提醒。
+
+## 36. Apps Script 從 repo 更新（R59，D-100）
+
+照片加浮水印與健康檢查的程式只改 repo 的 `gas/`；Apps Script 專案用 `RepoSync.gs` 自己讀 GitHub 的公開檔案，**你看過差異再更新**。不需要把 Google 權限交給 GitHub。第一次設定的逐步說明在 `gas/README.md`「三、從 repo 更新」。
+
+- **每次 repo 的 `gas/` 合併後**：打開該 Apps Script 專案 → 函式選 `checkRepoUpdate` →「執行」→ 看「執行記錄」的差異 → 沒問題選 `applyRepoUpdate` →「執行」。兩個專案各做一次（只改到其中一個的檔案時，另一個檢查會顯示「完全相同」）。
+- 照片加浮水印更新後，網頁應用程式的部署自動改用新版本，網址不變，Cloudflare 不用改。
+- 記錄提醒「appsscript.json 有改」時，再執行一次 `checkRepoUpdate` 並允許授權。
+- 有問題：`restoreLastBackup` 換回更新前的備份。
+- 不要直接在 Apps Script 編輯器改程式（下次更新會被蓋掉）；指令碼屬性與觸發條件不受影響。
+- 本機工具（第 35 節）讀的規格檔改名為 `gas/VFS_Jpgwm_Config.gs`：舊的 v1.0.0 會顯示離線模式（用快取，仍可使用）並出現更新提示，更新到 v1.0.1 即可。
