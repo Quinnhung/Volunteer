@@ -108,6 +108,7 @@
 | D-097 | 排程星期改寫英文縮寫（Cloudflare 1＝星期日），自動備份回到台灣時間星期日 03:00、星期一重試生效（R56） | 有效 |
 | D-098 | 班次改日期／時間或地點：有人登記時管理員先確認、存後提醒通知志工；志工在網站或 LINE 看到一次「本班次…已更新」；健康檢查 GAS 放 repo（R57） | 有效 |
 | D-099 | 本機照片裁切與日期浮水印工具 `tools/local-watermark-tool.html`（照片不上傳；裁切、水印、資料夾判斷逐字複製 gas/Code.gs；HEIC 依拍攝日期轉檔；孤兒 _wm 移到「已移除」）（R58） | 有效 |
+| D-100 | Apps Script 從 repo 更新自己（`gas/RepoSync.gs`：checkRepoUpdate 看差異 → applyRepoUpdate 備份後更新、部署改新版本；不交出 Google 憑證）；照片加浮水印檔名加 `VFS_Jpgwm_` 前綴（R59） | 有效 |
 
 ## D-001：改採純網頁
 
@@ -1230,3 +1231,12 @@
 - **HEIC 轉 JPG**：heic2any 0.0.4（MIT）：先載入同資料夾的 `heic2any.min.js`，沒有才用 jsDelivr。HEIC 已在日期資料夾 → jpg 放同一個資料夾；其他（根目錄、月份資料夾、自訂資料夾）→ 放進以 EXIF 拍攝日期命名的子資料夾（沒有拍攝日期用檔案修改日期，並在紀錄標示）。同名 jpg 已存在就跳過。原檔：移入同資料夾的「原始檔_HEIC」（預設）、留在原地、或確認 jpg 寫入且大小 > 0 後刪除。
 - **規格同步**：啟動時讀 main 的 `gas/Config.gs`（GitHub raw，公開；8 秒逾時、加時間參數避免快取），只解析 `CONFIG` 物件字面值（略過 getter 與函式、不執行程式），逐欄檢查範圍與名稱字元，不合理的欄位用預設值；也接受 JSON（整個物件或 `{"CONFIG":…}`）。成功存 localStorage；失敗用上次的快取，再沒有用內建 `DEFAULT_CONFIG`。工具不含、不讀、不送資料夾 ID 與密鑰。
 - **自我更新**：讀 main 的 `tools/local-watermark-tool.html`，比較 `TOOL_VERSION`（語意化版本），較新時顯示橘色橫幅；按下用 `showSaveFilePicker` 讓使用者覆蓋原檔，不支援或失敗時下載新版。能合併到 main 的人發布的版本會在使用者電腦上有所選資料夾的讀寫權限（與網站相同的信任範圍）。
+
+## D-100：Apps Script 從 repo 更新自己（R59）
+
+- 狀態：Accepted（2026-12-21；專案擁有者希望只維護 repo 的 `gas/*.gs`。Claude 先建議 GitHub Actions＋clasp 自動推送，擁有者決定**不把 Google 憑證放到 GitHub（即使是 Environment 機密）**，改為 Apps Script 自己檢查 repo、擁有者確認後才更新；照片加浮水印的檔案加前綴 `VFS_Jpgwm_`）
+- **檔案**：`gas/Config.gs`、`gas/Code.gs` 改名 `gas/VFS_Jpgwm_Config.gs`、`gas/VFS_Jpgwm_Code.gs`（內容只改註解）；新增 `gas/RepoSync.gs`（兩個專案共用，照片加浮水印裡叫 `VFS_Jpgwm_RepoSync`、健康檢查裡叫 `RepoSync`）、`gas/sync-manifest.json`（專案 → 檔案對照，`SYNC_PROJECT` 為 `VFS_Jpgwm` 或 `VFS_Health`）、`gas/manifests/*.appsscript.json`（擁有者提供的設定原樣保留，只加 `oauthScopes`）。
+- **權限**：照片加浮水印 `drive`、`script.external_request`、`script.projects`、`script.deployments`；健康檢查 `script.external_request`、`script.send_mail`、`script.scriptapp`、`script.projects`。需要帳號設定「Google Apps Script API」開啟；少數預設 Cloud 專案沒有啟用 API 時，改連到 `volunteer-flow-sync` Cloud 專案（gas/README 有步驟）。
+- **流程**：`checkRepoUpdate` 讀 GitHub commit API 取得 main 最新 commit（拿不到時讀 main），依該 commit 讀 raw 檔案，與 `projects.getContent` 比對（.gs 忽略換行格式與結尾空白、appsscript.json 比較 JSON 內容），在執行記錄列出新增／修改（起始行、刪除與加入行數、前 12 行）／將移除，記下 commit 與內容雜湊（24 小時有效）。`applyRepoUpdate` 依記下的 commit 重新讀取，雜湊不同就停止；先 `versions.create` 備份，再 `updateContent`（只留清單上的檔案）；網頁應用程式再建立新版本並 `deployments.update` 原部署（`SYNC_DEPLOYMENT_ID`，網址不變）。`restoreLastBackup` 讀備份版本內容寫回並讓部署改用備份版本。
+- **不做**：自動定時更新（擁有者每次確認）；從 GitHub 執行程式（只讀檔案文字，由 Apps Script API 寫入）。
+- **本機工具**（D-099）讀的規格檔跟著改名，`TOOL_VERSION` 1.0.1。
