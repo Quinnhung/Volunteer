@@ -54,7 +54,7 @@ Cloudflare Worker  volunteer-flow-sync
 | `rateLimit.ts` | 不用登入的入口（問題回報、檢查邀請連結）在記憶體的大約次數限制（R36，D-077） |
 | `drive.ts`、`photos.ts` | 雲端硬碟連線、照片上傳（先建日期資料夾）、清單（日期摘要＋點開才讀那一天，R35）、誤傳刪除；R46 起讀雲端硬碟空間（`driveSpace`，about.get，`drive.file` 權限即可） |
 | `sheets.ts` | 資料報表試算表同步（R37 起分批：start、step）、試算表共用的建立分頁／寫表頭／附加列 |
-| `watermark.ts` | 照片加浮水印（R50，D-092）：呼叫超級管理員帳號的 Apps Script 網頁應用程式（`GAS_WATERMARK_URL`＋`GAS_WATERMARK_WEBHOOK_TOKEN`）列出日期資料夾、處理一個資料夾或巡檢新照片；檢查回應、寫操作紀錄。Apps Script 程式本身在 repo 的 `gas/`（網站不執行） |
+| `watermark.ts` | 照片加浮水印（R50，D-092）：呼叫超級管理員帳號的 Apps Script 網頁應用程式（`GAS_WATERMARK_URL`＋`GAS_WATERMARK_WEBHOOK_TOKEN`）列出日期資料夾、處理一個資料夾或巡檢新照片；檢查回應、寫操作紀錄。Apps Script 程式本身在 repo 的 `gas/`（網站不執行）。另有不經網站的本機版 `tools/local-watermark-tool.html`（R58，D-099：裁切與水印函式逐字複製 `gas/Code.gs`） |
 | `dutyRecord.ts` | 志工月／年執勤紀錄表（R47，D-089）：分批讀執勤出席（start、step），算好每格的時數、人次與交通誤餐費，每一份表一個試算表（重畫「執勤紀錄表」分頁、版面與框線） |
 | `line-bot.ts` | LINE 機器人 webhook、指令解析（中文與英文別名；R38 起改過的分頁名稱也可以）、群組綁定、Flex Message 卡片（R38 起標題與按鈕用網站設定的功能表名稱，`tabNameIn`）、管理員 /待辦 與 /查志工、超級管理員狀態面板（R26、R28）；R46 起群組指令用「任務」、「周」視同「週」、`/未來N天任務`（`scheduleRange`），群組裡不是指令的訊息在連線 Firestore 之前就略過；查詢沿用 `scheduling.ts`、`announcements.ts`、`backup.ts` 的同一套計算 |
 | `backup.ts` | 系統紀錄試算表、JSON 備份（手動與每週排程；R24，R37 起全部分批） |
