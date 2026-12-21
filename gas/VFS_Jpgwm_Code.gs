@@ -1,4 +1,5 @@
-// R50（2026-12-17）：網站 repo 的 gas/Code.gs，對應 Apps Script 專案裡的「程式碼.gs」（Config.gs 另一個檔）。
+// R50（2026-12-17）：網站 repo 的 gas/VFS_Jpgwm_Code.gs（R59 起改名），對應 Apps Script 專案裡的「VFS_Jpgwm_Code.gs」（設定在 VFS_Jpgwm_Config.gs）。
+// R59：請改 repo 的檔案，再用 VFS_Jpgwm_RepoSync 的 checkRepoUpdate／applyRepoUpdate 帶進 Apps Script，不要直接在編輯器修改。
 // 和 2026-12-17 前的版本相比（Claude 審查後的修正，專案文件 claude/REVIEW_2026-12-17-photos-gas.md）：
 //   1. 網頁呼叫只收 POST，密鑰只放在 POST 內容（不再接受網址參數）；密鑰沒設定時一律拒絕；錯誤不回傳程式細節（stack）。
 //   2. 「listFolders」只讀清單，不再順便搬資料夾（搬資料夾只在處理時、拿到鎖之後做）。
@@ -430,7 +431,7 @@ function classifyFolderByName_(folderName) {
 }
 
 /**
- * 組裝新建月資料夾時的標準名稱（自動套用 Config.gs 中的 MONTH_PREFIX 與 MONTH_SUFFIX）
+ * 組裝新建月資料夾時的標準名稱（自動套用 VFS_Jpgwm_Config.gs 中的 MONTH_PREFIX 與 MONTH_SUFFIX）
  */
 function buildNewMonthFolderName_(monthKey) {
   const cfg = CONFIG.MONTH_ARCHIVE || {};

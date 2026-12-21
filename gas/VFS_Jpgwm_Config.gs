@@ -3,7 +3,7 @@
  *   一、核心必填與平台串接參數（日常維護／部署只需修改這裡）
  * ====================================================================
  */
-// R50（2026-12-17）：這份檔案放在公開的 GitHub repo（gas/Config.gs），所以**不寫任何 ID 或密鑰**。
+// R50（2026-12-17）：這份檔案放在公開的 GitHub repo（gas/VFS_Jpgwm_Config.gs，R59 前叫 gas/Config.gs），所以**不寫任何 ID 或密鑰**。
 // 兩個值都設在 Apps Script 左側「專案設定（齒輪）→ 指令碼屬性」：
 //   ROOT_FOLDER_ID               網站雲端硬碟主資料夾底下的「照片」子資料夾 ID（或整個資料夾網址）
 //   GAS_WATERMARK_WEBHOOK_TOKEN  和 Cloudflare 的 Secret「GAS_WATERMARK_WEBHOOK_TOKEN」相同的密鑰（至少 32 個字元的亂數）
@@ -28,7 +28,7 @@ function getResolvedRootFolderId_() {
   if (folderUrlMatch) raw = folderUrlMatch[1];
 
   if (!raw || raw.indexOf('請在此填入') !== -1) {
-    throw new Error('尚未設定 ROOT_FOLDER_ID！請於 Config.gs 最上方填入，或至左側「專案設定 -> 指令碼屬性」新增 ROOT_FOLDER_ID。');
+    throw new Error('尚未設定 ROOT_FOLDER_ID！請至左側「專案設定 -> 指令碼屬性」新增 ROOT_FOLDER_ID。');
   }
   return raw;
 }

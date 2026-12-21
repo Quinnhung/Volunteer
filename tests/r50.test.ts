@@ -340,7 +340,7 @@ const gasCtx: any = {
   Date: FakeDate, JSON, Math, String, Number, Object, Array, isFinite, Uint8Array, Int32Array, Error, RegExp, Set,
 };
 vm.createContext(gasCtx);
-const gasSource = read("gas/Config.gs") + "\n" + read("gas/Code.gs");
+const gasSource = read("gas/VFS_Jpgwm_Config.gs") + "\n" + read("gas/VFS_Jpgwm_Code.gs");
 vm.runInContext(gasSource, gasCtx);
 // the image work itself (decoding, cropping, the date) is replaced: each photo takes 15 seconds of the fake clock
 let failName = "";
@@ -363,8 +363,8 @@ add("IMG_3_V1_wm.jpg", wmOld.id, "image/jpeg", { description: "[WM_DONE] x | 來
 const d1216 = add("2026-12-16", root.id, FOLDER);
 add("IMG_9_V1.jpg", d1216.id);
 
-check("GAS: Config.gs in the repo has no folder ID and no secret", /ROOT_FOLDER_ID: ''/.test(read("gas/Config.gs")) && /GAS_WATERMARK_WEBHOOK_TOKEN: ''/.test(read("gas/Config.gs")) &&
-  !/['"](?!GAS_WATERMARK_WEBHOOK_TOKEN)[A-Za-z0-9_-]{25,}['"]/.test(read("gas/Config.gs")));
+check("GAS: VFS_Jpgwm_Config.gs in the repo has no folder ID and no secret", /ROOT_FOLDER_ID: ''/.test(read("gas/VFS_Jpgwm_Config.gs")) && /GAS_WATERMARK_WEBHOOK_TOKEN: ''/.test(read("gas/VFS_Jpgwm_Config.gs")) &&
+  !/['"](?!GAS_WATERMARK_WEBHOOK_TOKEN)[A-Za-z0-9_-]{25,}['"]/.test(read("gas/VFS_Jpgwm_Config.gs")));
 props.set("ROOT_FOLDER_ID", root.id);
 let g = web({ token: "anything", action: "listFolders" });
 check("GAS: no secret set in the script properties -> every web call refused (TOKEN_NOT_SET)", g.status === "error" && g.code === "TOKEN_NOT_SET");

@@ -168,9 +168,9 @@
 //   一、集中參數區（日後維護只需修改這裡）
 // ====================================================================
 // 本機工具版本（語意化版本號）：發布新版時加大，大家的工具會提示「一鍵更新」
-const TOOL_VERSION = '1.0.0';
-// 線上公開規格：網站公開 repo 的 gas/Config.gs（也接受同欄位的 JSON）
-const REMOTE_CONFIG_URL = 'https://raw.githubusercontent.com/Quinnhung/Volunteer/main/gas/Config.gs';
+const TOOL_VERSION = '1.0.1';
+// 線上公開規格：網站公開 repo 的 gas/VFS_Jpgwm_Config.gs（也接受同欄位的 JSON）
+const REMOTE_CONFIG_URL = 'https://raw.githubusercontent.com/Quinnhung/Volunteer/main/gas/VFS_Jpgwm_Config.gs';
 // 線上最新版的本工具（檢查新版與一鍵更新用）
 const REMOTE_TOOL_HTML_URL = 'https://raw.githubusercontent.com/Quinnhung/Volunteer/main/tools/local-watermark-tool.html';
 // HEIC 解碼套件：先找和本檔案放在同一個資料夾的 heic2any.min.js（離線也能用），找不到才從 CDN 載入
@@ -184,7 +184,7 @@ const DEFAULT_JPEG_QUALITY = 0.92;
 const HEIC_BACKUP_FOLDER = '原始檔_HEIC';
 // 「原檔已不在」的浮水印檔移到這個子資料夾（在浮水印資料夾裡面）
 const ORPHAN_FOLDER = '已移除';
-// 和 gas/Config.gs 的 CONFIG 欄位一致的出廠預設（不含資料夾 ID 與密鑰：本工具不需要也不會讀取它們）
+// 和 gas/VFS_Jpgwm_Config.gs 的 CONFIG 欄位一致的出廠預設（不含資料夾 ID 與密鑰：本工具不需要也不會讀取它們）
 const DEFAULT_CONFIG = {
   MONTH_ARCHIVE: { ENABLED: true, MONTH_PREFIX: '', MONTH_SUFFIX: '' },
   WM_SUBFOLDER_NAME: '已加水印_WM',
@@ -203,14 +203,14 @@ const DEFAULT_CONFIG = {
   }
 };
 
-// 目前生效的規格（下面移植自 gas/Code.gs 的函式直接讀這個變數，名稱必須是 CONFIG）
+// 目前生效的規格（下面移植自 gas/VFS_Jpgwm_Code.gs 的函式直接讀這個變數，名稱必須是 CONFIG）
 let CONFIG = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
 
 // ====================================================================
-//   二、移植自 gas/Code.gs（逐字相同，請勿在這裡修改；改 Code.gs 後重新產生本檔）
+//   二、移植自 gas/VFS_Jpgwm_Code.gs（逐字相同，請勿在這裡修改；改 gas/VFS_Jpgwm_Code.gs 後重新產生本檔）
 // ====================================================================
 // @@GAS-BEGIN
-// 來源：gas/Code.gs classifyFolderByName_
+// 來源：gas/VFS_Jpgwm_Code.gs classifyFolderByName_
 function classifyFolderByName_(folderName) {
   const name = String(folderName || '').trim();
 
@@ -287,7 +287,7 @@ function classifyFolderByName_(folderName) {
   return { kind: 'OTHER', monthKey: '', watermarkDate: '' };
 }
 
-// 來源：gas/Code.gs buildNewMonthFolderName_
+// 來源：gas/VFS_Jpgwm_Code.gs buildNewMonthFolderName_
 function buildNewMonthFolderName_(monthKey) {
   const cfg = CONFIG.MONTH_ARCHIVE || {};
   const prefix = cfg.MONTH_PREFIX || '';
@@ -295,7 +295,7 @@ function buildNewMonthFolderName_(monthKey) {
   return `${prefix}${monthKey}${suffix}`;
 }
 
-// 來源：gas/Code.gs computeTargetOutputDimensions_
+// 來源：gas/VFS_Jpgwm_Code.gs computeTargetOutputDimensions_
 function computeTargetOutputDimensions_(srcW, srcH) {
   const isLandscape = srcW >= srcH;
   const targetRatio = isLandscape ? (4 / 3) : (3 / 4);
@@ -320,7 +320,7 @@ function computeTargetOutputDimensions_(srcW, srcH) {
   };
 }
 
-// 來源：gas/Code.gs computeRequiredThumbLongEdge_
+// 來源：gas/VFS_Jpgwm_Code.gs computeRequiredThumbLongEdge_
 function computeRequiredThumbLongEdge_(metaW, metaH) {
   const L = Math.max(metaW, metaH);
   const S = Math.min(metaW, metaH);
@@ -337,7 +337,7 @@ function computeRequiredThumbLongEdge_(metaW, metaH) {
   return Math.max(outLong, Math.ceil(L * scale));
 }
 
-// 來源：gas/Code.gs centerCropAndResizeRgb_
+// 來源：gas/VFS_Jpgwm_Code.gs centerCropAndResizeRgb_
 function centerCropAndResizeRgb_(srcRgb, inW, inH, outW, outH) {
   const targetRatio = outW / outH;
   const inRatio = inW / inH;
@@ -405,7 +405,7 @@ function centerCropAndResizeRgb_(srcRgb, inW, inH, outW, outH) {
   return outRgb;
 }
 
-// 來源：gas/Code.gs drawVectorDateWatermark_
+// 來源：gas/VFS_Jpgwm_Code.gs drawVectorDateWatermark_
 function drawVectorDateWatermark_(rgb, imgW, imgH, text) {
   const shortEdge = Math.min(imgW, imgH);
   const fontH = Math.max(CONFIG.WATERMARK.MIN_FONT_PX, Math.round(shortEdge * CONFIG.WATERMARK.HEIGHT_RATIO));
@@ -494,7 +494,7 @@ function drawVectorDateWatermark_(rgb, imgW, imgH, text) {
   }
 }
 
-// 來源：gas/Code.gs buildSegmentsFromPaths_
+// 來源：gas/VFS_Jpgwm_Code.gs buildSegmentsFromPaths_
 function buildSegmentsFromPaths_(paths, cx0, cy0, charW, scaleY) {
   const segs = [];
   for (let p = 0; p < paths.length; p++) {
@@ -511,7 +511,7 @@ function buildSegmentsFromPaths_(paths, cx0, cy0, charW, scaleY) {
   return segs;
 }
 
-// 來源：gas/Code.gs distToSegment_
+// 來源：gas/VFS_Jpgwm_Code.gs distToSegment_
 function distToSegment_(px, py, x1, y1, x2, y2) {
   const dx = x2 - x1;
   const dy = y2 - y1;
@@ -523,12 +523,12 @@ function distToSegment_(px, py, x1, y1, x2, y2) {
   return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
 }
 
-// 來源：gas/Code.gs clamp01_
+// 來源：gas/VFS_Jpgwm_Code.gs clamp01_
 function clamp01_(v) {
   return v < 0 ? 0 : (v > 1 ? 1 : v);
 }
 
-// 來源：gas/Code.gs arcPts_
+// 來源：gas/VFS_Jpgwm_Code.gs arcPts_
 function arcPts_(cx, cy, rx, ry, startDeg, endDeg, steps) {
   const pts = [];
   for (let i = 0; i <= steps; i++) {
@@ -538,7 +538,7 @@ function arcPts_(cx, cy, rx, ry, startDeg, endDeg, steps) {
   return pts;
 }
 
-// 來源：gas/Code.gs getVectorGlyphMap_
+// 來源：gas/VFS_Jpgwm_Code.gs getVectorGlyphMap_
 function getVectorGlyphMap_() {
   if (getVectorGlyphMap_._cache) return getVectorGlyphMap_._cache;
   const g = {};
@@ -584,7 +584,7 @@ function getVectorGlyphMap_() {
   return g;
 }
 
-// 來源：gas/Code.gs buildOutputFileName_
+// 來源：gas/VFS_Jpgwm_Code.gs buildOutputFileName_
 function buildOutputFileName_(originalName) {
   const dotIdx = originalName.lastIndexOf('.');
   const baseName = dotIdx !== -1 ? originalName.substring(0, dotIdx) : originalName;
@@ -592,7 +592,7 @@ function buildOutputFileName_(originalName) {
   return `${baseName}${CONFIG.OUTPUT_SUFFIX}${ext}`;
 }
 
-// 來源：gas/Code.gs extractDateFromText_
+// 來源：gas/VFS_Jpgwm_Code.gs extractDateFromText_
 function extractDateFromText_(folderName) {
   const info = classifyFolderByName_(folderName);
   return info.watermarkDate || '';
@@ -699,7 +699,7 @@ function parseObjectLiteral(src, start) {
   return obj();
 }
 
-/** 從線上文字取出規格：可以是 gas/Config.gs（const CONFIG = {...}），或 JSON（整個物件，或 { "CONFIG": {...} }） */
+/** 從線上文字取出規格：可以是 gas/VFS_Jpgwm_Config.gs（const CONFIG = {...}），或 JSON（整個物件，或 { "CONFIG": {...} }） */
 function parseRemoteConfig(text) {
   const t = String(text || '').replace(/^\uFEFF/, '').trim();
   let raw;
