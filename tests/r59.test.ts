@@ -13,11 +13,11 @@ const check = (n: string, c: boolean, info?: unknown) => { console.log((c ? "PAS
 
 const SYNC = read("tools/gas/RepoSync.gs");
 const syncManifest = JSON.parse(read("tools/gas/sync-manifest.json"));
-// every file under tools/gas/ and gas/ (R60: gas/ is the transition copy), by repo path
+// every file under tools/gas/, by repo path (R61: the gas/ transition copy is gone)
 const walk = (dir: string): string[] => readdirSync(join(root, dir), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(dir + "/" + e.name) : [dir + "/" + e.name]));
 const repoFiles = (): Record<string, string> => {
   const out: Record<string, string> = {};
-  for (const p of [...walk("tools/gas"), ...walk("gas")]) out[p] = read(p);
+  for (const p of walk("tools/gas")) out[p] = read(p);
   return out;
 };
 const SHA1 = "1".repeat(40), SHA2 = "2".repeat(40);
