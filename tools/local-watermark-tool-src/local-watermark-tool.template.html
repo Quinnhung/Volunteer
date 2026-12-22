@@ -168,9 +168,9 @@
 //   一、集中參數區（日後維護只需修改這裡）
 // ====================================================================
 // 本機工具版本（語意化版本號）：發布新版時加大，大家的工具會提示「一鍵更新」
-const TOOL_VERSION = '1.0.1';
-// 線上公開規格：網站公開 repo 的 gas/VFS_Jpgwm_Config.gs（也接受同欄位的 JSON）
-const REMOTE_CONFIG_URL = 'https://raw.githubusercontent.com/Quinnhung/Volunteer/main/gas/VFS_Jpgwm_Config.gs';
+const TOOL_VERSION = '1.0.2';
+// 線上公開規格：網站公開 repo 的 tools/gas/photo-watermark/VFS_Jpgwm_Config.gs（也接受同欄位的 JSON）
+const REMOTE_CONFIG_URL = 'https://raw.githubusercontent.com/Quinnhung/Volunteer/main/tools/gas/photo-watermark/VFS_Jpgwm_Config.gs';
 // 線上最新版的本工具（檢查新版與一鍵更新用）
 const REMOTE_TOOL_HTML_URL = 'https://raw.githubusercontent.com/Quinnhung/Volunteer/main/tools/local-watermark-tool.html';
 // HEIC 解碼套件：先找和本檔案放在同一個資料夾的 heic2any.min.js（離線也能用），找不到才從 CDN 載入
@@ -184,7 +184,7 @@ const DEFAULT_JPEG_QUALITY = 0.92;
 const HEIC_BACKUP_FOLDER = '原始檔_HEIC';
 // 「原檔已不在」的浮水印檔移到這個子資料夾（在浮水印資料夾裡面）
 const ORPHAN_FOLDER = '已移除';
-// 和 gas/VFS_Jpgwm_Config.gs 的 CONFIG 欄位一致的出廠預設（不含資料夾 ID 與密鑰：本工具不需要也不會讀取它們）
+// 和 tools/gas/photo-watermark/VFS_Jpgwm_Config.gs 的 CONFIG 欄位一致的出廠預設（不含資料夾 ID 與密鑰：本工具不需要也不會讀取它們）
 const DEFAULT_CONFIG = {
   MONTH_ARCHIVE: { ENABLED: true, MONTH_PREFIX: '', MONTH_SUFFIX: '' },
   WM_SUBFOLDER_NAME: '已加水印_WM',
@@ -193,9 +193,11 @@ const DEFAULT_CONFIG = {
   TARGET_SHORT_EDGE: 1536,
   TARGET_LONG_EDGE: 2048,
   WATERMARK: {
+    POSITION: 'BOTTOM_RIGHT',
     HEIGHT_RATIO: 0.028,
     MIN_FONT_PX: 14,
     BOTTOM_MARGIN_RATIO: 0.032,
+    SIDE_MARGIN_RATIO: 0.032,
     TEXT_RGB: [255, 255, 255],
     OUTLINE_RGB: [0, 0, 0],
     OUTLINE_OPACITY: 0.72,
@@ -203,11 +205,11 @@ const DEFAULT_CONFIG = {
   }
 };
 
-// 目前生效的規格（下面移植自 gas/VFS_Jpgwm_Code.gs 的函式直接讀這個變數，名稱必須是 CONFIG）
+// 目前生效的規格（下面移植自 tools/gas/photo-watermark/VFS_Jpgwm_Code.gs 的函式直接讀這個變數，名稱必須是 CONFIG）
 let CONFIG = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
 
 // ====================================================================
-//   二、移植自 gas/VFS_Jpgwm_Code.gs（逐字相同，請勿在這裡修改；改 gas/VFS_Jpgwm_Code.gs 後重新產生本檔）
+//   二、移植自 tools/gas/photo-watermark/VFS_Jpgwm_Code.gs（逐字相同，請勿在這裡修改；改 tools/gas/photo-watermark/VFS_Jpgwm_Code.gs 後重新產生本檔）
 // ====================================================================
 // @@GAS-BEGIN
 /*@@GAS_FUNCTIONS@@*/
@@ -230,6 +232,8 @@ const CONFIG_RULES = {
   'MONTH_ARCHIVE.ENABLED': (v) => typeof v === 'boolean',
   'MONTH_ARCHIVE.MONTH_PREFIX': (v) => SAFE_NAME(v, 30, true),
   'MONTH_ARCHIVE.MONTH_SUFFIX': (v) => SAFE_NAME(v, 30, true),
+  'WATERMARK.POSITION': (v) => v === 'BOTTOM_RIGHT' || v === 'BOTTOM_CENTER',
+  'WATERMARK.SIDE_MARGIN_RATIO': NUM_IN(0, 0.3),
   'WATERMARK.HEIGHT_RATIO': NUM_IN(0.005, 0.2),
   'WATERMARK.MIN_FONT_PX': INT_IN(6, 200),
   'WATERMARK.BOTTOM_MARGIN_RATIO': NUM_IN(0, 0.3),
@@ -313,7 +317,7 @@ function parseObjectLiteral(src, start) {
   return obj();
 }
 
-/** 從線上文字取出規格：可以是 gas/VFS_Jpgwm_Config.gs（const CONFIG = {...}），或 JSON（整個物件，或 { "CONFIG": {...} }） */
+/** 從線上文字取出規格：可以是 tools/gas/photo-watermark/VFS_Jpgwm_Config.gs（const CONFIG = {...}），或 JSON（整個物件，或 { "CONFIG": {...} }） */
 function parseRemoteConfig(text) {
   const t = String(text || '').replace(/^\uFEFF/, '').trim();
   let raw;
@@ -1079,8 +1083,9 @@ function renderSpec() {
     ['JPG 品質', jpegQuality.toFixed(2), ov.quality !== undefined],
     ['月份歸檔', CONFIG.MONTH_ARCHIVE.ENABLED ? '開啟' : '關閉'],
     ['新建月資料夾名稱', (CONFIG.MONTH_ARCHIVE.MONTH_PREFIX || '') + 'YYYY-MM' + (CONFIG.MONTH_ARCHIVE.MONTH_SUFFIX || ''), ov.monthPrefix !== undefined || ov.monthSuffix !== undefined],
+    ['日期位置', CONFIG.WATERMARK.POSITION === 'BOTTOM_CENTER' ? '正下方置中' : '右下角'],
     ['字高（短邊比例／最小）', CONFIG.WATERMARK.HEIGHT_RATIO + '／' + CONFIG.WATERMARK.MIN_FONT_PX + ' px'],
-    ['底部邊距（短邊比例）', String(CONFIG.WATERMARK.BOTTOM_MARGIN_RATIO)],
+    ['底部／右側邊距（短邊比例）', CONFIG.WATERMARK.BOTTOM_MARGIN_RATIO + '／' + CONFIG.WATERMARK.SIDE_MARGIN_RATIO],
     ['文字／描邊顏色', 'rgb(' + CONFIG.WATERMARK.TEXT_RGB.join(',') + ')／rgb(' + CONFIG.WATERMARK.OUTLINE_RGB.join(',') + ')'],
     ['描邊不透明度', String(CONFIG.WATERMARK.OUTLINE_OPACITY)],
     ['資料夾沒有日期時', CONFIG.WATERMARK.FALLBACK_TO_FILE_DATE ? '用照片拍攝日期，沒有再用檔案修改日期' : '用資料夾名稱']
