@@ -1,6 +1,8 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
-import type { KeyboardEvent } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import { Feedback, StatusChip, useFeedback } from "./Feedback";
+import { DEFAULT_SORT, SORT_KEYS, dirText, firstDir, flip, nextSort, sortRoster } from "./rosterSort";
+import type { RosterSort, SortKey } from "./rosterSort";
 import { errorOf, getJson, postJson } from "./scheduleFormat";
 import { tabName } from "./siteState";
 import VolunteerSchedule from "./VolunteerSchedule";
@@ -28,6 +30,18 @@ type Editing = { key: string; field: "name" | "code"; value: string };
 const FILTERS: Array<[Filter, string]> = [["pending", "待審核"], ["active", "啟用中"], ["rejected", "已退回"], ["suspended", "已停權（舊）"], ["all", "全部"]];
 const day = (value: string | null) => value ? new Date(value).toLocaleDateString("zh-TW", { timeZone: "Asia/Taipei" }) : "—";
 
+/** R61 (D-102): a column title that sorts the table; the arrow shows the order in use. */
+function SortTh({ by, sort, onSort, num, children }: { by: SortKey; sort: RosterSort; onSort: (key: SortKey) => void; num?: boolean; children: ReactNode }) {
+  const on = sort.key === by;
+  return (
+    <th className={num ? "num" : undefined} aria-sort={on ? (sort.dir === "asc" ? "ascending" : "descending") : undefined}>
+      <button className={"th-sort" + (on ? " th-sort-on" : "")} type="button" title={on ? `目前${dirText(sort)}，再點一下反過來` : "點一下依這欄排序"} onClick={() => onSort(by)}>
+        <span>{children}</span><span className="th-arrow" aria-hidden="true">{on ? (sort.dir === "asc" ? "▲" : "▼") : "↕"}</span>
+      </button>
+    </th>
+  );
+}
+
 /** Roster + applications for admins. `onChanged` refreshes the page (roles, pending count) after a review. */
 export default function VolunteerRoster({ csrfToken, onChanged }: { csrfToken: string; onChanged: () => Promise<void> }) {
   const [rows, setRows] = useState<Row[]>([]);
@@ -41,6 +55,9 @@ export default function VolunteerRoster({ csrfToken, onChanged }: { csrfToken: s
   const [openKey, setOpenKey] = useState<string | null>(null);
   // R40 (D-081): 出席／時數 count this year only (Taiwan time); the header says which year
   const [year, setYear] = useState("");
+  // R61 (D-102): the order of the volunteers (starts with 姓名)
+  const [sort, setSort] = useState<RosterSort>(DEFAULT_SORT);
+  const sortBy = (key: SortKey) => setSort(old => nextSort(old, key));
   const fb = useFeedback();
 
   const load = useCallback(async () => {
@@ -128,7 +145,7 @@ export default function VolunteerRoster({ csrfToken, onChanged }: { csrfToken: s
 
   const keyword = query.trim().toLowerCase();
   const active = filter ?? "active";
-  const shown = rows
+  const shown = sortRoster(rows, sort)
     .filter(row => active === "all" || row.status === active)
     .filter(row => !keyword || [row.name, row.displayName, row.member?.volunteerCode ?? ""].join(" ").toLowerCase().includes(keyword));
   const count = (value: Filter) => value === "all" ? rows.length : rows.filter(row => row.status === value).length;
@@ -155,7 +172,7 @@ export default function VolunteerRoster({ csrfToken, onChanged }: { csrfToken: s
 
   return (
     <div className="stack">
-      <p className="section-intro">志工申請與已核准的志工都在這裡。<span className="legend-edit">虛線底線</span>的欄位點一下就能修改（姓名、志工編號），按 Enter 儲存；<span className="cell-fixed">深藍粗體</span>是系統資料，不能修改。志工編號會加在他上傳的照片檔名後面，沒填就用自動碼。要匯出請到「{tabName("reports")}」。</p>
+      <p className="section-intro">點<span className="legend-edit">虛線底線</span>的姓名、志工編號可以修改，按 Enter 儲存。志工編號會加在他上傳的照片檔名後面，沒填就用自動碼。要匯出請到「{tabName("reports")}」。</p>
       <div className="toolbar">
         <div className="filter-row" role="group" aria-label="狀態">
           {FILTERS.filter(([value]) => value !== "suspended" || count("suspended") > 0).map(([value, label]) => (
@@ -170,11 +187,30 @@ export default function VolunteerRoster({ csrfToken, onChanged }: { csrfToken: s
         <p className="empty">{active === "pending" && !keyword ? "目前沒有待審核的申請" : "沒有符合的資料"}</p>
       ) : (
         <>
-        {year ? <p className="hint roster-year">時數與次數只算 {year} 年（執勤出席次數與歷年紀錄請按「排班」）。</p> : null}
+        <div className="roster-bar">
+          {year ? <p className="hint roster-year">時數與次數只算 {year} 年（執勤出席次數與歷年紀錄請按「排班」）。</p> : null}
+          {/* phones show cards without column titles, so the order is chosen here */}
+          <div className="roster-sort">
+            <label>排序 <select className="input" value={sort.key} onChange={event => { const key = event.target.value as SortKey; setSort({ key, dir: firstDir(key) }); }}>
+              {SORT_KEYS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </select></label>
+            <button className="btn btn-small" type="button" onClick={() => setSort({ key: sort.key, dir: flip(sort.dir) })}>{dirText(sort)}</button>
+          </div>
+        </div>
         <div className="table-wrap roster-wrap">
           <table className="data-table roster-table">
             <thead>
-              <tr><th>姓名</th><th>志工編號</th><th>LINE 名稱</th><th>狀態</th><th>最近登入</th><th className="num">執勤時數</th><th className="num">訓練時數</th><th className="num">活動次數</th><th>操作</th></tr>
+              <tr>
+                <SortTh by="name" sort={sort} onSort={sortBy}>姓名</SortTh>
+                <SortTh by="code" sort={sort} onSort={sortBy}>志工編號</SortTh>
+                <th>LINE 名稱</th>
+                <th>狀態</th>
+                <SortTh by="login" sort={sort} onSort={sortBy}>最近登入</SortTh>
+                <SortTh by="hours" sort={sort} onSort={sortBy} num>執勤時數</SortTh>
+                <SortTh by="training" sort={sort} onSort={sortBy} num>訓練時數</SortTh>
+                <SortTh by="events" sort={sort} onSort={sortBy} num>活動次數</SortTh>
+                <th>操作</th>
+              </tr>
             </thead>
             <tbody>
               {shown.map(row => {
@@ -189,9 +225,9 @@ export default function VolunteerRoster({ csrfToken, onChanged }: { csrfToken: s
                     <td data-label="志工編號">
                       {m ? editable(row, "code", m.volunteerCode || m.autoCode + "（自動）", m.autoCode) : <span className="cell-fixed">—</span>}
                     </td>
-                    <td data-label="LINE 名稱"><span className="cell-fixed">{row.displayName || "—"}</span></td>
+                    <td className="cell-line" data-label="LINE 名稱"><span className="cell-fixed">{row.displayName || "—"}</span></td>
                     {/* R41: status and its date in one cell — 待審 申請日、啟用 核准日、停權 停權日、退回 審核日 (R45; was 退件) */}
-                    <td data-label="狀態">
+                    <td className="cell-half" data-label="狀態">
                       <span className="status-date">
                         {row.status === "pending" ? <StatusChip tone="amber">待審</StatusChip>
                           : row.status === "active" ? <StatusChip tone="green">啟用</StatusChip>
@@ -204,7 +240,7 @@ export default function VolunteerRoster({ csrfToken, onChanged }: { csrfToken: s
                       {a && a.rejectedCount > 0 && a.status === "pending" ? <span className="hint">（曾退回 {a.rejectedCount} 次）</span> : null}
                       {a?.status === "rejected" && a.reviewNote ? <span className="hint">備註：{a.reviewNote}</span> : null}
                     </td>
-                    <td data-label="最近登入"><span className="cell-fixed">{m ? day(m.lastLoginAt) : "—"}</span></td>
+                    <td className="cell-half" data-label="最近登入"><span className="cell-fixed">{m ? day(m.lastLoginAt) : "—"}</span></td>
                     <td className="num" data-label="執勤時數"><span className="cell-fixed">{m ? m.serviceHours : "—"}</span></td>
                     <td className="num" data-label="訓練時數"><span className="cell-fixed">{m ? m.trainingHours ?? 0 : "—"}</span></td>
                     <td className="num" data-label="活動次數"><span className="cell-fixed">{m ? m.eventCount ?? 0 : "—"}</span></td>
