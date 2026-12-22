@@ -1,7 +1,7 @@
 /**
  * Apps Script 從 GitHub 更新自己（R59，D-100）
  *
- * 程式只在 repo（https://github.com/Quinnhung/Volunteer 的 gas/）維護，這個檔案讓 Apps Script 專案把 repo 的版本帶進來：
+ * 程式只在 repo（https://github.com/Quinnhung/Volunteer 的 tools/gas/）維護，這個檔案讓 Apps Script 專案把 repo 的版本帶進來：
  *   1. checkRepoUpdate   讀 GitHub main 上的檔案，和這個專案目前的程式逐一比對，在「執行記錄」列出差異。只讀，不改任何東西。
  *   2. applyRepoUpdate   你看過記錄、確認沒問題後執行：先把目前的程式存成一個版本（備份），再換成剛剛檢查的那一版；
  *                        網頁應用程式（照片加浮水印）會把原本的部署更新到新版本（網址不變）。
@@ -10,7 +10,7 @@
  * 全程在你的 Google 帳號裡執行：只「讀」GitHub 的公開檔案，不需要也不會把任何 Google 權限交給 GitHub。
  * 需要：script.google.com/home/usersettings 的「Google Apps Script API」開啟；指令碼屬性 SYNC_PROJECT（VFS_Jpgwm 或 VFS_Health）；
  *       照片加浮水印另外要 SYNC_DEPLOYMENT_ID（網頁應用程式的部署作業 ID）。
- * 哪些檔案屬於哪個專案寫在 repo 的 gas/sync-manifest.json。專案裡不在清單上的檔案，更新時會移除（記錄會先列出；備份版本裡還有）。
+ * 哪些檔案屬於哪個專案寫在 repo 的 tools/gas/sync-manifest.json（R60 前在 gas/）。專案裡不在清單上的檔案，更新時會移除（記錄會先列出；備份版本裡還有）。
  *
  * 這個檔案在兩個專案裡同一份內容（照片加浮水印裡叫 VFS_Jpgwm_RepoSync，健康檢查裡叫 RepoSync）。請改 repo，不要在編輯器修改。
  */
@@ -18,7 +18,7 @@
 const REPO_SYNC = {
   REPO: 'Quinnhung/Volunteer',
   BRANCH: 'main',
-  MANIFEST_PATH: 'gas/sync-manifest.json',
+  MANIFEST_PATH: 'tools/gas/sync-manifest.json', // R60：從 gas/ 搬來
   SCRIPT_API: 'https://script.googleapis.com/v1/projects/',
   CHECK_VALID_HOURS: 24,
   SAMPLE_LINES: 12
@@ -195,7 +195,7 @@ function repoSyncLatestCommit_() {
 }
 
 function repoSyncRaw_(ref, path) {
-  if (!/^gas\/[A-Za-z0-9_\-./]+$/.test(path) || path.indexOf('..') >= 0) throw new Error('清單裡的路徑不合規定：' + path);
+  if (!/^tools\/gas\/[A-Za-z0-9_\-./]+$/.test(path) || path.indexOf('..') >= 0) throw new Error('清單裡的路徑不合規定：' + path);
   const url = 'https://raw.githubusercontent.com/' + REPO_SYNC.REPO + '/' + ref + '/' + path;
   const res = UrlFetchApp.fetch(url, { muteHttpExceptions: true, headers: { 'Cache-Control': 'no-cache' } });
   if (res.getResponseCode() !== 200) throw new Error('讀不到 GitHub 上的 ' + path + '（回應 ' + res.getResponseCode() + '）');
@@ -263,7 +263,7 @@ function repoSyncApi_(method, path, body) {
     throw new Error('請先打開 https://script.google.com/home/usersettings ，把「Google Apps Script API」設為開啟，過幾分鐘再試。');
   }
   if (/has not been used in project|is disabled|SERVICE_DISABLED/i.test(msg)) {
-    throw new Error('這個 Apps Script 專案的 Google Cloud 專案沒有啟用 Apps Script API。請依 gas/README.md「三、從 repo 更新」的「如果出現『尚未啟用 Apps Script API』」處理。（原始訊息：' + msg.slice(0, 200) + '）');
+    throw new Error('這個 Apps Script 專案的 Google Cloud 專案沒有啟用 Apps Script API。請依 tools/gas/README.md「三、從 repo 更新」的「如果出現『尚未啟用 Apps Script API』」處理。（原始訊息：' + msg.slice(0, 200) + '）');
   }
   if (code === 403 && /insufficient|scope/i.test(msg)) {
     throw new Error('權限不足：請確認 appsscript.json 有 script.projects' + (path.indexOf('deployments') === 0 ? '、script.deployments' : '') + ' 權限，並重新執行 checkRepoUpdate 授權。（' + msg.slice(0, 200) + '）');

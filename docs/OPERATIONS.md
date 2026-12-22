@@ -790,12 +790,12 @@ D-086。網站和 LINE 卡片的用詞改成正向、邀請的語氣，兩邊一
 
 ## 32. 照片加浮水印（R50）
 
-雲端硬碟「照片」裡的照片，由超級管理員 Google 帳號裡的 Apps Script（程式在 repo 的 `gas/`）裁成 4:3（直拍 3:4）、加上活動日期，另存到每個日期資料夾裡的「已加水印_WM」，檔名加「_wm」；原檔不改（D-092）。每天半夜自動處理；所有管理員也可以在「資料報表 → 照片加浮水印」手動處理。
+雲端硬碟「照片」裡的照片，由超級管理員 Google 帳號裡的 Apps Script（程式在 repo 的 `tools/gas/photo-watermark/`）裁成 4:3（直拍 3:4）、加上活動日期，另存到每個日期資料夾裡的「已加水印_WM」，檔名加「_wm」；原檔不改（D-092）。每天半夜自動處理；所有管理員也可以在「資料報表 → 照片加浮水印」手動處理。
 
 ### 32.1 設定（超級管理員，一次）
 
 1. **換一組新密鑰**（2026-12-17 舊密鑰曾寫在程式裡並貼到對話，不再使用）：電腦執行 `openssl rand -base64 32`，或用密碼管理器產生 40 個字元以上的隨機字串。
-2. **更新 Apps Script 程式**：R59 起用第 36 節（`checkRepoUpdate` → `applyRepoUpdate`）從 repo 更新；檔案為 `gas/VFS_Jpgwm_Config.gs`、`gas/VFS_Jpgwm_Code.gs`，不含資料夾 ID 與密鑰。
+2. **更新 Apps Script 程式**：R59 起用第 36 節（`checkRepoUpdate` → `applyRepoUpdate`）從 repo 更新；檔案為 `tools/gas/photo-watermark/VFS_Jpgwm_Config.gs`、`tools/gas/photo-watermark/VFS_Jpgwm_Code.gs`，不含資料夾 ID 與密鑰。
 3. **指令碼屬性**：左側「專案設定」（齒輪）→「指令碼屬性」→ 新增 `ROOT_FOLDER_ID`（網站主資料夾底下「照片」子資料夾的 ID）與 `GAS_WATERMARK_WEBHOOK_TOKEN`（第 1 步的新密鑰）→ 儲存。
 4. **部署**：R59 起 `applyRepoUpdate` 會自動讓部署改用新版本（第一次則手動「新增部署作業」→ 類型「網頁應用程式」、執行身分「我」、存取權「所有人」）。複製網頁應用程式網址（結尾是 `/exec`）。
 5. **Cloudflare**：「Workers 和 Pages」→ `volunteer-flow-sync` →「設定」→「變數和祕密」→「新增」：
@@ -878,7 +878,7 @@ R53 起所有人都是這個畫面（D-094、D-095），舊版已刪除。以前
 
 ### 34.5 定時檢查網站是否正常（健康檢查 GAS，R57）
 
-程式在 repo 的 `gas/HealthCheck.gs`，**另開一個 Apps Script 專案**，不和照片水印的 GAS 放在一起。設定步驟在 `gas/README.md`「二、網站健康檢查」。
+程式在 repo 的 `tools/gas/health-check/HealthCheck.gs`，**另開一個 Apps Script 專案**，不和照片水印的 GAS 放在一起。設定步驟在 `tools/gas/README.md`「二、網站健康檢查」。
 
 - 每小時讀 `https://網站網址/api/health`（回 200、內容有 `"status":"ok"`）與首頁（回 200、有 `id="root"`）。
 - 連續 2 次不正常才用 Google（MailApp）寄信；沒恢復時每 12 小時再提醒；恢復時寄「已恢復」。
@@ -926,7 +926,7 @@ R55 起 LINE 的「我的時數」改稱「服務紀錄」。圖文選單如果�
 
 1. GitHub → `tools` → `local-watermark-tool.html` → 右上「Download raw file」，存到固定位置（例如「文件\照片工具\」）。
 2. 用 **Chrome 或 Edge** 雙擊打開（Firefox、Safari 不能讀寫本機資料夾）。
-3. 上方顯示「規格：已同步線上最新規格」代表已讀到 repo 的 `gas/VFS_Jpgwm_Config.gs`（R59 前的 v1.0.0 讀 `gas/Config.gs`，改名後會顯示離線模式並提示更新）；沒網路時顯示「離線模式」，照樣可以用。
+3. 上方顯示「規格：已同步線上最新規格」代表已讀到 repo 的 `tools/gas/photo-watermark/VFS_Jpgwm_Config.gs`（R59 前的 v1.0.0 讀 `gas/Config.gs`，改名後會顯示離線模式並提示更新）；沒網路時顯示「離線模式」，照樣可以用。
 4. 「選擇照片根資料夾」→ 選放照片的資料夾 → 瀏覽器詢問時選「編輯檔案」。**不要選雲端硬碟電腦版的同步資料夾**（本機改動會同步上雲端，和線上 GAS 互相干擾）。
 
 ### 35.2 資料夾怎麼放
@@ -950,15 +950,27 @@ R55 起 LINE 的「我的時數」改稱「服務紀錄」。圖文選單如果�
 
 - 有新版時上方出現橘色提示 →「一鍵更新本機檔案」→ 選原本的 html 覆蓋；不能覆蓋時會下載到「下載」資料夾，請用它取代舊檔。
 - 「③ 規格檢視與進階設定」可看目前規格與來源，並在這台電腦調整 JPG 品質、新建月資料夾的前綴／後綴；「還原為線上同步規格」取消調整。
-- 維護：改 `tools/src/local-watermark-tool.template.html` 或 `gas/VFS_Jpgwm_Code.gs` 後執行 `node tools/src/build-local-watermark-tool.mjs` 重新產生；發布新版要把 `TOOL_VERSION` 加大。`gas/Code.gs` 的裁切或水印改了而沒有重新產生，`tests/r58` 會失敗提醒。
+- 維護：改 `tools/local-watermark-tool-src/local-watermark-tool.template.html` 或 `tools/gas/photo-watermark/VFS_Jpgwm_Code.gs` 後執行 `node tools/local-watermark-tool-src/build-local-watermark-tool.mjs` 重新產生；發布新版要把 `TOOL_VERSION` 加大。`gas/Code.gs` 的裁切或水印改了而沒有重新產生，`tests/r58` 會失敗提醒。
 
 ## 36. Apps Script 從 repo 更新（R59，D-100）
 
-照片加浮水印與健康檢查的程式只改 repo 的 `gas/`；Apps Script 專案用 `RepoSync.gs` 自己讀 GitHub 的公開檔案，**你看過差異再更新**。不需要把 Google 權限交給 GitHub。第一次設定的逐步說明在 `gas/README.md`「三、從 repo 更新」。
+照片加浮水印與健康檢查的程式只改 repo 的 `tools/gas/`（R60 前在 `gas/`）；Apps Script 專案用 `RepoSync.gs` 自己讀 GitHub 的公開檔案，**你看過差異再更新**。不需要把 Google 權限交給 GitHub。第一次設定的逐步說明在 `tools/gas/README.md`「三、從 repo 更新」。
 
-- **每次 repo 的 `gas/` 合併後**：打開該 Apps Script 專案 → 函式選 `checkRepoUpdate` →「執行」→ 看「執行記錄」的差異 → 沒問題選 `applyRepoUpdate` →「執行」。兩個專案各做一次（只改到其中一個的檔案時，另一個檢查會顯示「完全相同」）。
+- **每次 repo 的 `tools/gas/` 合併後**：打開該 Apps Script 專案 → 函式選 `checkRepoUpdate` →「執行」→ 看「執行記錄」的差異 → 沒問題選 `applyRepoUpdate` →「執行」。兩個專案各做一次（只改到其中一個的檔案時，另一個檢查會顯示「完全相同」）。
 - 照片加浮水印更新後，網頁應用程式的部署自動改用新版本，網址不變，Cloudflare 不用改。
 - 記錄提醒「appsscript.json 有改」時，再執行一次 `checkRepoUpdate` 並允許授權。
 - 有問題：`restoreLastBackup` 換回更新前的備份。
 - 不要直接在 Apps Script 編輯器改程式（下次更新會被蓋掉）；指令碼屬性與觸發條件不受影響。
-- 本機工具（第 35 節）讀的規格檔改名為 `gas/VFS_Jpgwm_Config.gs`：舊的 v1.0.0 會顯示離線模式（用快取，仍可使用）並出現更新提示，更新到 v1.0.1 即可。
+- 本機工具（第 35 節）讀的規格檔改名為 `tools/gas/photo-watermark/VFS_Jpgwm_Config.gs`：舊的 v1.0.0 會顯示離線模式（用快取，仍可使用）並出現更新提示，更新到 v1.0.1 即可。
+
+## 37. 資料夾整理後的第一次更新（R60，D-101）
+
+R60 把 Apps Script 程式從 `gas/` 搬到 `tools/gas/`，並把照片日期浮水印改到右下角。兩個 Apps Script 專案目前的同步程式（R59 版）只會讀 `gas/`，所以 `gas/` 暫時留著一份完全相同的副本。合併後：
+
+1. **健康檢查專案**：`checkRepoUpdate` → 記錄列出 `RepoSync`（與 `HealthCheck` 的註解）修改 → `applyRepoUpdate`。再執行一次 `checkRepoUpdate`，應顯示「和 repo 完全相同」（這次已是讀 `tools/gas/` 的新版同步程式）。
+2. **照片加浮水印專案**：同樣兩步。記錄會列出 `VFS_Jpgwm_Config`（多了 `POSITION`、`SIDE_MARGIN_RATIO`）、`VFS_Jpgwm_Code`（右下角）、`VFS_Jpgwm_RepoSync` 修改；更新後網頁應用程式自動改用新版本。再檢查一次應為「完全相同」。
+3. 之後新加浮水印的照片，日期在右下角。**已經做好的 `_wm` 不會重做**；要讓某個資料夾改成右下角，刪掉那個資料夾「已加水印_WM」裡的檔案再執行一次。
+4. 本機工具：打開會提示更新到 v1.0.2（讀 `tools/gas/` 的規格、日期在右下角）；按「一鍵更新」。
+5. 兩個專案都做完後告訴 Claude，下一輪刪除 `gas/` 副本。
+
+要改回正下方置中：把 `tools/gas/photo-watermark/VFS_Jpgwm_Config.gs` 的 `POSITION` 改成 `'BOTTOM_CENTER'`，合併後照常更新。

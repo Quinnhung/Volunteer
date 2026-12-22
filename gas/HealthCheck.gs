@@ -2,7 +2,7 @@
  * 網站健康檢查（R57，D-098）
  *
  * ⚠ 這是「另一個」Apps Script 專案的程式，不要貼進「照片加浮水印」那個專案。
- *    設定步驟見 gas/README.md 的「網站健康檢查」一節，或 docs/OPERATIONS.md 34.5。
+ *    設定步驟見 tools/gas/README.md 的「網站健康檢查」一節，或 docs/OPERATIONS.md 34.5。
  *
  * 做的事：每小時（觸發條件）讀一次網站：
  *   1. https://網站網址/api/health  → 要回 200，內容有 "status":"ok"（確認 Worker 在運作）

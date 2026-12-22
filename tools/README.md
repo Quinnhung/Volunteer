@@ -1,15 +1,31 @@
-# tools/：本機照片裁切與日期浮水印工具（R58，D-099）
+# tools/：不經網站、在 Google 或個人電腦上執行的東西
 
-`local-watermark-tool.html` 是一個單一網頁檔，在 Windows 電腦上用 **Chrome 或 Edge** 雙擊開啟就能用。照片只在這台電腦處理，**不會上傳**。做的事和線上「照片加浮水印」（`gas/`）相同：
+網站本體（`src/`、`worker/`、`public/` 等）在 repo 根目錄，Cloudflare 會自動建置部署。**這個資料夾裡的東西都不會被 Cloudflare 發布**，而是在別的地方執行：
+
+| 位置 | 是什麼 | 在哪裡執行 | 說明 |
+|---|---|---|---|
+| `gas/photo-watermark/` | 照片加浮水印（裁切、右下角日期、月份整理） | Google Apps Script（網頁應用程式＋每晚排程） | [gas/README.md](gas/README.md) |
+| `gas/health-check/` | 網站健康檢查（連不上時寄 Email） | Google Apps Script（每小時排程） | [gas/README.md](gas/README.md) 二 |
+| `gas/RepoSync.gs`、`gas/sync-manifest.json` | 讓上面兩個 Apps Script 專案從這裡更新自己 | Google Apps Script | [gas/README.md](gas/README.md) 三 |
+| `local-watermark-tool.html` | 本機照片裁切與日期浮水印工具 | 個人電腦的 Chrome／Edge | 本頁下方 |
+| `local-watermark-tool-src/` | 本機工具的原始檔（維護用，**使用者不需要下載**） | 維護的人執行一次產生上面的 html | [local-watermark-tool-src/README.md](local-watermark-tool-src/README.md) |
+
+（R60 起才是這個結構：Apps Script 原本在根目錄的 `gas/`，過渡期間那裡還有一份相同的副本，之後會刪除。）
+
+---
+
+## 本機照片裁切與日期浮水印工具（`local-watermark-tool.html`，R58，D-099）
+
+一個單一網頁檔，在 Windows 電腦上用 **Chrome 或 Edge** 雙擊開啟就能用。照片只在這台電腦處理，**不會上傳**。做的事和線上「照片加浮水印」相同：
 
 - 依日期資料夾名稱，把照片中央裁成 4:3（橫）或 3:4（直），短邊夠大時輸出 2048×1536／1536×2048，不夠大時不放大。
-- 在正下方畫上日期（和線上同一套向量字型，樣子一樣），存到每個日期資料夾裡的「已加水印_WM」，檔名加「_wm」。
+- 在**右下角**畫上日期（和線上同一套向量字型，樣子一樣），存到每個日期資料夾裡的「已加水印_WM」，檔名加「_wm」。
 - 把根目錄的日期資料夾歸入月份資料夾（同名不合併、不刪除）。
 - HEIC／HEIF 批次轉 JPG，依拍攝日期放進日期子資料夾。
 
-網站不會執行這個檔案，Cloudflare 也不會發布它；它只放在 repo 讓大家下載、比對版本與一鍵更新。
+只需要下載 `local-watermark-tool.html` 這一個檔案（離線轉 HEIC 時再加 `heic2any.min.js`）。工具會讀 `gas/photo-watermark/VFS_Jpgwm_Config.gs` 的規格，並在有新版時提示一鍵更新。
 
-## 給使用的人
+### 使用步驟
 
 1. 下載：GitHub → `tools/local-watermark-tool.html` → 右上「Download raw file」（下載圖示）。存在固定的地方，例如「文件\照片工具\」。
 2. 雙擊打開（用 Chrome 或 Edge）→ 按「選擇照片根資料夾」→ 選放照片的資料夾 → 瀏覽器問「要讓這個網站編輯檔案嗎？」→「編輯檔案」。
@@ -19,7 +35,7 @@
 
 完整說明與常見問題：`docs/OPERATIONS.md` 第 35 節。
 
-## 完全沒有網路時也要轉 HEIC
+### 完全沒有網路時也要轉 HEIC
 
 轉 HEIC 用開源套件 heic2any（MIT 授權）。工具會先找**和 html 放在同一個資料夾**的 `heic2any.min.js`，找不到才從網路（jsDelivr）載入。要離線使用：
 
@@ -28,14 +44,4 @@
 
 沒有網路時，規格用「上一次同步的規格」（存在這台電腦的瀏覽器），第一次就沒網路則用內建預設值；裁切與加水印照常可用。
 
-## 給維護的人
-
-- **不要直接改 `local-watermark-tool.html`。** 畫面與本機功能改 `tools/src/local-watermark-tool.template.html`；裁切、日期水印、資料夾判斷的函式是從 `gas/VFS_Jpgwm_Code.gs` **逐字複製**的（清單在 `tools/src/gasCopy.mjs`）。改完執行：
-
-  ```
-  node tools/src/build-local-watermark-tool.mjs
-  ```
-
-  `tests/r58` 會檢查 html 裡的這些函式和 `gas/VFS_Jpgwm_Code.gs` 完全相同、html 是最新產生的，並在 Node 裡讓兩邊處理同一批像素，確認每個 byte 都一樣。
-- **發布新版**：把 template 裡的 `TOOL_VERSION` 加大（例如 1.0.0 → 1.0.1）再產生；合併到 main 後，大家打開工具就會看到更新提示。
-- 線上規格讀的是 main 的 `gas/VFS_Jpgwm_Config.gs`（公開，不含資料夾 ID 與密鑰）。只讀裡面 `CONFIG` 的值，不執行任何程式；不合理的值（含路徑字元的名稱、超出範圍的數字）會改用預設值。也接受同欄位的 JSON。
+完整說明與常見問題：`docs/OPERATIONS.md` 第 35 節。
