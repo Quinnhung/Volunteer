@@ -7,7 +7,7 @@
 | 照片加浮水印（R50，D-092） | `VFS_Jpgwm` | `tools/gas/photo-watermark/VFS_Jpgwm_Config.gs` → `VFS_Jpgwm_Config.gs`、`tools/gas/photo-watermark/VFS_Jpgwm_Code.gs` → `VFS_Jpgwm_Code.gs`、`tools/gas/RepoSync.gs` → `VFS_Jpgwm_RepoSync.gs`、`tools/gas/photo-watermark/appsscript.json` → `appsscript.json` |
 | 網站健康檢查（R57，D-098） | `VFS_Health` | `tools/gas/health-check/HealthCheck.gs` → `HealthCheck.gs`、`tools/gas/RepoSync.gs` → `RepoSync.gs`、`tools/gas/health-check/appsscript.json` → `appsscript.json` |
 
-對照表在 `tools/gas/sync-manifest.json`。R59 前照片加浮水印的檔案叫 `gas/Config.gs`、`gas/Code.gs`（專案裡是 `Config.gs`、`程式碼.gs`）；R60 起整個搬到 `tools/gas/`，每個專案一個資料夾，`appsscript.json` 跟程式放在一起。R60 這一輪 `gas/` 還留著一份相同的副本，給還沒更新的專案使用（見 docs/OPERATIONS.md 第 37 節）。
+對照表在 `tools/gas/sync-manifest.json`。R59 前照片加浮水印的檔案叫 `gas/Config.gs`、`gas/Code.gs`（專案裡是 `Config.gs`、`程式碼.gs`）；R60 起整個搬到 `tools/gas/`，每個專案一個資料夾，`appsscript.json` 跟程式放在一起。兩個專案 2026-12-22 都已改讀 `tools/gas/`，R61 刪除了 `gas/` 的副本。
 
 **日期浮水印的位置**：R60 起在**右下角**（`VFS_Jpgwm_Config.gs` 的 `WATERMARK.POSITION: 'BOTTOM_RIGHT'`，距右邊與底邊各為短邊的 3.2%）。改回正下方置中：把 `POSITION` 改成 `'BOTTOM_CENTER'`，合併後照常 `checkRepoUpdate` → `applyRepoUpdate`。已經做好的 `_wm` 檔不會重做；要重做某些照片，刪掉它們的 `_wm` 檔即可。
 
