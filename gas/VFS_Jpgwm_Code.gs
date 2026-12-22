@@ -1,4 +1,4 @@
-// R50（2026-12-17）：網站 repo 的 gas/VFS_Jpgwm_Code.gs（R59 起改名），對應 Apps Script 專案裡的「VFS_Jpgwm_Code.gs」（設定在 VFS_Jpgwm_Config.gs）。
+// R50（2026-12-17）：網站 repo 的 tools/gas/photo-watermark/VFS_Jpgwm_Code.gs（R59 起改名、R60 起搬到 tools/gas/），對應 Apps Script 專案裡的「VFS_Jpgwm_Code.gs」（設定在 VFS_Jpgwm_Config.gs）。
 // R59：請改 repo 的檔案，再用 VFS_Jpgwm_RepoSync 的 checkRepoUpdate／applyRepoUpdate 帶進 Apps Script，不要直接在編輯器修改。
 // 和 2026-12-17 前的版本相比（Claude 審查後的修正，專案文件 claude/REVIEW_2026-12-17-photos-gas.md）：
 //   1. 網頁呼叫只收 POST，密鑰只放在 POST 內容（不再接受網址參數）；密鑰沒設定時一律拒絕；錯誤不回傳程式細節（stack）。
@@ -1273,7 +1273,7 @@ function listExistingFileNamesFast_(subfolderId) {
 
 /**
  * ====================================================================
- *   十、影像裁切、正下方置中水印與 Int8Array 極速 PNG/JPG 編解碼器
+ *   十、影像裁切、右下角（或置中）日期水印與 Int8Array 極速 PNG/JPG 編解碼器
  * ====================================================================
  */
 
@@ -1357,7 +1357,10 @@ function drawVectorDateWatermark_(rgb, imgW, imgH, text) {
   const totalW = chars.length * charW + Math.max(0, chars.length - 1) * charGap;
 
   const bottomMargin = Math.round(shortEdge * CONFIG.WATERMARK.BOTTOM_MARGIN_RATIO);
-  const originX = (imgW - totalW) / 2;
+  // R60：右下角（預設）或正下方置中
+  const atRight = String(CONFIG.WATERMARK.POSITION || 'BOTTOM_RIGHT').toUpperCase() !== 'BOTTOM_CENTER';
+  const sideRatio = CONFIG.WATERMARK.SIDE_MARGIN_RATIO === undefined ? CONFIG.WATERMARK.BOTTOM_MARGIN_RATIO : CONFIG.WATERMARK.SIDE_MARGIN_RATIO;
+  const originX = atRight ? Math.max(0, imgW - Math.round(shortEdge * sideRatio) - totalW) : (imgW - totalW) / 2;
   const originY = imgH - bottomMargin - fontH;
 
   const pad = Math.ceil(outlineRadius + 3);

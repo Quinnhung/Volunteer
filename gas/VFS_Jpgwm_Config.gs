@@ -3,7 +3,7 @@
  *   一、核心必填與平台串接參數（日常維護／部署只需修改這裡）
  * ====================================================================
  */
-// R50（2026-12-17）：這份檔案放在公開的 GitHub repo（gas/VFS_Jpgwm_Config.gs，R59 前叫 gas/Config.gs），所以**不寫任何 ID 或密鑰**。
+// R50（2026-12-17）：這份檔案放在公開的 GitHub repo（tools/gas/photo-watermark/VFS_Jpgwm_Config.gs；R59 前叫 gas/Config.gs，R60 前在 gas/），所以**不寫任何 ID 或密鑰**。
 // 兩個值都設在 Apps Script 左側「專案設定（齒輪）→ 指令碼屬性」：
 //   ROOT_FOLDER_ID               網站雲端硬碟主資料夾底下的「照片」子資料夾 ID（或整個資料夾網址）
 //   GAS_WATERMARK_WEBHOOK_TOKEN  和 Cloudflare 的 Secret「GAS_WATERMARK_WEBHOOK_TOKEN」相同的密鑰（至少 32 個字元的亂數）
@@ -85,11 +85,13 @@ const CONFIG = {
   WEB_MAX_SECONDS: 60,
   WEB_MIN_SECONDS: 20,
 
-  // 水印外觀設定（正下方水平置中，依圖片短邊比例自動縮放）
+  // 水印外觀設定（R60 起預設在右下角，依圖片短邊比例自動縮放）
   WATERMARK: {
+    POSITION: 'BOTTOM_RIGHT',   // 位置：'BOTTOM_RIGHT' 右下角（R60 起）、'BOTTOM_CENTER' 正下方置中（R59 以前）
     HEIGHT_RATIO: 0.028,        // 字體高度佔圖片短邊比例
     MIN_FONT_PX: 14,            // 小圖最小字高 (px)
     BOTTOM_MARGIN_RATIO: 0.032, // 距離底部邊緣的比例 (3.2%)
+    SIDE_MARGIN_RATIO: 0.032,   // 右下角時，距離右邊邊緣的比例 (3.2%)
     TEXT_RGB: [255, 255, 255],  // 主文字顏色：白色
     OUTLINE_RGB: [0, 0, 0],     // 描邊與陰影顏色：黑色
     OUTLINE_OPACITY: 0.72,      // 黑色描邊不透明度 (0 ~ 1)
