@@ -7,7 +7,7 @@ import { kvGetJson, kvPutJson } from "./kv";
 import { take, type Limit } from "./rateLimit";
 
 // R50 (2026-12-17, D-092): 資料報表 → 照片加浮水印. The cropping and date watermark are done by the super admin's Google
-// Apps Script (repo folder gas/, deployed as a Web App that runs as the owner of the Drive). This Worker only calls it:
+// Apps Script (repo folder tools/gas/photo-watermark/, deployed as a Web App that runs as the owner of the Drive). This Worker only calls it:
 // the Web App address and its secret stay in Cloudflare (GAS_WATERMARK_URL, GAS_WATERMARK_WEBHOOK_TOKEN), the page never
 // sees them. Every admin may use it.
 //   GET  /api/admin/watermark/folders          the date folders (from the script, read only)

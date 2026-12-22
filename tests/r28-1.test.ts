@@ -20,5 +20,5 @@ check("tables scroll inside their own box", /\.table-wrap \{ overflow-x: auto;/.
 check("inputs (date inputs too) never wider than their box", /\.input, \.field-inline \.input, \.inline-fields \.input\[type="date"\], \.filter-bar \.input \{ max-width: 100%; min-width: 0; \}/.test(css));
 check("page clips sideways overflow with clip, not hidden (sticky menu and save bar keep working)", /\.app, \.landing \{ overflow-x: clip; \}/.test(css) && !/(html|body|\.app|\.app-body|\.app-main)\s*\{[^}]*overflow(-x)?:\s*hidden/.test(css));
 check("admin list uses the two-line layout below 960 px", /@media \(max-width: 959px\) \{\s*\.account-row \{ grid-template-columns: minmax\(0, 1fr\) auto; \}/.test(css));
-check("roster cards on phones: two shrinkable columns", /\.roster-table tr \{\s*display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/.test(css));
+check("roster cards on phones: shrinkable columns (R61: 6)", /\.roster-table tr \{\s*display: grid; grid-template-columns: repeat\(6, minmax\(0, 1fr\)\)/.test(css));
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nALL CHECKS PASSED");

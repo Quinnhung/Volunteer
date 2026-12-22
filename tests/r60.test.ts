@@ -1,6 +1,6 @@
 // R60 (2026-12-22, D-101): tidy folders — the Apps Script code moves from gas/ to tools/gas/ (one folder per project,
-// appsscript.json next to its code), the local tool's sources to tools/local-watermark-tool-src/; gas/ keeps an
-// identical copy for one round so the R59 RepoSync (gas/ only) can still update itself; the date watermark moves to
+// appsscript.json next to its code), the local tool's sources to tools/local-watermark-tool-src/ (the gas/ copy kept for
+// one round was removed in R61); the date watermark moves to
 // the bottom-right corner (online and local tool alike).
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -21,41 +21,20 @@ check("tools/gas/: shared RepoSync and list; one folder per project with its app
   "tools/gas/sync-manifest.json"]), walk("tools/gas"));
 check("tools/: overview README, the tool where it was, its sources renamed (tools/src is gone)", existsSync(join(root, "tools/README.md")) && existsSync(join(root, "tools/local-watermark-tool.html")) &&
   existsSync(join(root, "tools/local-watermark-tool-src/README.md")) && !existsSync(join(root, "tools/src")));
-const PAIRS: Record<string, string> = {
-  "gas/RepoSync.gs": "tools/gas/RepoSync.gs",
-  "gas/VFS_Jpgwm_Config.gs": "tools/gas/photo-watermark/VFS_Jpgwm_Config.gs",
-  "gas/VFS_Jpgwm_Code.gs": "tools/gas/photo-watermark/VFS_Jpgwm_Code.gs",
-  "gas/HealthCheck.gs": "tools/gas/health-check/HealthCheck.gs",
-  "gas/manifests/VFS_Jpgwm.appsscript.json": "tools/gas/photo-watermark/appsscript.json",
-  "gas/manifests/VFS_Health.appsscript.json": "tools/gas/health-check/appsscript.json",
-};
-check("gas/ (transition): only the copies, a README and the old-style list", JSON.stringify(walk("gas")) === JSON.stringify([...Object.keys(PAIRS), "gas/README.md", "gas/sync-manifest.json"].sort()), walk("gas"));
-check("gas/ copies are byte for byte the tools/gas/ files", Object.entries(PAIRS).every(([a, b]) => read(a) === read(b)));
-const newList = JSON.parse(read("tools/gas/sync-manifest.json")), oldList = JSON.parse(read("gas/sync-manifest.json"));
-const back = Object.fromEntries(Object.entries(PAIRS).map(([a, b]) => [b, a]));
-check("gas/sync-manifest.json: the same projects and file names, every path the gas/ copy of the tools/gas/ one", (() => {
-  for (const key of Object.keys(newList.projects)) {
-    const n = newList.projects[key], o = oldList.projects[key];
-    if (!o || o.manifest !== back[n.manifest] || o.webapp !== n.webapp || o.files.length !== n.files.length) return false;
-    if (!n.files.every((f: any, i: number) => o.files[i].name === f.name && o.files[i].path === back[f.path])) return false;
-  }
-  return Object.keys(oldList.projects).length === Object.keys(newList.projects).length;
+// R61 (D-102): both Apps Script projects read tools/gas/ now, so the gas/ copy kept for one round is gone
+check("gas/ (the R60 transition copy) is gone; every path in the list is under tools/gas/ and exists", !existsSync(join(root, "gas")) && (() => {
+  const list = JSON.parse(read("tools/gas/sync-manifest.json"));
+  const paths = Object.values<any>(list.projects).flatMap((p) => [p.manifest, ...p.files.map((f: any) => f.path)]);
+  return paths.length === 7 && paths.every((p) => /^tools\/gas\//.test(p) && existsSync(join(root, p)));
 })());
-check("every path in the new list is under tools/gas/ and exists; the old list only gas/ (what the R59 RepoSync accepts)", (() => {
-  const paths = (l: any) => Object.values<any>(l.projects).flatMap((p) => [p.manifest, ...p.files.map((f: any) => f.path)]);
-  return paths(newList).every((p) => /^tools\/gas\//.test(p) && existsSync(join(root, p))) && paths(oldList).every((p) => /^gas\/[A-Za-z0-9_\-./]+$/.test(p) && existsSync(join(root, p)));
-})());
-check("gas/README says: moved, do not edit, removed after both projects updated", read("gas/README.md").includes("已搬到 tools/gas/") && read("gas/README.md").includes("請勿修改") && read("gas/README.md").includes("下一輪會刪除整個 `gas/`"));
 
-// ================================================================ 2. the move, as the Apps Script projects will see it
+// ================================================================ 2. an update from tools/gas/, as the Apps Script projects see it
 type File = { name: string; type: string; source: string };
-const OLD_SYNC = read("tests/fixtures/r59-RepoSync.gs");
 const NEW_SYNC = read("tools/gas/RepoSync.gs");
-check("fixture: the R59 RepoSync (reads gas/sync-manifest.json, accepts gas/ paths only)", OLD_SYNC.includes("MANIFEST_PATH: 'gas/sync-manifest.json'") && OLD_SYNC.includes("if (!/^gas\\/[A-Za-z0-9_\\-./]+$/.test(path)"));
 check("new RepoSync: reads tools/gas/sync-manifest.json, accepts tools/gas/ paths only", NEW_SYNC.includes("MANIFEST_PATH: 'tools/gas/sync-manifest.json'") && NEW_SYNC.includes("if (!/^tools\\/gas\\/[A-Za-z0-9_\\-./]+$/.test(path)"));
 function project(key: string, files: File[], syncName: string) {
   const repoNow: Record<string, string> = {};
-  for (const p of [...walk("tools/gas"), ...walk("gas")]) repoNow[p] = read(p);
+  for (const p of walk("tools/gas")) repoNow[p] = read(p);
   const props = new Map<string, string>([["SYNC_PROJECT", key], ["SYNC_DEPLOYMENT_ID", "AKfyDEP"]]);
   const state = { files: files.map((f) => ({ ...f })), versions: [] as File[][], deployment: 0 };
   const logs: string[] = [];
@@ -92,23 +71,23 @@ function project(key: string, files: File[], syncName: string) {
 }
 const gs = (name: string, source: string): File => ({ name, type: "SERVER_JS", source });
 const json = (p: string): File => ({ name: "appsscript", type: "JSON", source: read(p) });
-// what the projects hold now (after R59): the R59 files, with the R59 RepoSync
+// projects with older Config and Code, and the RepoSync that reads tools/gas/ (what both hold since 2026-12-22)
 const r59Code = read("tools/gas/photo-watermark/VFS_Jpgwm_Code.gs").replace(/\n  \/\/ R60：右下角[^]*?: \(imgW - totalW\) \/ 2;/, "\n  const originX = (imgW - totalW) / 2;");
-const jp = project("VFS_Jpgwm", [json("tools/gas/photo-watermark/appsscript.json"), gs("VFS_Jpgwm_Config", "// R59 設定"), gs("VFS_Jpgwm_Code", r59Code), gs("VFS_Jpgwm_RepoSync", OLD_SYNC)], "VFS_Jpgwm_RepoSync");
+const jp = project("VFS_Jpgwm", [json("tools/gas/photo-watermark/appsscript.json"), gs("VFS_Jpgwm_Config", "// R59 設定"), gs("VFS_Jpgwm_Code", r59Code), gs("VFS_Jpgwm_RepoSync", NEW_SYNC)], "VFS_Jpgwm_RepoSync");
 let err = jp.run("checkRepoUpdate");
 let log = jp.logs.join("\n");
-check("照片加浮水印 with the R59 RepoSync: check reads gas/ and lists Config, Code (the corner) and RepoSync as changed", err === null &&
-  log.includes("【VFS_Jpgwm_Config】修改") && log.includes("【VFS_Jpgwm_Code】修改") && log.includes("【VFS_Jpgwm_RepoSync】修改") && !log.includes("將移除") && log.includes("+   // R60：右下角"), { err, log });
+check("照片加浮水印 check lists Config and Code (the corner) as changed, RepoSync not", err === null &&
+  log.includes("【VFS_Jpgwm_Config】修改") && log.includes("【VFS_Jpgwm_Code】修改") && !log.includes("【VFS_Jpgwm_RepoSync】") && !log.includes("將移除") && log.includes("+   // R60：右下角"), { err, log });
 err = jp.run("applyRepoUpdate");
-check("…apply: the project now holds the new files, its RepoSync is the one that reads tools/gas/; web app on the new version", err === null &&
+check("…apply: the project now holds the new files; web app on the new version", err === null &&
   jp.state.files.find((f) => f.name === "VFS_Jpgwm_RepoSync")!.source === NEW_SYNC && jp.state.files.find((f) => f.name === "VFS_Jpgwm_Code")!.source === read("tools/gas/photo-watermark/VFS_Jpgwm_Code.gs") &&
   jp.state.deployment === 2, { err, log: jp.logs });
 err = jp.run("checkRepoUpdate");
-check("…next check (now with the new RepoSync, reading tools/gas/): 「和 repo 完全相同」", err === null && jp.logs.join("\n").includes("和 repo 完全相同"), { err, log: jp.logs });
-const hc = project("VFS_Health", [json("tools/gas/health-check/appsscript.json"), gs("HealthCheck", read("tools/gas/health-check/HealthCheck.gs").replace("tools/gas/README.md", "gas/README.md")), gs("RepoSync", OLD_SYNC)], "RepoSync");
+check("…next check: 「和 repo 完全相同」", err === null && jp.logs.join("\n").includes("和 repo 完全相同"), { err, log: jp.logs });
+const hc = project("VFS_Health", [json("tools/gas/health-check/appsscript.json"), gs("HealthCheck", read("tools/gas/health-check/HealthCheck.gs").replace("tools/gas/README.md", "gas/README.md")), gs("RepoSync", NEW_SYNC)], "RepoSync");
 hc.run("checkRepoUpdate");
 err = hc.run("applyRepoUpdate");
-check("健康檢查 the same way: R59 RepoSync → new RepoSync → 「完全相同」; no deployment", err === null && hc.state.files.find((f) => f.name === "RepoSync")!.source === NEW_SYNC &&
+check("健康檢查 the same way → 「完全相同」; no deployment", err === null && hc.state.files.find((f) => f.name === "RepoSync")!.source === NEW_SYNC &&
   hc.run("checkRepoUpdate") === null && hc.logs.join("\n").includes("和 repo 完全相同") && hc.state.deployment === 0, hc.logs);
 
 // ================================================================ 3. the date in the bottom-right corner
@@ -139,8 +118,8 @@ check("a very long text never starts left of the picture", (() => { vm.runInCont
 
 // ================================================================ 4. the local tool
 const tool = read("tools/local-watermark-tool.html");
-check("local tool 1.0.2 reads tools/gas/photo-watermark/VFS_Jpgwm_Config.gs; the old address still answers during the move",
-  tool.includes("const TOOL_VERSION = '1.0.2';") && tool.includes("main/tools/gas/photo-watermark/VFS_Jpgwm_Config.gs'") && read("gas/VFS_Jpgwm_Config.gs") === cfgSrc);
+check("local tool 1.0.2 reads tools/gas/photo-watermark/VFS_Jpgwm_Config.gs",
+  tool.includes("const TOOL_VERSION = '1.0.2';") && tool.includes("main/tools/gas/photo-watermark/VFS_Jpgwm_Config.gs'"));
 check("local tool: knows POSITION and SIDE_MARGIN_RATIO (built-in and from the specification), shows the position", tool.includes("POSITION: 'BOTTOM_RIGHT',") && tool.includes("SIDE_MARGIN_RATIO: 0.032,") &&
   tool.includes("'WATERMARK.POSITION': (v) => v === 'BOTTOM_RIGHT' || v === 'BOTTOM_CENTER',") && tool.includes("['日期位置',"));
 const script = tool.slice(tool.indexOf("<script>") + 8, tool.indexOf("// @@PURE-END"));

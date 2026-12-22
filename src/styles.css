@@ -320,16 +320,19 @@ textarea.input { min-height: 84px; resize: vertical; }
   .roster-table, .roster-table tbody, .roster-table td { display: block; width: 100%; }
   .roster-table thead { display: none; }
   .roster-table tr {
-    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; margin-bottom: 10px; padding: 12px 14px;
+    display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px 10px; margin-bottom: 8px; padding: 9px 12px;
     border: 1px solid #e2eae2; border-radius: 14px; background: #fff;
   }
   .roster-table tr.row-pending { background: #fffaf0; border-color: #f0dcb8; }
   .roster-table td, .row-pending td { padding: 0; border: 0; background: transparent; white-space: normal; text-align: left; }
   .roster-table td.num { text-align: left; }
   .roster-table td::before { content: attr(data-label); display: block; margin-bottom: 2px; color: #84918a; font-size: 11px; font-weight: 600; }
-  .roster-table td.cell-name, .roster-table td.cell-actions { grid-column: 1 / -1; }
+  /* R61: 姓名＋編號＋LINE, 狀態＋最近登入, the 3 totals, then the buttons */
+  .roster-table td { grid-column: span 2; }
+  .roster-table td.cell-half { grid-column: span 3; }
+  .roster-table td.cell-actions, .roster-table td:has(.inline-fields) { grid-column: 1 / -1; }
   .roster-table td.cell-name { font-size: 16px; }
-  .roster-table td.cell-name::before, .roster-table td.cell-actions::before { content: none; }
+  .roster-table td.cell-actions::before { content: none; }
   .roster-table td.cell-actions:empty { display: none; }
 }
 
@@ -945,7 +948,9 @@ textarea.input { min-height: 84px; resize: vertical; }
   color: var(--s-ink); font: inherit; font-weight: 700; cursor: pointer;
 }
 .simple-font button[aria-pressed="true"] { border-color: var(--brand); background: var(--brand); color: #fff; }
-.app-simple .btn { min-height: 48px; padding: 0 16px; border-radius: 12px; font-size: var(--s-btn); }
+/* R61 (D-102): big buttons only where volunteers are (header, volunteer tabs, announcement, messages, 問題回報). The rule was
+   「.app-simple .btn」, which since R53 also enlarged every button of the admin tabs. */
+.simple-header .btn, .simple-panel .btn, .simple-board .btn, .big-notice .btn, .app-simple > .dialog-backdrop .btn { min-height: 48px; padding: 0 16px; border-radius: 12px; font-size: var(--s-btn); }
 .app-simple .simple-logout { min-height: 40px; font-size: var(--s-hint); }
 .btn-block { width: 100%; min-height: 52px !important; }
 .btn-outline { background: #fff; border: 2px solid var(--brand-line); color: var(--s-ink, #1b2a21); }
@@ -1082,4 +1087,26 @@ details.simple-fold[open] > summary::after { content: " ▲"; }
 .update-bar button {
   width: 100%; min-height: 52px; border: 0; background: none; color: #fff; font: inherit; font-size: 17px; font-weight: 800; cursor: pointer;
   text-decoration: underline; text-underline-offset: 4px;
+}
+
+/* R61 (D-102): 志工名冊 — one line per person, column titles that sort, a sort menu on phones */
+.th-sort { display: inline-flex; align-items: center; gap: 3px; padding: 2px 0; border: 0; background: none; color: inherit; font: inherit; white-space: nowrap; cursor: pointer; }
+.th-sort:hover, .th-sort-on { color: var(--brand-ink); }
+.th-sort:focus-visible { outline: 2px solid var(--brand-ink); outline-offset: 2px; border-radius: 4px; }
+.th-arrow { width: 1em; font-size: 10px; text-align: center; opacity: 0.55; }
+.th-sort-on .th-arrow { opacity: 1; }
+.roster-sort { display: none; }
+.roster-bar .roster-year { margin: 0; }
+.roster-table .btn-small { min-height: 28px; padding: 0 9px; border-radius: 8px; }
+@media (min-width: 641px) {
+  .roster-table th { padding: 6px 9px; vertical-align: middle; }
+  .roster-table td { padding: 5px 9px; vertical-align: middle; }
+  .roster-table .cell-line { max-width: 150px; white-space: normal; overflow-wrap: anywhere; line-height: 1.35; }
+  .roster-table .roster-actions { flex-wrap: nowrap; align-items: center; }
+}
+@media (max-width: 640px) {
+  .roster-bar { display: grid; gap: 6px; }
+  .roster-sort { display: flex; align-items: center; gap: 8px; color: #4f6356; font-size: 13px; font-weight: 700; }
+  .roster-sort .input { display: inline-block; width: auto; min-height: 34px; margin-left: 4px; padding: 4px 8px; font-size: 13px; }
+  .roster-table .btn-small { min-height: 34px; padding: 0 11px; }
 }

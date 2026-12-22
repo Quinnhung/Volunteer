@@ -10,7 +10,7 @@
 | `local-watermark-tool.html` | 本機照片裁切與日期浮水印工具 | 個人電腦的 Chrome／Edge | 本頁下方 |
 | `local-watermark-tool-src/` | 本機工具的原始檔（維護用，**使用者不需要下載**） | 維護的人執行一次產生上面的 html | [local-watermark-tool-src/README.md](local-watermark-tool-src/README.md) |
 
-（R60 起才是這個結構：Apps Script 原本在根目錄的 `gas/`，過渡期間那裡還有一份相同的副本，之後會刪除。）
+（R60 起才是這個結構：Apps Script 原本在根目錄的 `gas/`，R61 已刪除那裡的副本。）
 
 ---
 

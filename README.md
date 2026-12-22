@@ -36,7 +36,6 @@
 | `tools/local-watermark-tool.html` | 本機照片裁切與日期浮水印工具（下載這一個檔案即可） |
 | `tools/local-watermark-tool-src/` | 本機工具的原始檔（維護用） |
 | `claude/` | 每輪交接的暫存區（平時只有 README） |
-| `gas/` | R60 過渡用副本（已搬到 `tools/gas/`，之後刪除） |
 
 上面 `src/` 到 `wrangler.jsonc` 這些網站本體在根目錄，Cloudflare 合併後自動部署；`tools/` 裡的東西 Cloudflare 不會發布。
 
