@@ -109,6 +109,7 @@
 | D-098 | 班次改日期／時間或地點：有人登記時管理員先確認、存後提醒通知志工；志工在網站或 LINE 看到一次「本班次…已更新」；健康檢查 GAS 放 repo（R57） | 有效 |
 | D-099 | 本機照片裁切與日期浮水印工具 `tools/local-watermark-tool.html`（照片不上傳；裁切、水印、資料夾判斷逐字複製 gas/Code.gs；HEIC 依拍攝日期轉檔；孤兒 _wm 移到「已移除」）（R58） | 有效 |
 | D-100 | Apps Script 從 repo 更新自己（`gas/RepoSync.gs`：checkRepoUpdate 看差異 → applyRepoUpdate 備份後更新、部署改新版本；不交出 Google 憑證）；照片加浮水印檔名加 `VFS_Jpgwm_` 前綴（R59） | 有效 |
+| D-101 | 資料夾整理：不經網站的放 `tools/`（Apps Script 搬到 `tools/gas/<專案>/`、本機工具原始檔 `tools/local-watermark-tool-src/`，`gas/` 留過渡副本一輪）；日期浮水印改右下角；commit 訊息「部分：做了什麼（Rxx）」並依部分分開（R60） | 有效 |
 
 ## D-001：改採純網頁
 
@@ -1240,3 +1241,11 @@
 - **流程**：`checkRepoUpdate` 讀 GitHub commit API 取得 main 最新 commit（拿不到時讀 main），依該 commit 讀 raw 檔案，與 `projects.getContent` 比對（.gs 忽略換行格式與結尾空白、appsscript.json 比較 JSON 內容），在執行記錄列出新增／修改（起始行、刪除與加入行數、前 12 行）／將移除，記下 commit 與內容雜湊（24 小時有效）。`applyRepoUpdate` 依記下的 commit 重新讀取，雜湊不同就停止；先 `versions.create` 備份，再 `updateContent`（只留清單上的檔案）；網頁應用程式再建立新版本並 `deployments.update` 原部署（`SYNC_DEPLOYMENT_ID`，網址不變）。`restoreLastBackup` 讀備份版本內容寫回並讓部署改用備份版本。
 - **不做**：自動定時更新（擁有者每次確認）；從 GitHub 執行程式（只讀檔案文字，由 Apps Script API 寫入）。
 - **本機工具**（D-099）讀的規格檔跟著改名，`TOOL_VERSION` 1.0.1。
+
+## D-101：資料夾整理、浮水印右下角、commit 訊息格式（R60）
+
+- 狀態：Accepted（2026-12-22；專案擁有者：`tools/` 保留，GAS 搬進去，和網站平台無關的都放 `tools/`；照片浮水印改右下角；commit 訊息先寫用途、再加輪次）
+- **結構**：網站本體留在根目錄（`src/`、`worker/`、`public/`、`tests/`、建置設定）；`tools/` 放不經 Cloudflare 的東西：`tools/gas/photo-watermark/`（VFS_Jpgwm_Config.gs、VFS_Jpgwm_Code.gs、appsscript.json）、`tools/gas/health-check/`（HealthCheck.gs、appsscript.json）、`tools/gas/RepoSync.gs`、`tools/gas/sync-manifest.json`、`tools/local-watermark-tool.html`（位置不變，已發出的工具不用過渡）、`tools/local-watermark-tool-src/`（原 `tools/src/`）。每個資料夾有 README（GitHub 打開資料夾就看得到用途）。測試留在 `tests/`。
+- **過渡**：R59 的 RepoSync 只讀 `gas/sync-manifest.json`、只接受 `gas/` 路徑，所以 `gas/` 保留一份與 `tools/gas/` **逐 byte 相同**的副本與舊格式清單（tests/r60 檢查並以 R59 RepoSync 的副本 `tests/fixtures/r59-RepoSync.gs` 模擬整個更新）。兩個專案執行一次 `checkRepoUpdate` → `applyRepoUpdate` 後換上新 RepoSync（`MANIFEST_PATH` `tools/gas/sync-manifest.json`、路徑限 `tools/gas/`），再檢查會是「完全相同」。舊版本機工具（v1.0.1）讀 `gas/VFS_Jpgwm_Config.gs` 也仍可用。之後一輪刪除整個 `gas/`。
+- **浮水印位置**：`WATERMARK.POSITION`（`'BOTTOM_RIGHT'` 預設、`'BOTTOM_CENTER'` 舊的置中）與 `SIDE_MARGIN_RATIO`（0.032，未設時用 `BOTTOM_MARGIN_RATIO`）；右下角時文字右緣距右邊 短邊×3.2%，太長時不超出左邊。本機工具 v1.0.2 逐字複製同一函式，並接受這兩個規格欄位。已做好的 `_wm` 不重做。
+- **commit 訊息**：`<部分>：<這次做了什麼>（Rxx）`（例：「照片浮水印 GAS：日期改到右下角（R60）」），並依部分（網站、Apps Script、本機工具、測試、文件）分開 commit，讓 GitHub 檔案列表上每個檔案旁顯示和它有關的說明。資料夾的固定用途寫在各自的 README。

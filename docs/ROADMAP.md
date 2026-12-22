@@ -86,6 +86,8 @@
 | 8o-1 | R57 實測（TEST_RECORD 第 39 節）；設定健康檢查 GAS（`gas/README.md`） | 專案擁有者 | 未開始 |
 | 8p | R58（＝PR #58）本機照片裁切與日期浮水印工具 `tools/local-watermark-tool.html`（D-099） | Claude／小G | 進行中 |
 | 8q | R59（＝PR #59）Apps Script 從 repo 更新自己（`gas/RepoSync.gs`）、照片加浮水印檔名加 `VFS_Jpgwm_`（D-100） | Claude／小G | 進行中 |
+| 8r | R60（＝PR #60）資料夾整理（Apps Script 搬到 `tools/gas/`、`gas/` 留過渡副本）、日期浮水印右下角、commit 訊息格式（D-101） | Claude／小G | 進行中 |
+| 8r-1 | R60 合併後兩個 Apps Script 專案各更新一次（OPERATIONS 第 37 節）、本機工具更新到 v1.0.2；完成後下一輪刪除 `gas/` | 專案擁有者 → Claude | 未開始 |
 | 8q-1 | R59 設定與實測（TEST_RECORD 第 41 節；gas/README 三） | 專案擁有者 | 未開始 |
 | 8p-1 | R58 實測（TEST_RECORD 第 40 節：真實照片、HEIC、更新提示）；需要時把 heic2any.min.js 放在工具旁邊 | 專案擁有者 | 未開始 |
 | 8m-2 | 手機錯誤自動回報（/api/client-log，不含個資、限次數） | Claude／小G | 未開始 |
