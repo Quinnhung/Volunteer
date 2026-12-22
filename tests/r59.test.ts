@@ -1,4 +1,4 @@
-// R59 (2026-12-21, D-100): the Apps Script projects update themselves from the repo (gas/RepoSync.gs) — no Google
+// R59 (2026-12-21, D-100): the Apps Script projects update themselves from the repo (tools/gas/RepoSync.gs) — no Google
 // credentials outside Google. Run here in a simulated Apps Script: GitHub (commit API and raw files) and the Apps Script
 // API (content, versions, deployments) are fakes that record what was asked.
 import { readFileSync, readdirSync } from "node:fs";
@@ -11,12 +11,13 @@ const read = (p: string) => readFileSync(join(root, p), "utf8");
 let failures = 0;
 const check = (n: string, c: boolean, info?: unknown) => { console.log((c ? "PASS " : "FAIL ") + n + (c ? "" : " " + JSON.stringify(info)?.slice(0, 700))); if (!c) failures++; };
 
-const SYNC = read("gas/RepoSync.gs");
-const syncManifest = JSON.parse(read("gas/sync-manifest.json"));
+const SYNC = read("tools/gas/RepoSync.gs");
+const syncManifest = JSON.parse(read("tools/gas/sync-manifest.json"));
+// every file under tools/gas/ and gas/ (R60: gas/ is the transition copy), by repo path
+const walk = (dir: string): string[] => readdirSync(join(root, dir), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(dir + "/" + e.name) : [dir + "/" + e.name]));
 const repoFiles = (): Record<string, string> => {
-  const out: Record<string, string> = { "gas/sync-manifest.json": read("gas/sync-manifest.json") };
-  for (const f of readdirSync(join(root, "gas"))) if (f.endsWith(".gs")) out["gas/" + f] = read("gas/" + f);
-  for (const f of readdirSync(join(root, "gas/manifests"))) out["gas/manifests/" + f] = read("gas/manifests/" + f);
+  const out: Record<string, string> = {};
+  for (const p of [...walk("tools/gas"), ...walk("gas")]) out[p] = read(p);
   return out;
 };
 const SHA1 = "1".repeat(40), SHA2 = "2".repeat(40);
@@ -95,32 +96,32 @@ const gs = (name: string, source: string): File => ({ name, type: "SERVER_JS", s
 const manifestFile = (m: object): File => ({ name: "appsscript", type: "JSON", source: JSON.stringify(m, null, 2) });
 
 // ================================================================ 1. the repo
-const gasFiles = readdirSync(join(root, "gas")).filter((f) => f.endsWith(".gs")).sort();
-check("gas/: the watermark files have the prefix VFS_Jpgwm_; Config.gs／Code.gs are gone", JSON.stringify(gasFiles) === JSON.stringify(["HealthCheck.gs", "RepoSync.gs", "VFS_Jpgwm_Code.gs", "VFS_Jpgwm_Config.gs"]), gasFiles);
+const gasFiles = walk("tools/gas").filter((f) => f.endsWith(".gs")).sort();
+check("tools/gas/: one folder per project, the watermark files have the prefix VFS_Jpgwm_ (R60 layout)", JSON.stringify(gasFiles) === JSON.stringify(["tools/gas/RepoSync.gs", "tools/gas/health-check/HealthCheck.gs", "tools/gas/photo-watermark/VFS_Jpgwm_Code.gs", "tools/gas/photo-watermark/VFS_Jpgwm_Config.gs"]), gasFiles);
 const listed = new Set<string>();
 for (const p of Object.values<any>(syncManifest.projects)) for (const f of p.files) listed.add(f.path);
-check("sync-manifest: every gas/*.gs belongs to a project; every path exists", gasFiles.every((f) => listed.has("gas/" + f)) && [...listed].every((p) => { try { read(p); return true; } catch { return false; } }));
+check("sync-manifest: every tools/gas/**/*.gs belongs to a project; every path exists", gasFiles.every((f) => listed.has(f)) && [...listed].every((p) => { try { read(p); return true; } catch { return false; } }));
 check("sync-manifest: 照片加浮水印 = VFS_Jpgwm_Config, VFS_Jpgwm_Code, VFS_Jpgwm_RepoSync (web app); 健康檢查 = HealthCheck, RepoSync",
   JSON.stringify(syncManifest.projects.VFS_Jpgwm.files.map((f: any) => f.name)) === '["VFS_Jpgwm_Config","VFS_Jpgwm_Code","VFS_Jpgwm_RepoSync"]' && syncManifest.projects.VFS_Jpgwm.webapp === true &&
   JSON.stringify(syncManifest.projects.VFS_Health.files.map((f: any) => f.name)) === '["HealthCheck","RepoSync"]' && syncManifest.projects.VFS_Health.webapp === false);
-const jm = JSON.parse(read("gas/manifests/VFS_Jpgwm.appsscript.json")), hm = JSON.parse(read("gas/manifests/VFS_Health.appsscript.json"));
+const jm = JSON.parse(read("tools/gas/photo-watermark/appsscript.json")), hm = JSON.parse(read("tools/gas/health-check/appsscript.json"));
 const without = (m: any) => { const c = { ...m }; delete c.oauthScopes; return JSON.stringify(c); };
 check("appsscript.json: the owner's settings unchanged (Drive v3, web app as the deployer, anyone), only oauthScopes added", without(jm) === JSON.stringify(USER_JPGWM_MANIFEST) && without(hm) === JSON.stringify(USER_HEALTH_MANIFEST));
 const scope = (s: string) => "https://www.googleapis.com/auth/" + s;
 check("scopes cover what the code uses: 照片 = drive, external_request, script.projects, script.deployments",
   JSON.stringify(jm.oauthScopes) === JSON.stringify([scope("drive"), scope("script.external_request"), scope("script.projects"), scope("script.deployments")]) &&
-  /DriveApp|Drive\.Files/.test(read("gas/VFS_Jpgwm_Code.gs")) && /UrlFetchApp/.test(read("gas/VFS_Jpgwm_Code.gs")) && !/MailApp|GmailApp|SpreadsheetApp|ScriptApp\.newTrigger/.test(read("gas/VFS_Jpgwm_Code.gs") + read("gas/VFS_Jpgwm_Config.gs")));
+  /DriveApp|Drive\.Files/.test(read("tools/gas/photo-watermark/VFS_Jpgwm_Code.gs")) && /UrlFetchApp/.test(read("tools/gas/photo-watermark/VFS_Jpgwm_Code.gs")) && !/MailApp|GmailApp|SpreadsheetApp|ScriptApp\.newTrigger/.test(read("tools/gas/photo-watermark/VFS_Jpgwm_Code.gs") + read("tools/gas/photo-watermark/VFS_Jpgwm_Config.gs")));
 check("scopes: 健康檢查 = external_request, send_mail (MailApp), scriptapp (triggers), script.projects",
   JSON.stringify(hm.oauthScopes) === JSON.stringify([scope("script.external_request"), scope("script.send_mail"), scope("script.scriptapp"), scope("script.projects")]) &&
-  /MailApp/.test(read("gas/HealthCheck.gs")) && /ScriptApp\.newTrigger/.test(read("gas/HealthCheck.gs")) && !/DriveApp|Drive\./.test(read("gas/HealthCheck.gs")));
+  /MailApp/.test(read("tools/gas/health-check/HealthCheck.gs")) && /ScriptApp\.newTrigger/.test(read("tools/gas/health-check/HealthCheck.gs")) && !/DriveApp|Drive\./.test(read("tools/gas/health-check/HealthCheck.gs")));
 const loads = (files: string[]) => { try { vm.runInContext(files.map(read).join("\n"), vm.createContext({ console, PropertiesService: {} })); return true; } catch (e) { return String(e); } };
-check("each project's files load together (no name declared twice)", loads(["gas/VFS_Jpgwm_Config.gs", "gas/VFS_Jpgwm_Code.gs", "gas/RepoSync.gs"]) === true && loads(["gas/HealthCheck.gs", "gas/RepoSync.gs"]) === true);
+check("each project's files load together (no name declared twice)", loads(["tools/gas/photo-watermark/VFS_Jpgwm_Config.gs", "tools/gas/photo-watermark/VFS_Jpgwm_Code.gs", "tools/gas/RepoSync.gs"]) === true && loads(["tools/gas/health-check/HealthCheck.gs", "tools/gas/RepoSync.gs"]) === true);
 check("RepoSync.gs: no secret, no folder ID, no Email; reads only the public repo; GitHub gets nothing",
   !/[\w.]+@[\w-]+\.[a-z]{2,}/.test(SYNC) && !/AKfy|ghp_|github_pat_/.test(SYNC) && !/Authorization[^\n]*github|token[^\n]*raw\.githubusercontent/i.test(SYNC) && SYNC.includes("REPO: 'Quinnhung/Volunteer'"));
 
 // ================================================================ 2. 照片加浮水印: the first update (the old file names)
-const OLD_CONFIG = read("gas/VFS_Jpgwm_Config.gs").replace("R59 前叫 gas/Config.gs", "舊");
-const bootstrap = () => [manifestFile(USER_JPGWM_MANIFEST), gs("Config", OLD_CONFIG), gs("程式碼", read("gas/VFS_Jpgwm_Code.gs")), gs("VFS_Jpgwm_RepoSync", SYNC)];
+const OLD_CONFIG = read("tools/gas/photo-watermark/VFS_Jpgwm_Config.gs").replace("R59 前叫 gas/Config.gs", "舊");
+const bootstrap = () => [manifestFile(USER_JPGWM_MANIFEST), gs("Config", OLD_CONFIG), gs("程式碼", read("tools/gas/photo-watermark/VFS_Jpgwm_Code.gs")), gs("VFS_Jpgwm_RepoSync", SYNC)];
 let w = world({ project: null, files: bootstrap() });
 check("without SYNC_PROJECT: a clear message (which value to set)", (w.run("checkRepoUpdate") ?? "").includes("SYNC_PROJECT") && (w.run("checkRepoUpdate") ?? "").includes("VFS_Jpgwm"));
 w = world({ project: "VFS_Jpgwm", files: bootstrap(), deploymentId: "AKfyDEP" });
@@ -137,7 +138,7 @@ log = w.logs.join("\n");
 check("apply: backup version 1 first, then the content is exactly the repo's (order: appsscript, Config, Code, RepoSync)",
   err === null && w.state.versions.length === 2 && JSON.stringify(w.state.versions[0].map((f) => f.name)) === '["appsscript","Config","程式碼","VFS_Jpgwm_RepoSync"]' &&
   JSON.stringify(w.state.files.map((f) => f.name)) === '["appsscript","VFS_Jpgwm_Config","VFS_Jpgwm_Code","VFS_Jpgwm_RepoSync"]' &&
-  w.state.files[2].source === read("gas/VFS_Jpgwm_Code.gs") && JSON.parse(w.state.files[0].source).oauthScopes.length === 4, { err, log, names: w.state.files.map((f) => f.name) });
+  w.state.files[2].source === read("tools/gas/photo-watermark/VFS_Jpgwm_Code.gs") && JSON.parse(w.state.files[0].source).oauthScopes.length === 4, { err, log, names: w.state.files.map((f) => f.name) });
 check("…the web app deployment now uses the new version 2 (same deployment = same address)", w.state.deployments.AKfyDEP === 2 && log.includes("網頁應用程式已改用版本 2"));
 check("…the order of API calls (check, then apply): read content; read again, backup version, write content, new version, update deployment", (() => {
   const api = w.calls.filter((c) => c.includes("script.googleapis.com")).map((c) => c.replace("script.googleapis.com/v1/projects/SCRIPT1/", ""));
@@ -149,12 +150,12 @@ check("check again: 「和 repo 完全相同」", err === null && w.logs.join("\
 check("apply with nothing checked: refused", (w.run("applyRepoUpdate") ?? "").includes("請先執行 checkRepoUpdate"));
 
 // ================================================================ 3. later changes
-w.push(SHA2, (f) => { f["gas/VFS_Jpgwm_Code.gs"] = f["gas/VFS_Jpgwm_Code.gs"].replace("function buildOutputFileName_(", "// R60：說明\nfunction buildOutputFileName_("); });
+w.push(SHA2, (f) => { f["tools/gas/photo-watermark/VFS_Jpgwm_Code.gs"] = f["tools/gas/photo-watermark/VFS_Jpgwm_Code.gs"].replace("function buildOutputFileName_(", "// R60：說明\nfunction buildOutputFileName_("); });
 w.run("checkRepoUpdate");
 log = w.logs.join("\n");
 check("a one-line change: 「第 N 行起，刪除 0 行、加入 1 行」 and the line itself", /【VFS_Jpgwm_Code】修改：第 \d+ 行起，刪除 0 行、加入 1 行/.test(log) && log.includes("  + // R60：說明") && log.includes("有 1 項不同"), log);
 const checkedRef = JSON.parse(w.props.get("SYNC_CHECKED")!).ref;
-w.push("3".repeat(40), (f) => { f["gas/HealthCheck.gs"] += "\n// 和這個專案無關"; f["gas/VFS_Jpgwm_Code.gs"] += "\n// 檢查之後才加的"; });
+w.push("3".repeat(40), (f) => { f["tools/gas/health-check/HealthCheck.gs"] += "\n// 和這個專案無關"; f["tools/gas/photo-watermark/VFS_Jpgwm_Code.gs"] += "\n// 檢查之後才加的"; });
 err = w.run("applyRepoUpdate");
 check("a commit after the check: the checked commit is applied (pinned by its id), not the newer one", err === null && checkedRef === SHA2 && w.state.files[2].source.includes("// R60：說明") && !w.state.files[2].source.includes("檢查之後才加的"), err);
 check("…a change of appsscript.json was not part of it, so no re-authorization message", !w.logs.join("\n").includes("請再執行一次 checkRepoUpdate"));
@@ -165,19 +166,19 @@ check("…and the next check shows the newer change", w.logs.join("\n").includes
 w = world({ project: "VFS_Jpgwm", files: bootstrap(), deploymentId: "AKfyDEP", commitApi: false });
 w.run("checkRepoUpdate");
 check("GitHub commit API not available: reads main and says so", w.logs.join("\n").includes("讀不到 commit 資訊") && JSON.parse(w.props.get("SYNC_CHECKED")!).ref === "main");
-w.push(SHA2, (f) => { f["gas/VFS_Jpgwm_Config.gs"] += "\n// 之後又改"; });
+w.push(SHA2, (f) => { f["tools/gas/photo-watermark/VFS_Jpgwm_Config.gs"] += "\n// 之後又改"; });
 err = w.run("applyRepoUpdate");
 check("…main changed after the check: nothing is changed, asks to check again", (err ?? "").includes("和剛才檢查的不一樣") && w.state.puts === 0 && w.state.versions.length === 0 && !w.props.has("SYNC_CHECKED"), err);
 
 // ================================================================ 4. what counts as the same
 w = world({ project: "VFS_Health", files: [
   { name: "appsscript", type: "JSON", source: JSON.stringify({ runtimeVersion: "V8", oauthScopes: hm.oauthScopes, exceptionLogging: "STACKDRIVER", dependencies: {}, timeZone: "Asia/Taipei" }) },
-  gs("HealthCheck", read("gas/HealthCheck.gs").replace(/\n/g, "\r\n") + "\n\n  "), gs("RepoSync", SYNC)] });
+  gs("HealthCheck", read("tools/gas/health-check/HealthCheck.gs").replace(/\n/g, "\r\n") + "\n\n  "), gs("RepoSync", SYNC)] });
 w.run("checkRepoUpdate");
 check("same content with other key order, Windows line ends or trailing blanks: no difference", w.logs.join("\n").includes("和 repo 完全相同"), w.logs);
 
 // ================================================================ 5. 健康檢查: no web app
-w = world({ project: "VFS_Health", files: [manifestFile(USER_HEALTH_MANIFEST), gs("程式碼", read("gas/HealthCheck.gs"))] });
+w = world({ project: "VFS_Health", files: [manifestFile(USER_HEALTH_MANIFEST), gs("程式碼", read("tools/gas/health-check/HealthCheck.gs"))] });
 w.run("checkRepoUpdate");
 err = w.run("applyRepoUpdate");
 check("健康檢查: HealthCheck and RepoSync in, the old 程式碼 out; no deployment touched", err === null &&
@@ -214,20 +215,19 @@ check("API not enabled in the Cloud project: points to the README steps", (w.run
 w.fail(403, "Request had insufficient authentication scopes.");
 check("missing scope: says which", (w.run("checkRepoUpdate") ?? "").includes("script.projects"));
 w.ok();
-w.repo[SHA1] = { ...w.repo[SHA1], "gas/sync-manifest.json": JSON.stringify({ projects: { VFS_Jpgwm: { title: "x", manifest: "gas/manifests/VFS_Jpgwm.appsscript.json", files: [{ name: "Evil", path: "gas/../../etc/passwd" }] } } }) };
+w.repo[SHA1] = { ...w.repo[SHA1], "tools/gas/sync-manifest.json": JSON.stringify({ projects: { VFS_Jpgwm: { title: "x", manifest: "tools/gas/photo-watermark/appsscript.json", files: [{ name: "Evil", path: "gas/../../etc/passwd" }] } } }) };
 check("a path outside gas/ in the list: refused", (w.run("checkRepoUpdate") ?? "").includes("路徑不合規定"));
-w.repo[SHA1] = { ...w.repo[SHA1], "gas/sync-manifest.json": JSON.stringify({ projects: { VFS_Jpgwm: { title: "x", manifest: "gas/manifests/VFS_Jpgwm.appsscript.json", files: [{ name: "appsscript", path: "gas/RepoSync.gs" }] } } }) };
+w.repo[SHA1] = { ...w.repo[SHA1], "tools/gas/sync-manifest.json": JSON.stringify({ projects: { VFS_Jpgwm: { title: "x", manifest: "tools/gas/photo-watermark/appsscript.json", files: [{ name: "appsscript", path: "tools/gas/RepoSync.gs" }] } } }) };
 check("a file named appsscript (or a bad name) in the list: refused", (w.run("checkRepoUpdate") ?? "").includes("檔名不合規定"));
-w.repo[SHA1] = { ...repoFiles(), "gas/manifests/VFS_Jpgwm.appsscript.json": "{ broken" };
+w.repo[SHA1] = { ...repoFiles(), "tools/gas/photo-watermark/appsscript.json": "{ broken" };
 check("a broken appsscript.json in the repo: stops before anything is written", w.run("checkRepoUpdate") !== null && w.state.puts === 0);
 
 // ================================================================ 9. the local tool follows the new names; docs
 const tool = read("tools/local-watermark-tool.html");
-check("local tool 1.0.1 reads gas/VFS_Jpgwm_Config.gs (old copies fall back to their cache and are offered the update)",
-  tool.includes("const TOOL_VERSION = '1.0.1';") && tool.includes("main/gas/VFS_Jpgwm_Config.gs'") && !tool.includes("main/gas/Config.gs'"));
-const decisions = read("docs/DECISIONS.md"), gasReadme = read("gas/README.md"), ops = read("docs/OPERATIONS.md");
+check("local tool reads the prefixed VFS_Jpgwm_Config.gs (R60: under tools/gas/photo-watermark/)", tool.includes("/VFS_Jpgwm_Config.gs'") && !tool.includes("main/gas/Config.gs'"));
+const decisions = read("docs/DECISIONS.md"), gasReadme = read("tools/gas/README.md"), ops = read("docs/OPERATIONS.md");
 check("docs: D-100, gas/README 三、從 repo 更新 (setup, the Cloud project case), OPERATIONS 第 36 節, TEST_RECORD §41",
-  decisions.includes("| D-100 |") && decisions.includes("## D-100：") && gasReadme.includes("# 三、從 repo 更新") && gasReadme.includes("如果出現「尚未啟用 Apps Script API」") &&
+  decisions.includes("| D-100 |") && decisions.includes("## D-100：") && gasReadme.includes("三、從 repo 更新") && gasReadme.includes("如果出現「尚未啟用 Apps Script API」") &&
   gasReadme.includes("SYNC_DEPLOYMENT_ID") && ops.includes("## 36.") && read("docs/TEST_RECORD.md").includes("## 41. R59"));
 
 console.log(failures === 0 ? "ALL CHECKS PASSED" : failures + " CHECK(S) FAILED");

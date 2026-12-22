@@ -1,7 +1,7 @@
 // R57 (2026-12-19, D-098): when an admin changes the date／time or place of a shift people have signed up for (or wait
 // for), the admin is asked first (確認／取消) and reminded to tell them; each of those sign-ups is marked (changeNote) and
 // the volunteer sees 「注意：本班次日期／時間已更新」 once on the site or in LINE's 我的班表, after which the mark is removed.
-// Also: the health-check Apps Script (gas/HealthCheck.gs) in a simulated Apps Script.
+// Also: the health-check Apps Script (tools/gas/health-check/HealthCheck.gs) in a simulated Apps Script.
 import "./quiet-logs";
 import worker from "../worker/index";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
@@ -271,7 +271,7 @@ const dlg = read("src/BigNotice.tsx");
 check("dialog: 取消 and 確認, 取消 focused, Esc cancels", dlg.includes(">取消</button>") && dlg.includes(">確認</button>") && dlg.includes("ref={cancelRef}") && dlg.includes('if (event.key === "Escape") onCancel();'));
 
 // ================================================================ 9. health-check Apps Script
-const gs = read("gas/HealthCheck.gs");
+const gs = read("tools/gas/health-check/HealthCheck.gs");
 check("HealthCheck.gs: no Email address, no site address, no secret", !/[\w.]+@[\w-]+\.[\w.]+/.test(gs) && !/tamee|workers\.dev|pages\.dev/.test(gs) && !/token|secret/i.test(gs.replace(/不需要任何密鑰/g, "")));
 function appsScript(answers: Record<string, () => { code: number; text: string } | Error>) {
   const props = new Map<string, string>([["HEALTH_SITE_URL", "https://vfs.test/"], ["HEALTH_MAIL_TO", "someone"]]);
@@ -314,7 +314,7 @@ let thrown = ""; try { unset.sandbox.checkSiteHealth(); } catch (e: any) { throw
 check("GAS: without HEALTH_SITE_URL it stops with a clear message", thrown.includes("HEALTH_SITE_URL"), thrown);
 const t2 = appsScript(site); t2.sandbox.testHealthCheckMail();
 check("GAS: testHealthCheckMail sends a test mail and leaves the counts alone", t2.mails.length === 1 && t2.mails[0].body.includes("這次檢查：正常") && !t2.props.has("HEALTH_FAILS"));
-const gasReadme = read("gas/README.md");
+const gasReadme = read("tools/gas/README.md");
 check("gas/README: two separate projects; the steps for the health check (指令碼屬性, testHealthCheckMail, 觸發條件)", gasReadme.includes("兩個**各自獨立**") &&
   gasReadme.includes("`HEALTH_SITE_URL`") && gasReadme.includes("`HEALTH_MAIL_TO`") && gasReadme.includes("testHealthCheckMail") && gasReadme.includes("setupHealthCheckTrigger"));
 
@@ -322,7 +322,7 @@ check("gas/README: two separate projects; the steps for the health check (指令
 const decisions = read("docs/DECISIONS.md");
 check("docs: D-098 (index and section), DATA_MODEL changeNote, SECURITY seen, OPERATIONS 34.5 and 34.11, TEST_RECORD §39",
   decisions.includes("| D-098 |") && decisions.includes("## D-098：") && read("docs/DATA_MODEL.md").includes("| changeNote | string | R57") &&
-  read("docs/SECURITY.md").includes("/api/shifts/changes/seen") && read("docs/OPERATIONS.md").includes("gas/HealthCheck.gs") && read("docs/OPERATIONS.md").includes("### 34.11") &&
+  read("docs/SECURITY.md").includes("/api/shifts/changes/seen") && read("docs/OPERATIONS.md").includes("tools/gas/health-check/HealthCheck.gs") && read("docs/OPERATIONS.md").includes("### 34.11") &&
   read("docs/TEST_RECORD.md").includes("## 39. R57"));
 console.log(failures === 0 ? "ALL CHECKS PASSED" : failures + " CHECK(S) FAILED");
 if (failures) process.exit(1);
