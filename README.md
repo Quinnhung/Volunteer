@@ -27,7 +27,7 @@
 |---|---|
 | `src/` | 網站畫面（志工、管理員看到的頁面） |
 | `worker/` | 網站後端（登入、班次、照片、LINE 機器人、備份） |
-| `public/` | 網站的安全標頭設定 |
+| `public/` | 網站的安全標頭設定、安裝到手機或電腦時的圖示（`icons/`） |
 | `index.html`、`package.json`、`vite.config.ts`、`wrangler.jsonc` 等 | 網站建置與部署設定 |
 | `tests/` | 自動檢查（網站、Apps Script 與本機工具的測試都在這裡，GitHub 每次 PR 自動執行） |
 | `docs/` | 文件（見下方「文件導覽」） |
