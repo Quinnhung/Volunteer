@@ -5,6 +5,7 @@ import Announcements from "./Announcements";
 import { AnnouncementBoard, PublicNews } from "./AnnouncementViews";
 import { IssueReportDialog, IssueReportList } from "./IssueReport";
 import DrivePanel from "./DrivePanel";
+import { iosHomeScreen, withoutAutoLogin } from "./installed";
 import LineBotPanel from "./LineBotPanel";
 import { BackfillSwitch } from "./BackfillPanel";
 import PhotoUpload from "./PhotoUpload";
@@ -515,10 +516,16 @@ export default function App() {
   const loginArea = meState === "checking" ? (
     <p className="login-placeholder" aria-live="polite">確認登入狀態中…</p>
   ) : lineConfigured ? (
-    <a className="line-button" href={inviteLogin} onClick={rememberTarget}>
-      <span className="line-icon" aria-hidden="true">LINE</span>
-      <span>用 LINE 登入</span>
-    </a>
+    <>
+      <a className="line-button" href={inviteLogin} onClick={rememberTarget}>
+        <span className="line-icon" aria-hidden="true">LINE</span>
+        <span>用 LINE 登入</span>
+      </a>
+      {/* R62 (D-103): from the iPhone home screen icon the LINE app may come back in Safari instead */}
+      {iosHomeScreen() ? (
+        <p className="hint">登入後沒有回到這裡嗎？<a href={withoutAutoLogin(inviteLogin)} onClick={rememberTarget}>改用 LINE 的 Email 與密碼登入</a></p>
+      ) : null}
+    </>
   ) : (
     <>
       <button className="line-button line-button-disabled" type="button" disabled>
