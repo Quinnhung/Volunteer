@@ -61,9 +61,10 @@
 - 先檢查別的文件、再寫入的地方，用一份「版本」文件保護同時修改（R42，D-083）：改志工編號一起寫 `system/volunteerCodeLock`；新增班次、彈性時段或改開始時間一起寫任務的 `shiftsChangedAt`；所有改變時段登記的操作都寫時段文件，管理員改時段時間時比對時段的更新時間。版本不同就重讀重做，最多 3 次（之後回 `VOLUNTEER_CHANGED`／`TASK_CHANGED`／`SHIFT_CHANGED`）。
 - 請求內容大小（R42，D-083）：`/api/` 的請求先看 Content-Length，超過上限回 413 `PAYLOAD_TOO_LARGE`，在讀資料庫與檢查登入之前；沒有 Content-Length 的讀到上限就停（`worker/body.ts`）。上限：不用登入的問題回報與邀請檢查 16 KB、LINE webhook 1 MB、照片影片分段 8 MiB、其他 JSON 256 KB。
 - LINE sub 與真實姓名只提供給有權限的管理員介面；問題回報者與照片上傳者的 LINE sub 不回傳前端。
-- 不需登入的 API 只有四個：
+- 不需登入的 API 只有五個：
   - `GET /api/public/announcements`：只回已發布且對外公開的公告（最多 10 則，不含管理欄位）。
   - `GET /api/public/site`：只回網站設定中顯示用的文字與配色（預設值已補上），以及新成員門禁是否關閉（R32，首頁要顯示對應文字），不含修改人、時間、個資告知或任何其他設定值。聯絡方式本來就是公開資料，設定頁提醒只填可以公開的內容（D-058）。
+  - `GET /api/public/manifest`（R62，D-103）：安裝到手機或電腦用的名稱、說明與圖示位置（來自網站設定的網站名稱與副標），沒有其他內容。
   - `POST /api/invites/check`（R32）：檢查 Origin；只回邀請連結的狀態（可用、已綁定、已使用、已撤銷、已過期、無效）、角色與到期時間，不回對象、產生者或 LINE 識別碼，也不會用掉連結。R36（D-077）：邀請碼加簽章，假的不讀資料庫直接回「無效」；同一網路位址 10 分鐘最多 30 次、每份 Worker 全部 300 次，超過回 429 TOO_MANY_REQUESTS（記憶體計數，不存網路位址）。
   - `POST /api/issue-reports`：檢查 Origin、隱藏誘捕欄位、長度與類型白名單；同一網路位址每小時最多 5 筆、全站每天最多 200 筆；網路位址只以 HMAC 雜湊存在計數文件。R36：讀計數文件前先在記憶體擋下灌量（同一位址 10 分鐘 10 次、每份 Worker 全部 60 次），不存網路位址（D-077）。
 - `GET /api/health`、`/api/auth/line/config` 只回傳服務名稱與是否已設定，不含任何設定值。

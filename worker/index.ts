@@ -14,6 +14,7 @@ import { handleBackupRequest, runAutoBackupStep } from "./backup";
 import { handleBackfillRequest } from "./backfill";
 import { handleArchiveRequest } from "./archive";
 import { handleRestoreRequest } from "./restore";
+import { appManifest } from "./appManifest";
 import { handleSiteSettingsRequest } from "./siteSettings";
 import { handleLineBotRequest } from "./line-bot";
 import { INVITE_TOKEN, decideLogin, handleInviteRequest, inviteHash, inviteTokenValid, loginPaths } from "./invites";
@@ -239,6 +240,8 @@ async function startLineLogin(request: Request, env: Env): Promise<Response> {
   authorizeUrl.searchParams.set("nonce", state.nonce);
   authorizeUrl.searchParams.set("code_challenge", challenge);
   authorizeUrl.searchParams.set("code_challenge_method", "S256");
+  // R62 (D-103): the iPhone home screen icon's second way to log in — on LINE's web page, not through the LINE app
+  if (new URL(request.url).searchParams.get("auto") === "off") authorizeUrl.searchParams.set("disable_auto_login", "true");
 
   return new Response(null, {
     status: 302,
@@ -279,7 +282,7 @@ async function completeLineLogin(request: Request, env: Env): Promise<Response> 
     savedState.state !== stateParam ||
     savedState.expiresAt < Date.now()
   ) {
-    return htmlPage("登入驗證失敗", "登入狀態不符或已逾時，請重新開始。", 400);
+    return htmlPage("登入驗證失敗", "登入狀態不符或已逾時，請按「返回首頁」再登入一次。如果是從手機主畫面的圖示登入，之後請改用現在這個瀏覽器開啟網站。", 400);
   }
 
   try {
@@ -543,6 +546,8 @@ async function route(request: Request, env: Env, url: URL, exec?: ScheduledConte
     if (issueResponse) return issueResponse;
   }
   // R22: site settings (public display texts, super admin editing)
+  // R62 (D-103): name and icons for installing the site on a phone or computer
+  if (url.pathname === "/api/public/manifest") return appManifest(request, env);
   if (url.pathname === "/api/public/site" || url.pathname.startsWith("/api/admin/site-settings")) {
     const siteResponse = await handleSiteSettingsRequest(request, env, url);
     if (siteResponse) return siteResponse;

@@ -62,6 +62,7 @@ Cloudflare Worker  volunteer-flow-sync
 | `batchJobs.ts` | 分批工作的進度（Firestore `batchJobs`，以 updateTime 為前置條件存回；R37，D-078） |
 | `archive.ts` | 年度封存（R40，D-081）：分兩段的分批工作（`batchJobs/annualArchive`）——讀那一年的資料、檢查、JSON 片段暫存 KV、上傳 JSON 與建立試算表到「年度封存」；確認後寫 archiveYears 與 serviceHistory，再分批刪除；年度摘要的讀取 |
 | `backfill.ts` | 補登服務紀錄（R39，D-080）：開關、名冊對照、整批寫入任務／班次／出席；任務與班次 ID 由年份、名稱、日期、時間計算，重貼不重複；貼上內容的解析與分組在 `src/backfill.ts`（網頁與 Worker 共用） |
+| `appManifest.ts` | 安裝到手機或電腦的設定（R62，D-103）：`/api/public/manifest`，名稱跟著網站設定，圖示在 `public/icons/`；沒有 service worker |
 | `siteSettings.ts` | 網站設定（公開讀取、超級管理員修改）、個資告知版本、新成員門禁開關（R32） |
 | `invites.ts` | 一次性邀請連結（產生、清單、撤銷、公開檢查）、登入時的門禁與邀請判斷、受邀志工送出申請時用掉邀請（R32，D-073） |
 | `kv.ts` | Workers KV 讀寫與刪除（失敗時當作沒有快取；R36 加志工名冊時數暫存（R41 起 `roster-totals:v2`）；R37 加備份片段的位元組讀寫，R40 年度封存的片段也用） |
